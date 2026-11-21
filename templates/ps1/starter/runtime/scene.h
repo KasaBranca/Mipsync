@@ -61,6 +61,9 @@ static inline SVECTOR ps1_mesh_face_normal(const ps1_mesh* mesh,
 
 #define PS1_MESH_FLAG_TERRAIN 1
 #define PS1_MESH_FLAG_SMOOTH  2
+/* Static mesh positions can carry nonzero RGB555 multipliers in SVECTOR.pad.
+ * A channel value of 16 is neutral. A zero word leaves the vertex unpainted. */
+#define PS1_MESH_FLAG_VERTEX_TINT 4
 
 typedef enum {
     PS1_RENDER_PRESET_PROP = 0,

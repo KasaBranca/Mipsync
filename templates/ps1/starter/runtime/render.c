@@ -2354,6 +2354,14 @@ static const ps1_static_topology_cache* static_topology_cache_for(
     return free_entry;
 }
 
+static inline void apply_vertex_tint(uint16_t tint, uint8_t* r, uint8_t* g, uint8_t* b) {
+    if (!tint)
+        return;
+    *r = clamp_u8((*r * (tint >> 10) + 8) >> 4);
+    *g = clamp_u8((*g * ((tint >> 5) & 31) + 8) >> 4);
+    *b = clamp_u8((*b * (tint & 31) + 8) >> 4);
+}
+
 /* Returns -1 on packet overflow, 0 when the pair is culled, 1 when submitted
  * and 2 when the two original triangles must be handled separately. */
 static int __attribute__((noinline)) draw_cached_flat_quad(
@@ -2421,6 +2429,9 @@ static int __attribute__((noinline)) draw_cached_flat_quad(
         r[i] = s_static_face_light_cache[ctx->triangle_offset + triangle_index][0];
         g[i] = s_static_face_light_cache[ctx->triangle_offset + triangle_index][1];
         b[i] = s_static_face_light_cache[ctx->triangle_offset + triangle_index][2];
+        if (ctx->mesh->flags & PS1_MESH_FLAG_VERTEX_TINT)
+            apply_vertex_tint((uint16_t)ctx->mesh->verts[q[i]].pad,
+                              &r[i], &g[i], &b[i]);
     }
     if (opaque_fog_solid) {
         for (i = 0; i < 4; ++i) {
@@ -2443,6 +2454,11 @@ static int __attribute__((noinline)) draw_cached_flat_quad(
             gouraud_fog =
                 fog[0] != fog[1] || fog[0] != fog[2] || fog[0] != fog[3];
         }
+    }
+
+    if ((ctx->mesh->flags & PS1_MESH_FLAG_VERTEX_TINT) && !opaque_fog_solid) {
+        for (i = 1; i < 4; ++i)
+            gouraud_fog |= r[0] != r[i] || g[0] != g[i] || b[0] != b[i];
     }
 
     if (ctx->use_tex && !opaque_fog_solid) {
@@ -2772,21 +2788,36 @@ static int draw_cached_flat_mesh(char** pri, const char* packet_end, uint32_t* o
             r = g_ps1_scene.fog_r;
             g = g_ps1_scene.fog_g;
             b = g_ps1_scene.fog_b;
-        } else if (fog_enabled) {
-            fog0 = s_static_fog_cache[vertex_offset + p0];
-            fog1 = s_static_fog_cache[vertex_offset + p1];
-            fog2 = s_static_fog_cache[vertex_offset + p2];
-            gouraud_fog = fog0 != fog1 || fog0 != fog2;
-            if (gouraud_fog) {
+        } else {
+            const int painted = (mesh->flags & PS1_MESH_FLAG_VERTEX_TINT) != 0;
+            if (fog_enabled) {
+                fog0 = s_static_fog_cache[vertex_offset + p0];
+                fog1 = s_static_fog_cache[vertex_offset + p1];
+                fog2 = s_static_fog_cache[vertex_offset + p2];
+                gouraud_fog = fog0 != fog1 || fog0 != fog2;
+            }
+            if (painted || gouraud_fog) {
                 r0 = r1 = r2 = r;
                 g0 = g1 = g2 = g;
                 b0 = b1 = b2 = b;
-                apply_scene_fog_amount(fog0, &r0, &g0, &b0);
-                apply_scene_fog_amount(fog1, &r1, &g1, &b1);
-                apply_scene_fog_amount(fog2, &r2, &g2, &b2);
-            } else {
-                apply_scene_fog_amount(fog0, &r, &g, &b);
+                if (painted) {
+                    apply_vertex_tint((uint16_t)mesh->verts[face->i0].pad, &r0, &g0, &b0);
+                    apply_vertex_tint((uint16_t)mesh->verts[face->i1].pad, &r1, &g1, &b1);
+                    apply_vertex_tint((uint16_t)mesh->verts[face->i2].pad, &r2, &g2, &b2);
+                    r = r0;
+                    g = g0;
+                    b = b0;
+                    gouraud_fog |= r0 != r1 || g0 != g1 || b0 != b1 ||
+                                   r0 != r2 || g0 != g2 || b0 != b2;
+                }
+                if (gouraud_fog && fog_enabled) {
+                    apply_scene_fog_amount(fog0, &r0, &g0, &b0);
+                    apply_scene_fog_amount(fog1, &r1, &g1, &b1);
+                    apply_scene_fog_amount(fog2, &r2, &g2, &b2);
+                }
             }
+            if (!gouraud_fog && fog_enabled)
+                apply_scene_fog_amount(fog0, &r, &g, &b);
         }
 
         if (gouraud_fog) {
