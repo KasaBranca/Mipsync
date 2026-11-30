@@ -1496,7 +1496,8 @@ static void apply_scene_lighting(void) {
 }
 
 static int deg_to_gte(fix16_t deg) {
-    return (int)((int64_t)deg * 4096 / (360 * 65536));
+    /* Cancel the common factor of 4096 before converting Q16 degrees. */
+    return deg / (360 * 16);
 }
 
 static int world_to_psx(fix16_t v) {
