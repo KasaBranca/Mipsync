@@ -3181,8 +3181,10 @@ static void __attribute__((noinline)) cache_world_visibility(
     const unsigned batch_count = visibility ? visibility->batch_count : 1;
     int32_t eye_y = 0;
     int mirrored = 0;
-    const int floor_eye_valid = (ent->render_preset == PS1_RENDER_PRESET_FLOOR ||
-        ent->render_preset == PS1_RENDER_PRESET_CORRIDOR) && floor_camera_y(composed,&eye_y,&mirrored);
+    const int floor_eye_valid = visibility &&
+        (ent->render_preset == PS1_RENDER_PRESET_FLOOR ||
+         ent->render_preset == PS1_RENDER_PRESET_CORRIDOR) &&
+        floor_camera_y(composed, &eye_y, &mirrored);
     memset(&s_static_vertex_flags[static_vertex_offset],0,m->vert_count);
     if (visibility) {
         for (unsigned bi = 0; bi < batch_count; ++bi) {
@@ -3294,12 +3296,21 @@ static void __attribute__((noinline)) cache_world_visibility(
                                 if(x1>max_x)max_x=x1;if(x2>max_x)max_x=x2;
                                 if(y1<min_y)min_y=y1;if(y2<min_y)min_y=y2;
                                 if(y1>max_y)max_y=y1;if(y2>max_y)max_y=y2;
-                                const int z0=s_static_depth_cache[static_vertex_offset+p0],z1=s_static_depth_cache[static_vertex_offset+p1],z2=s_static_depth_cache[static_vertex_offset+p2];
-                                int min_z=z0,max_z=z0;
-                                if(z1<min_z)min_z=z1;if(z2<min_z)min_z=z2;
-                                if(z1>max_z)max_z=z1;if(z2>max_z)max_z=z2;
-                                needs_clip=max_x-min_x>1020 || max_y-min_y>508 ||
-                                    (!authored_floor_face(ent,face) && (max_x-min_x>64 || max_y-min_y>64) && max_z-min_z>min_z/8);
+                                const int width = max_x - min_x;
+                                const int height = max_y - min_y;
+                                needs_clip = width > 1020 || height > 508;
+                                if (!needs_clip && (width > 64 || height > 64) &&
+                                    !authored_floor_face(ent, face)) {
+                                    const int z0 = s_static_depth_cache[static_vertex_offset + p0];
+                                    const int z1 = s_static_depth_cache[static_vertex_offset + p1];
+                                    const int z2 = s_static_depth_cache[static_vertex_offset + p2];
+                                    int min_z = z0, max_z = z0;
+                                    if (z1 < min_z) min_z = z1;
+                                    if (z2 < min_z) min_z = z2;
+                                    if (z1 > max_z) max_z = z1;
+                                    if (z2 > max_z) max_z = z2;
+                                    needs_clip = max_z - min_z > min_z / 8;
+                                }
                             }
                             if (needs_clip) {
                                 ensure_static_camera_position(m, static_vertex_offset, p0);
@@ -3642,15 +3653,15 @@ static int draw_entity(char** pri, const char* packet_end, uint32_t* ot, const p
             const int world_margin = s_frustum_cull_enabled
                 ? s_frustum_cull_margin : 0;
             const int pixel_margin = s_frustum_cull_enabled ? 0 : 48;
-            const int x_limit =
-                (int)(((int64_t)depth * (s_screen_w / 2 + pixel_margin)) /
-                      s_geom_screen) + bounding_radius + world_margin;
-            const int y_limit =
-                (int)(((int64_t)depth * (s_screen_h / 2 + pixel_margin)) /
-                      s_geom_screen) + bounding_radius + world_margin;
-            const int abs_x = cull_x < 0 ? -cull_x : cull_x;
-            const int abs_y = cull_y < 0 ? -cull_y : cull_y;
-            if (abs_x > x_limit || abs_y > y_limit)
+            const int64_t padding = (int64_t)bounding_radius + world_margin;
+            const int64_t abs_x = cull_x < 0 ? -(int64_t)cull_x : cull_x;
+            const int64_t abs_y = cull_y < 0 ? -(int64_t)cull_y : cull_y;
+            /* With a positive projection scale, the strict integer limit
+             * is equivalent before division, including on the screen edge. */
+            if ((abs_x - padding) * s_geom_screen >
+                    (int64_t)depth * (s_screen_w / 2 + pixel_margin) ||
+                (abs_y - padding) * s_geom_screen >
+                    (int64_t)depth * (s_screen_h / 2 + pixel_margin))
                 return 0;
         }
     }
