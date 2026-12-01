@@ -589,6 +589,7 @@ static void LoadFontsInternal(float fontSize) {
         "C:\\Windows\\Fonts\\meiryo.ttc",
         "C:\\Windows\\Fonts\\YuGothM.ttc",
         "C:\\Windows\\Fonts\\YuGothR.ttc",
+        "/System/Library/Fonts/ヒラギノ角ゴシック W3.ttc",
     };
     auto mergeCjk = [&]() {
         ImFontConfig cjkCfg = cfg;

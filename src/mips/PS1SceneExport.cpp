@@ -46,6 +46,8 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#elif defined(__APPLE__)
+#include <CoreText/CoreText.h>
 #endif
 
 namespace MipsyncEngine::Mips {
@@ -340,6 +342,42 @@ static bool RenderUiGlyphBitmap(uint32_t cp, std::vector<uint16_t>& rows) {
     SelectObject(hdc, oldBitmap);
     DeleteObject(bitmap);
     DeleteDC(hdc);
+    return true;
+#elif defined(__APPLE__)
+    UniChar text[2];
+    const CFIndex length = CFStringGetSurrogatePairForLongCharacter(cp, text) ? 2 : 1;
+    if (length == 1) text[0] = static_cast<UniChar>(cp);
+    CFStringRef string = CFStringCreateWithCharacters(nullptr, text, length);
+    CTFontRef base = CTFontCreateWithName(CFSTR("HiraginoSans-W3"), kPs1UiCjkGlyphSize, nullptr);
+    CTFontRef font = CTFontCreateForString(base, string, CFRangeMake(0, length));
+    const void* keys[] = {kCTFontAttributeName, kCTForegroundColorFromContextAttributeName};
+    const void* values[] = {font, kCFBooleanTrue};
+    CFDictionaryRef attributes = CFDictionaryCreate(nullptr, keys, values, 2,
+        &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    CFAttributedStringRef styled = CFAttributedStringCreate(nullptr, string, attributes);
+    CTLineRef line = CTLineCreateWithAttributedString(styled);
+
+    uint8_t pixels[kPs1UiCjkGlyphSize * kPs1UiCjkGlyphSize]{};
+    CGColorSpaceRef gray = CGColorSpaceCreateDeviceGray();
+    CGContextRef context = CGBitmapContextCreate(pixels, kPs1UiCjkGlyphSize, kPs1UiCjkGlyphSize, 8,
+                                                 kPs1UiCjkGlyphSize, gray, kCGImageAlphaNone);
+    CGContextSetShouldAntialias(context, false);
+    CGContextSetGrayFillColor(context, 1.0, 1.0);
+    CGFloat ascent = 0.0, descent = 0.0;
+    const double width = CTLineGetTypographicBounds(line, &ascent, &descent, nullptr);
+    CGContextSetTextPosition(context, std::round((kPs1UiCjkGlyphSize - width) * 0.5),
+                             std::round((kPs1UiCjkGlyphSize - ascent - descent) * 0.5 + descent));
+    CTLineDraw(line, context);
+    for (int y = 0; y < kPs1UiCjkGlyphSize; ++y)
+        for (int x = 0; x < kPs1UiCjkGlyphSize; ++x)
+            if (pixels[y * kPs1UiCjkGlyphSize + x] > 32)
+                rows[y] |= static_cast<uint16_t>(1u << (kPs1UiCjkGlyphSize - 1 - x));
+
+    CGContextRelease(context);
+    CGColorSpaceRelease(gray);
+    for (CFTypeRef object : {CFTypeRef(line), CFTypeRef(styled), CFTypeRef(attributes),
+                             CFTypeRef(font), CFTypeRef(base), CFTypeRef(string)})
+        CFRelease(object);
     return true;
 #else
     (void)cp;

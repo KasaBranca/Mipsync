@@ -7,6 +7,9 @@
 #endif
 #include <windows.h>
 #include <mmsystem.h>
+#elif defined(__APPLE__)
+#include <AudioToolbox/AudioToolbox.h>
+#include <atomic>
 #endif
 namespace MipsyncEngine {
 // Owns a PCM buffer and its asynchronous device submission. No audio cache
@@ -27,6 +30,13 @@ private:
 #ifdef _WIN32
     HWAVEOUT device=nullptr;
     WAVEHDR header{};
+#elif defined(__APPLE__)
+    static void Feed(void* self,AudioQueueRef queue,AudioQueueBufferRef buffer);
+    static void StateChanged(void* self,AudioQueueRef queue,AudioQueuePropertyID property);
+    AudioQueueRef device=nullptr;
+    size_t cursor=0;
+    bool looping=false;
+    std::atomic<bool> finished{false};
 #endif
 };
 }

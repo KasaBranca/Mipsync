@@ -2,6 +2,7 @@
 
 #include "../assets/AssetManager.h"
 #include "../core/Log.h"
+#include "../core/MacProcess.h"
 #include "../core/RuntimePaths.h"
 #include "../mips/MipsRuntime.h"
 #include <algorithm>
@@ -80,6 +81,15 @@ bool TryRunWithCommandAndWait(const wchar_t* command, const std::string& args) {
     CloseHandle(info.hProcess);
     return wait == WAIT_OBJECT_0 && exitCode == 0;
 }
+#elif defined(__APPLE__)
+// The shell command is optional on macOS; the app bundle always carries it.
+bool TryRunWithCommandAndWait(const char* command, const std::string& args) {
+    std::vector<std::string> argv = MacProcess::SplitArguments(args);
+    argv.insert(argv.begin(), command);
+    return MacProcess::Run(argv) == 0;
+}
+constexpr const char* kCodeCommand = "/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code";
+constexpr const char* kCursorCommand = "/Applications/Cursor.app/Contents/Resources/app/bin/cursor";
 #endif
 
 MipsEditorDiagnostic ParseDiagnosticLine(const std::string& line) {
@@ -161,6 +171,7 @@ fs::path UserProfileDirectory() {
     return {};
 }
 
+#if defined(_WIN32) || defined(__APPLE__)
 void SyncBundledMipsIdeExtension() {
     const fs::path exeDir = GetExeDirectory();
     const fs::path extensionSource = exeDir / "tools" / "vscode-mips";
@@ -182,17 +193,25 @@ void SyncBundledMipsIdeExtension() {
     }
 
     const std::string installArgs = "--install-extension " + QuoteArg(PathUtf8::ToString(vsix)) + " --force";
-    if (TryRunWithCommandAndWait(L"code.cmd", installArgs) ||
-        TryRunWithCommandAndWait(L"code", installArgs)) {
+#ifdef _WIN32
+    const wchar_t* const codeCommands[] = {L"code.cmd", L"code"};
+    const wchar_t* const cursorCommands[] = {L"cursor.cmd", L"cursor"};
+#else
+    const char* const codeCommands[] = {"code", kCodeCommand};
+    const char* const cursorCommands[] = {"cursor", kCursorCommand};
+#endif
+    if (TryRunWithCommandAndWait(codeCommands[0], installArgs) ||
+        TryRunWithCommandAndWait(codeCommands[1], installArgs)) {
         EDITOR_INFO("[Mips# IDE] Installed VS Code extension: {}", PathUtf8::ToString(vsix));
         return;
     }
-    if (TryRunWithCommandAndWait(L"cursor.cmd", installArgs) ||
-        TryRunWithCommandAndWait(L"cursor", installArgs))
+    if (TryRunWithCommandAndWait(cursorCommands[0], installArgs) ||
+        TryRunWithCommandAndWait(cursorCommands[1], installArgs))
         EDITOR_INFO("[Mips# IDE] Installed Cursor extension: {}", PathUtf8::ToString(vsix));
     else
         EDITOR_WARN("[Mips# IDE] Could not install bundled extension in VS Code or Cursor");
 }
+#endif
 
 fs::path ResolveCurrentProjectRoot(const std::string& resolvedScriptPath) {
     const std::string& root = AssetManager::Get().GetProjectRoot();
@@ -250,11 +269,11 @@ void EnsureMipsSharpWorkspaceSettings(const fs::path& projectRoot) {
         settings["files.associations"] = json::object();
     settings["files.associations"]["*.mips"] = "mipssharp";
     settings["editor.semanticHighlighting.enabled"] = true;
-    const fs::path bundledCli = GetExeDirectory() / "mipsync.exe";
+    const fs::path bundledCli = GetExeDirectory() / (std::string("mipsync") + kExecutableSuffix);
     std::error_code cliEc;
     if (fs::is_regular_file(bundledCli, cliEc))
         settings["mipsync.cliPath"] = PathUtf8::ToString(bundledCli);
-    const fs::path currentEngine = GetExeDirectory() / "MipsyncEngine.exe";
+    const fs::path currentEngine = GetExeDirectory() / (std::string("MipsyncEngine") + kExecutableSuffix);
     std::error_code engineEc;
     if (fs::is_regular_file(currentEngine, engineEc))
         settings["mipsync.enginePath"] = PathUtf8::ToString(currentEngine);
@@ -338,7 +357,7 @@ bool MipsEditorIntegration::OpenScriptInIde(const std::string& projectOrAbsolute
     if (resolved.empty())
         return false;
 
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
     SyncBundledMipsIdeExtension();
     const fs::path projectRoot = ResolveCurrentProjectRoot(resolved);
     EnsureMipsSharpWorkspaceSettings(projectRoot);
@@ -350,10 +369,16 @@ bool MipsEditorIntegration::OpenScriptInIde(const std::string& projectOrAbsolute
     std::string vscodeArgs = "--reuse-window ";
     if (!projectRoot.empty()) vscodeArgs += QuoteArg(PathUtf8::ToString(projectRoot)) + " ";
     vscodeArgs += "--goto " + QuoteArg(target);
+#ifdef __APPLE__
+    for (const char* command : {"code", kCodeCommand, "cursor", kCursorCommand})
+        if (TryRunWithCommandAndWait(command, vscodeArgs))
+            return true;
+#else
     if (TryOpenWithCommand(L"code.cmd", vscodeArgs) || TryOpenWithCommand(L"code", vscodeArgs))
         return true;
     if (TryOpenWithCommand(L"cursor.cmd", vscodeArgs) || TryOpenWithCommand(L"cursor", vscodeArgs))
         return true;
+#endif
 
     // Never fall back to the Windows .mips file association. Older installs
     // associated .mips with MipsyncEngine.exe, which launches the boot UI

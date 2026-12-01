@@ -245,6 +245,8 @@ target_include_directories(MipsyncPlayerPackageTests PRIVATE ${CMAKE_SOURCE_DIR}
 target_link_libraries(MipsyncPlayerPackageTests PRIVATE MipsyncAssetFiles nlohmann_json::nlohmann_json spdlog::spdlog glm::glm)
 if(WIN32)
     target_link_libraries(MipsyncPlayerPackageTests PRIVATE shell32 ole32 shlwapi mfplat mfreadwrite mfuuid winmm)
+elseif(APPLE)
+    target_link_libraries(MipsyncPlayerPackageTests PRIVATE "-framework AudioToolbox" "-framework CoreFoundation")
 endif()
 add_test(NAME MipsyncPlayerPackage COMMAND MipsyncPlayerPackageTests $<TARGET_FILE:MipsyncEngine>)
 add_test(NAME MipsyncCommandPlatform COMMAND MipsyncCommandTests)
@@ -592,6 +594,12 @@ target_link_libraries(MipsyncEngine PRIVATE
 
 target_compile_definitions(MipsyncEngine PRIVATE GLFW_INCLUDE_NONE)
 
+if(APPLE)
+    target_sources(MipsyncEngine PRIVATE core/MacPlatform.mm)
+    target_link_libraries(MipsyncEngine PRIVATE 
+        "-framework Cocoa" "-framework CoreText" "-framework AudioToolbox")
+endif()
+
 # Windows specific
 if(WIN32)
     target_link_libraries(MipsyncEngine PRIVATE comdlg32 ole32 oleaut32 shlwapi uuid winmm mfplat mfreadwrite mfuuid)
@@ -611,6 +619,9 @@ if(EXISTS "${CMAKE_SOURCE_DIR}/resources/icons/app_icon.png")
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${CMAKE_SOURCE_DIR}/resources/icons/app_icon.png"
             "$<TARGET_FILE_DIR:MipsyncEngine>/resources/icons/app_icon.png"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${CMAKE_SOURCE_DIR}/resources/icons/dock_icon.png"
+            "$<TARGET_FILE_DIR:MipsyncEngine>/resources/icons/dock_icon.png"
         COMMENT "Copying window icon next to executable"
     )
 endif()
@@ -746,11 +757,12 @@ else()
 endif()
 
 # Bundle Ninja next to the editor so Build PS1 works without a separate install.
+# The bundled Ninja is a Windows program; other hosts use the one on PATH.
 set(_MIPSYNC_NINJA "${CMAKE_SOURCE_DIR}/third_party/.cache/ninja/ninja.exe")
 if(NOT EXISTS "${_MIPSYNC_NINJA}")
     set(_MIPSYNC_NINJA "${CMAKE_SOURCE_DIR}/tools/ninja.exe")
 endif()
-if(EXISTS "${_MIPSYNC_NINJA}")
+if(WIN32 AND EXISTS "${_MIPSYNC_NINJA}")
     add_custom_command(TARGET MipsyncEngine POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:MipsyncEngine>/tools"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different

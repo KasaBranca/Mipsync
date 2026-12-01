@@ -225,6 +225,11 @@ struct IpcServer::Impl {
         while (running.load()) {
             const int client = ::accept(server, nullptr, nullptr);
             if (client < 0) continue;
+#ifdef SO_NOSIGPIPE
+            // A client that gives up early must not terminate the Editor.
+            const int noSignal = 1;
+            setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &noSignal, sizeof(noSignal));
+#endif
             std::string payload;
             char buffer[8192];
             for (;;) {
@@ -292,8 +297,17 @@ bool IpcClient::IsAvailable(const EditorInstanceInfo& instance, int timeoutMilli
     // sandbox/elevation denial instead of claiming that no editor is open.
     return error == ERROR_PIPE_BUSY || error == ERROR_ACCESS_DENIED;
 #else
-    std::error_code ec;
-    return fs::is_socket(fs::path(instance.endpoint), ec);
+    (void)timeoutMilliseconds;
+    // A crashed Editor leaves its socket file behind; only a live one accepts.
+    sockaddr_un address{};
+    address.sun_family = AF_UNIX;
+    if (instance.endpoint.size() >= sizeof(address.sun_path)) return false;
+    std::copy(instance.endpoint.begin(), instance.endpoint.end(), address.sun_path);
+    const int probe = ::socket(AF_UNIX, SOCK_STREAM, 0);
+    if (probe < 0) return false;
+    const bool live = ::connect(probe, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0;
+    ::close(probe);
+    return live;
 #endif
 }
 

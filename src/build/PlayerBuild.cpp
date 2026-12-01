@@ -4,7 +4,9 @@
 #include "../assets/BuiltinAssets.h"
 #include "../core/AssetFiles.h"
 #include "../core/Log.h"
+#include "../core/MacProcess.h"
 #include "../core/NativePaths.h"
+#include "../core/RuntimePaths.h"
 #include "../mips/MipsScriptLoader.h"
 #include <nlohmann/json.hpp>
 #include <algorithm>
@@ -99,13 +101,13 @@ AssetFiles::Entries Collect(const fs::path& root,const fs::path& engineDir,const
     files.emplace("Project/nostalty.project",TextBytes(project));return files;
 }
 }
-std::string PlayerBuild::DefaultOutputParent(const std::string& path) {return PathUtf8::ToString(PathUtf8::FromString(path)/"Builds"/"Windows");}
+std::string PlayerBuild::DefaultOutputParent(const std::string& path) {return PathUtf8::ToString(PathUtf8::FromString(path)/"Builds"/kHostPlatformName);}
 std::string PlayerBuild::GetRunningEngineDirectory() {
 #ifdef _WIN32
     wchar_t path[32768]{};if(!GetModuleFileNameW(nullptr,path,32768))return {};
     return PathUtf8::ToString(fs::path(path).parent_path());
 #else
-    return PathUtf8::ToString(fs::current_path());
+    return PathUtf8::ToString(GetExeDirectory());
 #endif
 }
 PlayerBuildResult PlayerBuild::BuildWindows(const PlayerBuildRequest& request) {
@@ -119,8 +121,8 @@ PlayerBuildResult PlayerBuild::BuildWindows(const PlayerBuildRequest& request) {
         auto engineDir=PathUtf8::FromString(request.engineDirectory.empty()?GetRunningEngineDirectory():request.engineDirectory);
         auto parent=fs::absolute(PathUtf8::FromString(request.outputParent.empty()?DefaultOutputParent(request.projectPath):request.outputParent)).lexically_normal();
         auto output=parent/PathUtf8::FromString(settings.productName);
-        if(output==root || fs::exists(NativePaths::FilePath(output/"nostalty.project")) || fs::exists(NativePaths::FilePath(output/"MipsyncEngine.exe")))throw std::runtime_error("Output contains a project or editor installation");
-        if(fs::exists(NativePaths::FilePath(output)) && (!fs::is_directory(NativePaths::FilePath(output/PathUtf8::FromString(settings.productName+"_Data"))) || !fs::is_regular_file(NativePaths::FilePath(output/PathUtf8::FromString(settings.productName+".exe")))))
+        if(output==root || fs::exists(NativePaths::FilePath(output/"nostalty.project")) || fs::exists(NativePaths::FilePath(output/(std::string("MipsyncEngine")+kExecutableSuffix))))throw std::runtime_error("Output contains a project or editor installation");
+        if(fs::exists(NativePaths::FilePath(output)) && (!fs::is_directory(NativePaths::FilePath(output/PathUtf8::FromString(settings.productName+"_Data"))) || !fs::is_regular_file(NativePaths::FilePath(output/PathUtf8::FromString(settings.productName+kExecutableSuffix)))))
             throw std::runtime_error("Existing output is not a generated player build; choose another output folder");
         auto key=AssetFiles::RandomKey();std::string suffix;const char* hex="0123456789abcdef";
         for(size_t i=0;i<8;++i){suffix+=hex[key[i]>>4];suffix+=hex[key[i]&15];}
@@ -129,24 +131,31 @@ PlayerBuildResult PlayerBuild::BuildWindows(const PlayerBuildRequest& request) {
         progress(.2f,"Compiling scripts and collecting runtime assets");auto files=Collect(root,engineDir,settings);
         progress(.5f,"Encrypting player data");std::string error;
         if(!AssetFiles::WritePack(data/"game.mpak",files,key,error))throw std::runtime_error(error);files.clear();
-        auto exe=staging/PathUtf8::FromString(settings.productName+".exe");NativePaths::CopyRegularFile(engineDir/"MipsyncEngine.exe",exe);
+        auto exe=staging/PathUtf8::FromString(settings.productName+kExecutableSuffix);NativePaths::CopyRegularFile(engineDir/(std::string("MipsyncEngine")+kExecutableSuffix),exe);
         if(!AssetFiles::BindPlayerKey(exe,key,error))throw std::runtime_error(error);
+#ifdef __APPLE__
+        // Patching the key invalidates the linker's signature, and macOS kills
+        // executables whose signature does not match.
+        if(MacProcess::Run({"/usr/bin/codesign","--force","--sign","-",exe.native()})!=0)throw std::runtime_error("Cannot sign player executable");
+#endif
         progress(.8f,"Packaging runtime libraries");
         for(const auto& entry:fs::directory_iterator(engineDir)) {
             auto ext=PathUtf8::ToString(entry.path().extension());
             if(entry.is_regular_file() && (ext==".dll" || ext==".DLL"))NativePaths::CopyRegularFile(entry.path(),staging/entry.path().filename());
         }
         CopyOptional(engineDir/"resources",data/"Resources");
+#ifdef _WIN32
         std::ofstream launcher(NativePaths::FilePath(staging/"Play.bat"),std::ios::binary);
         launcher<<"@echo off\r\ncd /d \"%~dp0\"\r\n\""<<settings.productName<<".exe\" --player --data \""<<settings.productName<<"_Data\"\r\n";
         launcher.close();if(!launcher)throw std::runtime_error("Cannot write player launcher");
+#endif
         // Replace complete generated output, including old loose Project files.
         auto backup=parent/PathUtf8::FromString(settings.productName+".previous-"+suffix);
         if(fs::exists(NativePaths::FilePath(output)))fs::rename(NativePaths::FilePath(output),NativePaths::FilePath(backup));
         try{fs::rename(NativePaths::FilePath(staging),NativePaths::FilePath(output));}catch(...){if(fs::exists(NativePaths::FilePath(backup)))fs::rename(NativePaths::FilePath(backup),NativePaths::FilePath(output));throw;}
         staging.clear();if(fs::exists(NativePaths::FilePath(backup)))NativePaths::RemoveTree(backup);
         result.success=true;result.outputDirectory=PathUtf8::ToString(output);
-        result.executablePath=PathUtf8::ToString(output/PathUtf8::FromString(settings.productName+".exe"));
+        result.executablePath=PathUtf8::ToString(output/PathUtf8::FromString(settings.productName+kExecutableSuffix));
         result.message="Protected PC build succeeded: "+result.outputDirectory;
         progress(1.f,"Protected PC build complete");MIPSYNC_INFO("Player build: {}",result.message);
     }catch(const std::exception& e){result.message=e.what();if(!staging.empty()){try{NativePaths::RemoveTree(staging);}catch(...){}}}

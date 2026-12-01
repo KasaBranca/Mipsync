@@ -10,7 +10,7 @@ namespace MipsyncEngine {
 struct PlayerBuildRequest {
     std::string projectPath;
     PlayerSettings settings;
-    /// Folder that contains MipsyncEngine.exe (empty = running executable directory).
+    /// Folder that contains the MipsyncEngine executable (empty = running executable directory).
     std::string engineDirectory;
     /// Parent output folder; build writes `<outputParent>/<productName>/`.
     std::string outputParent;
@@ -30,7 +30,7 @@ namespace PlayerBuild {
 /// Unity-style layout: `<output>/<Product>/<Product>.exe` + `<Product>_Data/`.
 PlayerBuildResult BuildWindows(const PlayerBuildRequest& request);
 
-/// Default: `<project>/Builds/Windows`
+/// Default: `<project>/Builds/<host platform>`, e.g. `Builds/Windows`
 std::string DefaultOutputParent(const std::string& projectPath);
 
 std::string GetRunningEngineDirectory();

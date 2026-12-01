@@ -12,7 +12,7 @@
 <p align="center">
   <a href="#license"><img alt="license MIT" src="https://img.shields.io/badge/license-MIT-3da639?style=flat-square"></a>
   <img alt="C++ 20" src="https://img.shields.io/badge/C%2B%2B-20-00599C?style=flat-square">
-  <img alt="platform Windows" src="https://img.shields.io/badge/platform-Windows-0078D4?style=flat-square">
+  <img alt="platform Windows and macOS" src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS-0078D4?style=flat-square">
   <img alt="target PlayStation" src="https://img.shields.io/badge/target-PlayStation-6f2da8?style=flat-square">
   <img alt="active development" src="https://img.shields.io/badge/development-active-f5c542?style=flat-square">
   <a href="https://mipsyncweb.pages.dev/"><img alt="website live" src="https://img.shields.io/badge/website-live-2cb67d?style=flat-square"></a>
@@ -105,10 +105,10 @@ Visit the [Mipsync website](https://mipsyncweb.pages.dev/) for the current proje
 
 ### Requirements
 
-- Windows 10 or Windows 11
+- Windows 10 or Windows 11, or macOS
 - Git
 - CMake 3.25 or newer
-- A C++20 MinGW-w64 toolchain on `PATH`
+- A C++20 MinGW-w64 toolchain on `PATH` (Windows), or the Xcode Command Line Tools and Ninja (macOS)
 - Node.js 20+ and Rust when building the Hub
 - [PSn00bSDK](https://github.com/Lameguy64/PSn00bSDK) for compiling PS1 targets
 
@@ -134,6 +134,17 @@ Open a project explicitly with:
 ```powershell
 .\build\src\MipsyncEngine.exe --project "C:\path\to\project"
 ```
+
+On macOS, build and open a project with:
+
+```sh
+cmake --preset default && cmake --build --preset default
+./build/src/MipsyncEngine --project /path/to/project
+```
+
+The Hub, its installer, and the bundled emulator are Windows-only for now. On macOS,
+set `PSN00BSDK` to a PSn00bSDK built for macOS, and install PCSX-Redux or DuckStation
+in `/Applications` or choose an emulator in Build Settings.
 
 A Mipsync project directory contains a `nostalty.project` file.
 
@@ -234,7 +245,7 @@ Generated binaries, proprietary platform material, and private test projects are
 
 Issues, experiments, documentation improvements, engine work, and Mips# contributions are welcome. AI-assisted contributions are welcome too; contributors remain responsible for understanding, reviewing, testing, and licensing everything they submit.
 
-Before opening a pull request:
+Pull requests are built and tested on Windows and macOS by CI. Before opening one:
 
 ```powershell
 cmake --build --preset default
