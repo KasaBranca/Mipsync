@@ -1,0 +1,81 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Hosted runners have no audio device and no guaranteed OpenGL 3.3 or desktop.
+  DEVICE_TESTS: ^Mipsync(PlayerPackage|UnlitRenderer|PreferencesNative)$
+
+jobs:
+  engine:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Build (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          ./scripts/BuildEngine.ps1 -Step Configure
+          ./scripts/BuildEngine.ps1 -Step Build -Jobs 4
+
+      - name: Build (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          command -v ninja || brew install ninja
+          cmake --preset default
+          cmake --build --preset default
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure -E "$DEVICE_TESTS"
+
+      - name: Test (needs devices, informational)
+        continue-on-error: true
+        run: ctest --test-dir build --output-on-failure -R "$DEVICE_TESTS"
+
+  hub:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+        working-directory: hub-tauri
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm test
+      - name: Build
+        run: npm run tauri -- build --no-bundle -- --locked
+      - name: Test
+        working-directory: hub-tauri/src-tauri
+        run: cargo test --locked

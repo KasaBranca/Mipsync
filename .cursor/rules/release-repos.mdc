@@ -1,15 +1,18 @@
 ---
-description: Source repo vs distribution repo + release workflow
+description: Public source repository, CI and release workflow
 alwaysApply: true
 ---
 
 # Public repository and release workflow (IMPORTANT)
 
-This workspace (`MipsyncEngine`) is the authoritative development
-checkout. `KasaBranca/Mipsync` is the public source mirror and distribution
-repository, with an intentionally separate Git history. Publish a reviewed
-snapshot as a new commit on top of its existing `main` branch (never force-push
-or replace its history), then create the matching release tag and assets.
+`KasaBranca/Mipsync` is both the public source repository and the distribution
+repository. Develop on short-lived branches and merge to `main` often, through
+pull requests whose CI (`.github/workflows/ci.yml`) passes on Windows and macOS.
+Never force-push or replace the history of `main`.
+
+Source pushes and releases are independent: a push to `main` publishes source
+only. Create a release tag and assets only for large changes, from a `main`
+commit with passing CI.
 
 ## Release workflow (Windows)
 
