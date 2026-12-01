@@ -241,7 +241,9 @@ bool EnsureRuntimeBinding(const fs::path& skillDirectory,
         "matches the Editor version that synchronized the Skill.\n\n"
         "- CLI: `" + PathUtf8::ToString(cliPath) + "`\n"
         "- Version directory: `" + PathUtf8::ToString(executableDirectory) + "`\n\n"
+#ifdef _WIN32
         "Run the CLI with PowerShell's call operator (`&`) when using the absolute path. "
+#endif
         "Do not select a same-named executable from a project's `Builds` output.\n";
 
     std::string existing;

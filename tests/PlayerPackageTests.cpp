@@ -1,5 +1,6 @@
 #include "core/AssetFiles.h"
 #include "core/Log.h"
+#include "core/RuntimePaths.h"
 #include "assets/AssetManager.h"
 #include "build/PlayerBuild.h"
 #include "mips/MipsScriptLoader.h"
@@ -84,7 +85,7 @@ int main(int argc,char** argv) {
         Check(argc>1,"Engine path required");
         PlayerBuildRequest request;request.projectPath=PathUtf8::ToString(project);request.outputParent=PathUtf8::ToString(work/"Output");request.engineDirectory=PathUtf8::ToString(fs::absolute(argv[1]).parent_path());request.settings.productName="PackageTest";request.settings.scenesInBuild={"scenes/start.nscene"};
         Write(work/"Output/PackageTest/PackageTest_Data/Project/assets/old.png","legacy loose asset");
-        fs::copy_file(fs::absolute(argv[1]),work/"Output/PackageTest/PackageTest.exe",fs::copy_options::overwrite_existing);
+        fs::copy_file(fs::absolute(argv[1]),work/"Output/PackageTest"/(std::string("PackageTest")+kExecutableSuffix),fs::copy_options::overwrite_existing);
         auto result=PlayerBuild::BuildWindows(request);Check(result.success,result.message);
         auto output=PathUtf8::FromString(result.outputDirectory);
         Check(!fs::exists(output/"PackageTest_Data/Project"),"Legacy sources retained");

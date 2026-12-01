@@ -42,6 +42,9 @@ bool SendMci(const std::wstring& command, std::wstring* result = nullptr) {
         *result = buffer;
     return true;
 }
+#else
+// MCI is Windows-only; every voice on other hosts is a MemoryAudioVoice.
+bool SendMci(const std::wstring&, std::wstring* = nullptr) { return false; }
 #endif
 
 std::filesystem::path ResolveClip(const std::string& projectRoot, const std::string& clipPath) {
@@ -89,14 +92,12 @@ void AudioSystem::EndPlay() {
         std::lock_guard lock(m_PendingMutex);
         m_Pending.clear();
     }
-#ifdef _WIN32
     for (const auto& [id, voice] : m_Voices) {
         if (voice.memory) continue;
         (void)id;
         SendMci(L"stop " + std::wstring(voice.alias.begin(), voice.alias.end()));
         SendMci(L"close " + std::wstring(voice.alias.begin(), voice.alias.end()));
     }
-#endif
     m_Voices.clear();
     m_MemoryCache.clear();
     for (const auto& [source, path] : m_MidiCache) {
@@ -173,7 +174,7 @@ void AudioSystem::FlushPending() {
 }
 
 std::string AudioSystem::PrepareResidentClip(const std::string& absolutePath, bool isMidi) {
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
     return PrepareMemoryClip(absolutePath) ? absolutePath : std::string{};
 #endif
     if (AssetFiles::IsPackedPath(PathUtf8::FromString(absolutePath)))
@@ -232,9 +233,13 @@ bool AudioSystem::OpenAndPlay(uint32_t entityId, const std::string& absolutePath
                               float volume, bool mute, bool loop, bool sfx) {
     Stop(entityId);
 #ifdef _WIN32
+    constexpr bool memoryOnly = false;
+#else
+    constexpr bool memoryOnly = true;
+#endif
     auto extension = PathUtf8::ToString(PathUtf8::FromString(absolutePath).extension());
     std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) { return std::tolower(c); });
-    if (sfx || extension == ".wav" || extension == ".vag" || AssetFiles::IsPackedPath(PathUtf8::FromString(absolutePath))) {
+    if (memoryOnly || sfx || extension == ".wav" || extension == ".vag" || AssetFiles::IsPackedPath(PathUtf8::FromString(absolutePath))) {
         if (!PrepareMemoryClip(absolutePath)) return false;
         Voice voice;
         voice.decoded=m_MemoryCache.at(absolutePath);
@@ -274,11 +279,6 @@ bool AudioSystem::OpenAndPlay(uint32_t entityId, const std::string& absolutePath
         return false;
     }
     return true;
-#else
-    (void)absolutePath; (void)volume; (void)mute; (void)loop; (void)sfx;
-    MIPSYNC_WARN("Audio playback is not available on this desktop platform.");
-    return false;
-#endif
 }
 
 void AudioSystem::Stop(uint32_t entityId) {
@@ -289,10 +289,8 @@ void AudioSystem::Stop(uint32_t entityId) {
     auto it = m_Voices.find(entityId);
     if (it == m_Voices.end())
         return;
-#ifdef _WIN32
     const std::wstring alias(it->second.alias.begin(), it->second.alias.end());
     if(!it->second.memory) { SendMci(L"stop " + alias); SendMci(L"close " + alias); }
-#endif
     m_Voices.erase(it);
 }
 
@@ -304,10 +302,8 @@ void AudioSystem::Pause(uint32_t entityId) {
     auto it = m_Voices.find(entityId);
     if (it == m_Voices.end())
         return;
-#ifdef _WIN32
     const std::wstring alias(it->second.alias.begin(), it->second.alias.end());
     if(it->second.memory) it->second.memory->Pause(true); else SendMci(L"pause " + alias);
-#endif
     it->second.paused = true;
     it->second.manuallyPaused = true;
 }
@@ -323,10 +319,8 @@ void AudioSystem::Resume(uint32_t entityId) {
     it->second.manuallyPaused = false;
     if (m_Paused)
         return;
-#ifdef _WIN32
     const std::wstring alias(it->second.alias.begin(), it->second.alias.end());
     if(it->second.memory) it->second.memory->Pause(false); else SendMci(L"resume " + alias);
-#endif
     it->second.paused = false;
 }
 
@@ -334,15 +328,12 @@ void AudioSystem::ApplyVolume(Voice& voice, float volume, bool mute) {
     const int level = mute ? 0 : std::clamp(static_cast<int>(volume * 1000.0f), 0, 1000);
     if (voice.appliedVolume == level)
         return;
-#ifdef _WIN32
     const std::wstring alias(voice.alias.begin(), voice.alias.end());
     if(voice.memory) voice.memory->SetVolume(level); else SendMci(L"setaudio " + alias + L" volume to " + std::to_wstring(level));
-#endif
     voice.appliedVolume = level;
 }
 
 void AudioSystem::UpdateSpectrum(Voice& voice) {
-#ifdef _WIN32
     if (voice.paused || voice.decoded.sampleRate == 0 || voice.decoded.monoSamples.empty())
         return;
     uint64_t positionMs = 0;
@@ -381,14 +372,10 @@ void AudioSystem::UpdateSpectrum(Voice& voice) {
         const float normalized = std::clamp(std::sqrt(std::max(magnitude, 0.0f)), 0.0f, 1.0f);
         voice.spectrum[band] = voice.spectrum[band] * 0.72f + normalized * 0.28f;
     }
-#else
-    (void)voice;
-#endif
 }
 
 void AudioSystem::Update(Scene& scene, bool paused) {
     FlushPending();
-#ifdef _WIN32
     if (paused != m_Paused) {
         for (auto& [id, voice] : m_Voices) {
             (void)id;
@@ -403,9 +390,6 @@ void AudioSystem::Update(Scene& scene, bool paused) {
         }
         m_Paused = paused;
     }
-#else
-    (void)paused;
-#endif
 
     std::unordered_set<uint32_t> live;
     for (const auto& entity : scene.GetEntities()) {
@@ -431,10 +415,8 @@ void AudioSystem::Update(Scene& scene, bool paused) {
             ++it;
             continue;
         }
-#ifdef _WIN32
         const std::wstring alias(it->second.alias.begin(), it->second.alias.end());
         if(!it->second.memory) { SendMci(L"stop " + alias); SendMci(L"close " + alias); }
-#endif
         it = m_Voices.erase(it);
     }
 }
@@ -464,9 +446,9 @@ bool AudioSystem::IsPlaying(uint32_t entityId) const {
     const auto it = m_Voices.find(entityId);
     if (it == m_Voices.end() || it->second.manuallyPaused)
         return false;
+    if(it->second.memory) return it->second.memory->IsPlaying();
 #ifdef _WIN32
     const std::wstring alias(it->second.alias.begin(), it->second.alias.end());
-    if(it->second.memory) return it->second.memory->IsPlaying();
     wchar_t mode[32]{};
     if (mciSendStringW((L"status " + alias + L" mode").c_str(), mode,
                        static_cast<UINT>(std::size(mode)), nullptr) != 0)

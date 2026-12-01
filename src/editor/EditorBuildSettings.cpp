@@ -2,6 +2,8 @@
 #include "../build/PlayerBuild.h"
 #include "../core/Engine.h"
 #include "../core/Log.h"
+#include "../core/MacPlatform.h"
+#include "../core/MacProcess.h"
 #include "../core/RuntimePaths.h"
 #include "../ps1/Ps1Build.h"
 #include "../ps1/Ps1Runner.h"
@@ -154,7 +156,27 @@ bool FocusExplorerWindowAt(const fs::path& folder) {
         CoUninitialize();
     return focused;
 }
+#elif defined(__APPLE__)
+std::string ReadAvailable(int fd) {
+    std::string result;
+    char buffer[4096];
+    for (ssize_t count; (count = read(fd, buffer, sizeof(buffer))) > 0;)
+        result.append(buffer, static_cast<size_t>(count));
+    return result;
+}
 #endif
+
+// Shows a folder in the host's file manager.
+void RevealFolder(const fs::path& folder) {
+#ifdef _WIN32
+    if (!FocusExplorerWindowAt(folder))
+        ShellExecuteW(nullptr, L"explore", folder.wstring().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+#elif defined(__APPLE__)
+    MacProcess::Launch({"/usr/bin/open", folder.native()});
+#else
+    (void)folder;
+#endif
+}
 
 } // namespace
 
@@ -251,6 +273,10 @@ std::string BrowseForFile(const wchar_t* filter, const std::string& current) {
     ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
     if (!GetOpenFileNameW(&ofn)) return {};
     return PathUtf8::ToString(fs::path(buffer));
+}
+#elif defined(__APPLE__)
+std::string BrowseForFile(const wchar_t*, const std::string&) {
+    return MacPlatform::OpenFileDialog();
 }
 #endif
 
@@ -517,7 +543,8 @@ void EditorBuildSettings::DrawPs1BuildSettings() {
     }, first);
     const std::string product = m_Project.player.productName.empty() ? m_Project.name : m_Project.player.productName;
     const std::string output = m_Platform == 0 ? "Builds/PS1/" + product + "/out/PSX.EXE"
-                                               : "Builds/Windows/" + product + "/" + product + ".exe";
+                                               : "Builds/" + std::string(kHostPlatformName) + "/" + product +
+                                                     "/" + product + kExecutableSuffix;
     CardRow("Output", nullptr, contentW, [&](float w) {
         const float btn = ImGui::GetFrameHeight();
         const ImVec2 at = ImGui::GetCursorScreenPos();
@@ -530,17 +557,14 @@ void EditorBuildSettings::DrawPs1BuildSettings() {
         ImGui::SetCursorScreenPos(ImVec2(at.x + w - btn, at.y));
         fs::path folder = PathUtf8::FromString(m_Project.path) /
                           (m_Platform == 0 ? fs::path("Builds/PS1") / PathUtf8::FromString(product) / "out"
-                                           : fs::path("Builds/Windows") / PathUtf8::FromString(product));
+                                           : fs::path("Builds") / kHostPlatformName / PathUtf8::FromString(product));
         std::error_code ec;
         const bool exists = fs::is_directory(folder, ec);
         ImGui::BeginDisabled(!exists);
+        const std::string showLabel = std::string("Show in ") + kFileManagerName;
         if (IconButton("##open_output", EditorIcon::FolderOpen, ImVec2(btn, btn),
-                       exists ? "Show in Explorer" : "Not built yet")) {
-#ifdef _WIN32
-            if (!FocusExplorerWindowAt(folder))
-                ShellExecuteW(nullptr, L"explore", folder.wstring().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-#endif
-        }
+                       exists ? showLabel.c_str() : "Not built yet"))
+            RevealFolder(folder);
         ImGui::EndDisabled();
         return false;
     }, false);
@@ -561,7 +585,7 @@ void EditorBuildSettings::DrawPs1EmulatorSettings() {
             if (ImGui::IsItemDeactivatedAfterEdit()) dirty = true;
             ImGui::SameLine(0, 4);
             if (IconButton("##browse", EditorIcon::FolderOpen, ImVec2(btn, btn), "Browse...", nullptr, true)) {
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
                 const std::string picked = BrowseForFile(filter, value);
                 if (!picked.empty()) { value = picked; dirty = true; }
 #else
@@ -643,7 +667,7 @@ void EditorBuildSettings::Draw() {
         const float iconSize = std::round(IconSize() * 1.1f);
         const struct { const char* name; const char* sub; EditorIcon icon; } platforms[] = {
             { "PlayStation", "PS1 executable / disc", EditorIcon::Gamepad },
-            { "Windows", "PC native player", EditorIcon::Monitor },
+            { kHostPlatformName, "PC native player", EditorIcon::Monitor },
         };
         for (int i = 0; i < 2; ++i) {
             ImGui::PushID(i);
@@ -683,11 +707,12 @@ void EditorBuildSettings::Draw() {
     ImGui::PopStyleVar();
     {
         ImGui::PushFont(EditorTheme::FontSemiBold(), std::round(fontSize * 1.35f));
-        ImGui::TextUnformatted(m_Platform == 0 ? "PlayStation" : "Windows");
+        ImGui::TextUnformatted(m_Platform == 0 ? "PlayStation" : kHostPlatformName);
         ImGui::PopFont();
         ImGui::TextColored(UiTokens::TextTertiary, "%s",
                            m_Platform == 0 ? "Builds a PS1 executable you can run in an emulator or burn to disc."
-                                           : "Builds a native Windows player for quick testing on PC.");
+                                           : (std::string("Builds a native ") + kHostPlatformName +
+                                              " player for quick testing on PC.").c_str());
         ImGui::Dummy(ImVec2(0, 12));
         DrawScenesInBuild();
         DrawPs1BuildSettings();
@@ -787,7 +812,7 @@ void EditorBuildSettings::DrawBuildProgressDialog() {
 
     const char* target = "PlayStation";
     if (m_BuildKind == BuildJobKind::PcNative)
-        target = "Windows";
+        target = kHostPlatformName;
     else if (m_BuildKind == BuildJobKind::DiscFolder)
         target = "PlayStation disc folder";
     else if (m_BuildKind == BuildJobKind::Ps1AndRun)
@@ -974,6 +999,26 @@ bool EditorBuildSettings::StartBuildProcess(BuildJobKind kind, const char* cliFl
     m_BuildProcessHandle = process.hProcess;
     m_BuildOutputReadHandle = outputRead;
     m_BuildJobHandle = job;
+#elif defined(__APPLE__)
+    int output[2];
+    if (pipe(output) != 0) {
+        outMessage = "Could not create the build output pipe.";
+        return false;
+    }
+    fcntl(output[0], F_SETFL, O_NONBLOCK);
+    // The build gets its own process group so Cancel also stops the compilers.
+    const pid_t process = MacProcess::Spawn({GetExecutablePath().native(), cliFlag, m_Project.path},
+                                            GetExeDirectory(), output[1], true);
+    close(output[1]);
+    if (process < 0) {
+        close(output[0]);
+        outMessage = "Could not start the isolated build process.";
+        return false;
+    }
+    m_BuildProcessHandle = reinterpret_cast<void*>(static_cast<intptr_t>(process));
+    m_BuildOutputReadHandle = reinterpret_cast<void*>(static_cast<intptr_t>(output[0]));
+#endif
+#if defined(_WIN32) || defined(__APPLE__)
     m_BuildKind = kind;
     m_BuildInProgress = true;
     m_RevealOutput = revealOutput;
@@ -1085,6 +1130,15 @@ void EditorBuildSettings::PollBuildProcess() {
     DWORD exitCode = STILL_ACTIVE;
     if (GetExitCodeProcess(process, &exitCode) && exitCode != STILL_ACTIVE)
         FinishBuildProcess(exitCode);
+#elif defined(__APPLE__)
+    if (!m_BuildInProgress || !m_BuildProcessHandle || !m_BuildOutputReadHandle)
+        return;
+
+    const std::string bytes = ReadAvailable(static_cast<int>(reinterpret_cast<intptr_t>(m_BuildOutputReadHandle)));
+    ConsumeBuildOutput(bytes.data(), bytes.size());
+    int status = 0;
+    if (waitpid(static_cast<pid_t>(reinterpret_cast<intptr_t>(m_BuildProcessHandle)), &status, WNOHANG) > 0)
+        FinishBuildProcess(static_cast<unsigned long>(MacProcess::ExitCode(status)));
 #endif
 }
 
@@ -1106,10 +1160,19 @@ void EditorBuildSettings::FinishBuildProcess(unsigned long exitCode) {
             ConsumeBuildOutput(buffer, read);
         }
     }
+#elif defined(__APPLE__)
+    if (m_BuildOutputReadHandle) {
+        const int output = static_cast<int>(reinterpret_cast<intptr_t>(m_BuildOutputReadHandle));
+        const std::string bytes = ReadAvailable(output);
+        ConsumeBuildOutput(bytes.data(), bytes.size());
+        close(output);
+    }
+#endif
     if (!m_BuildPendingOutput.empty()) {
         ConsumeBuildLine(m_BuildPendingOutput);
         m_BuildPendingOutput.clear();
     }
+#ifdef _WIN32
     if (m_BuildOutputReadHandle)
         CloseHandle(static_cast<HANDLE>(m_BuildOutputReadHandle));
     if (m_BuildProcessHandle)
@@ -1175,11 +1238,19 @@ void EditorBuildSettings::CancelBuildProcess() {
             WaitForSingleObject(static_cast<HANDLE>(m_BuildProcessHandle), 500);
         FinishBuildProcess(ERROR_CANCELLED);
     }
+#elif defined(__APPLE__)
+    if (m_BuildInProgress) {
+        m_BuildCancelled = true;
+        const pid_t process = static_cast<pid_t>(reinterpret_cast<intptr_t>(m_BuildProcessHandle));
+        int status = 0;
+        kill(-process, SIGKILL);
+        waitpid(process, &status, 0);
+        FinishBuildProcess(static_cast<unsigned long>(MacProcess::ExitCode(status)));
+    }
 #endif
 }
 
 void EditorBuildSettings::OpenSuccessfulBuildOutput() {
-#ifdef _WIN32
     fs::path output;
     if (m_BuildKind == BuildJobKind::PcNative)
         output = PathUtf8::FromString(m_LastPcBuild.outputDirectory);
@@ -1190,10 +1261,8 @@ void EditorBuildSettings::OpenSuccessfulBuildOutput() {
     else if (!m_LastPs1Build.outputDirectory.empty())
         output = PathUtf8::FromString(m_LastPs1Build.outputDirectory) / "out";
     std::error_code ec;
-    if (!output.empty() && fs::is_directory(output, ec) && !FocusExplorerWindowAt(output))
-        ShellExecuteW(nullptr, L"explore", output.wstring().c_str(), nullptr, nullptr,
-                      SW_SHOWNORMAL);
-#endif
+    if (!output.empty() && fs::is_directory(output, ec))
+        RevealFolder(output);
 }
 
 bool EditorBuildSettings::CommandCloseBuildDialog(std::string& outError) {

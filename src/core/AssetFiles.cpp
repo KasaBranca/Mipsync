@@ -12,6 +12,10 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <bcrypt.h>
+#elif defined(__APPLE__)
+#include <CommonCrypto/CommonCryptor.h>
+#include <CommonCrypto/CommonHMAC.h>
+#include <cstdlib>
 #endif
 
 namespace MipsyncEngine::AssetFiles {
@@ -31,7 +35,7 @@ std::string EntryName(const fs::path& p) {
     for (const auto& part:p) if(part==".." || part==".") throw std::runtime_error("Invalid package path");
     auto s=PathUtf8::ToString(p.lexically_normal());
     std::replace(s.begin(),s.end(),'\\','/');
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
     std::transform(s.begin(),s.end(),s.begin(),[](unsigned char c){return c<128?static_cast<char>(std::tolower(c)):static_cast<char>(c);});
 #endif
     return s;
@@ -77,6 +81,35 @@ Bytes Crypt(bool encrypt,const Bytes& input,const Key& key,Bytes& header) {
     if(status<0)throw std::runtime_error("Player package authentication failed (wrong player or damaged data)");
     out.resize(written);return out;
 }
+#elif defined(__APPLE__)
+// CommonCrypto has no public GCM. The same header (magic, 12-byte nonce,
+// 16-byte tag) carries AES-256-CTR authenticated by HMAC-SHA256.
+Key DeriveKey(const Key& key,const char* purpose) {
+    static_assert(sizeof(Key)==CC_SHA256_DIGEST_LENGTH);
+    Key derived{};CCHmac(kCCHmacAlgSHA256,key.data(),key.size(),purpose,std::strlen(purpose),derived.data());return derived;
+}
+Bytes Crypt(bool encrypt,const Bytes& input,const Key& key,Bytes& header) {
+    auto authenticate=[&](const Bytes& cipher) {
+        const auto macKey=DeriveKey(key,"mipsync-mac");std::array<uint8_t,CC_SHA256_DIGEST_LENGTH> mac{};CCHmacContext context;
+        CCHmacInit(&context,kCCHmacAlgSHA256,macKey.data(),macKey.size());
+        CCHmacUpdate(&context,header.data(),20);CCHmacUpdate(&context,cipher.data(),cipher.size());CCHmacFinal(&context,mac.data());
+        return mac;
+    };
+    if(!encrypt) {
+        const auto mac=authenticate(input);uint8_t difference=0;
+        for(size_t i=0;i<16;++i)difference|=mac[i]^header[20+i];
+        if(difference)throw std::runtime_error("Player package authentication failed (wrong player or damaged data)");
+    }
+    const auto cipherKey=DeriveKey(key,"mipsync-cipher");uint8_t counter[kCCBlockSizeAES128]{};
+    std::memcpy(counter,header.data()+8,12);
+    CCCryptorRef cryptor=nullptr;Bytes out(input.size());size_t written=0;
+    auto status=CCCryptorCreateWithMode(kCCEncrypt,kCCModeCTR,kCCAlgorithmAES,ccNoPadding,counter,cipherKey.data(),cipherKey.size(),nullptr,0,0,kCCModeOptionCTR_BE,&cryptor);
+    if(status==kCCSuccess)status=CCCryptorUpdate(cryptor,input.data(),input.size(),out.data(),out.size(),&written);
+    if(cryptor)CCCryptorRelease(cryptor);
+    if(status!=kCCSuccess || written!=input.size())throw std::runtime_error("Player package cryptography failed");
+    if(encrypt){const auto mac=authenticate(out);std::memcpy(header.data()+20,mac.data(),16);}
+    return out;
+}
 #else
 Bytes Crypt(bool,const Bytes&,const Key&,Bytes&) {throw std::runtime_error("Encrypted Windows player packages require Windows");}
 #endif
@@ -100,6 +133,8 @@ Key RandomKey() {
     Key key{};
 #ifdef _WIN32
     Check(BCryptGenRandom(nullptr,key.data(),key.size(),BCRYPT_USE_SYSTEM_PREFERRED_RNG));
+#elif defined(__APPLE__)
+    arc4random_buf(key.data(),key.size());
 #else
     throw std::runtime_error("Windows player packaging requires Windows");
 #endif
@@ -116,6 +151,8 @@ bool WritePack(const fs::path& p,const Entries& entries,const Key& key,std::stri
         Bytes header(36);std::memcpy(header.data(),"MIPPAK01",8);
 #ifdef _WIN32
         Check(BCryptGenRandom(nullptr,header.data()+8,12,BCRYPT_USE_SYSTEM_PREFERRED_RNG));
+#elif defined(__APPLE__)
+        arc4random_buf(header.data()+8,12);
 #endif
         auto cipher=Crypt(true,payload,key,header);header.insert(header.end(),cipher.begin(),cipher.end());
         DiskWrite(p,header);error.clear();return true;

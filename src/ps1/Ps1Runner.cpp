@@ -2,6 +2,7 @@
 #include "Ps1EditorPrefs.h"
 #include "../assets/AssetManager.h"
 #include "../core/Log.h"
+#include "../core/MacProcess.h"
 #include <cstdlib>
 #include <filesystem>
 #include <iterator>
@@ -189,6 +190,23 @@ LaunchResult LaunchInEmulator(const LaunchRequest& request) {
 
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
+
+    result.success = true;
+    result.message = "Launched emulator: " + PathUtf8::ToString(emuPath.filename());
+    MIPSYNC_INFO("{}", result.message);
+    MIPSYNC_INFO("PS1 emulator cmd: \"{}\" {}", PathUtf8::ToString(emuPath), args.str());
+    return result;
+#elif defined(__APPLE__)
+    std::vector<std::string> command = MacProcess::SplitArguments(args.str());
+    command.insert(command.begin(), emulator);
+    const fs::path workDir =
+        family == EmulatorFamily::PcsxRedux
+            ? emuPath.parent_path()
+            : (hasExe ? exe.parent_path() : emuPath.parent_path());
+    if (!MacProcess::Launch(command, workDir)) {
+        result.message = "Cannot start emulator: " + emulator;
+        return result;
+    }
 
     result.success = true;
     result.message = "Launched emulator: " + PathUtf8::ToString(emuPath.filename());

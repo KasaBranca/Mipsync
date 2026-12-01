@@ -1,6 +1,7 @@
 #include "Ps1Toolchain.h"
 #include "../assets/AssetManager.h"
 #include "../core/Log.h"
+#include "../core/RuntimePaths.h"
 #include <fstream>
 #include <cstring>
 #include <nlohmann/json.hpp>
@@ -15,6 +16,8 @@ fs::path HubConfigDir() {
 #ifdef _WIN32
     if (const wchar_t* appdata = _wgetenv(L"APPDATA"))
         return fs::path(appdata) / "MipsyncEngine";
+#elif defined(__APPLE__)
+    return GetEngineSettingsDirectory();
 #endif
     return fs::path();
 }

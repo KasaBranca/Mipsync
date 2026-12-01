@@ -5,6 +5,7 @@
 #include "BootLogo.h"
 #include "../build/BuildManifest.h"
 #include "../core/Log.h"
+#include "../core/MacProcess.h"
 #include "../core/NativePaths.h"
 #include "../assets/AssetManager.h"
 #include "../mips/PS1SceneExport.h"
@@ -444,7 +445,38 @@ bool RunPowerShellBuild(const fs::path& script, const fs::path& workingDir,
         return false;
     }
 }
+#elif defined(__APPLE__)
+// Same short scratch workspace as Windows: PSn00bSDK tools mishandle spaces.
+bool RunCMakeBuild(const fs::path& script, const fs::path& workingDir, const std::string& sdkRoot,
+                   const fs::path& artifactDirectory, std::string& outLog) {
+    const auto scratch = fs::canonical(fs::temp_directory_path()) / ("mpb-" + std::to_string(getpid()));
+    struct Cleanup {
+        fs::path path;
+        ~Cleanup() { std::error_code ec; fs::remove_all(path, ec); }
+    } cleanup{scratch};
+    try {
+        NativePaths::RemoveTree(scratch);
+        NativePaths::CopyTree(workingDir / "ps1_src", scratch / "ps1_src", true);
+        const fs::path logPath = workingDir / "build.log";
+        const int log = open(logPath.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
+        const int exitCode = MacProcess::Run({"cmake", "-DPRODUCT_ROOT=" + scratch.native(), "-DSDK_ROOT=" + sdkRoot,
+                                              "-P", script.native()}, scratch, log);
+        if (log >= 0) close(log);
+        std::ifstream in(logPath);
+        outLog.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        if (exitCode < 0) outLog += "\ncmake was not found. Install it, for example with: brew install cmake ninja";
+        if (exitCode != 0) return false;
+        NativePaths::CopyTree(scratch / "out", artifactDirectory);
+        NativePaths::CopyTree(scratch / "ps1_src" / "build", workingDir / "ps1_src" / "build");
+        return true;
+    } catch (const std::exception& ex) {
+        outLog += "\nArtifact finalization failed: "; outLog += ex.what();
+        return false;
+    }
+}
+#endif
 
+#if defined(_WIN32) || defined(__APPLE__)
 std::string SummarizeBuildLog(const std::string& log) {
     if (log.empty()) return {};
     std::string last;
@@ -653,15 +685,19 @@ Ps1BuildResult Build(const Ps1BuildRequest& request) {
                 MIPSYNC_WARN("Mipsync PS1 export: {}", d);
         }
 
-        fs::copy_file(templates / "build_mipsync.ps1", productRoot / "build.ps1",
-                      fs::copy_options::overwrite_existing, ec);
+#ifdef __APPLE__
+        const fs::path script = productRoot / "build.cmake";
+        fs::copy_file(templates / "build_mipsync.cmake", script, fs::copy_options::overwrite_existing, ec);
+#else
+        const fs::path script = productRoot / "build.ps1";
+        fs::copy_file(templates / "build_mipsync.ps1", script, fs::copy_options::overwrite_existing, ec);
+#endif
 
         const std::string sysCnf = "BOOT = cdrom:\\PSX.EXE;1\r\nTCB = 4\r\nEVENT = 10\r\nSTACK = "
                                    "801FFF00\r\n";
         WriteText(outDir / "SYSTEM.CNF", sysCnf, error);
 
-#ifdef _WIN32
-        const fs::path script = productRoot / "build.ps1";
+#if defined(_WIN32) || defined(__APPLE__)
         std::string log;
         bool sdkBuilt = false;
         bool fellBack = false;
@@ -674,7 +710,11 @@ Ps1BuildResult Build(const Ps1BuildRequest& request) {
                 log = "PSn00bSDK not found. Install it from the Hub (PS1 Toolchain), then rebuild.";
             } else {
                 progress(0.72f, "Compiling with PSn00bSDK");
+#ifdef _WIN32
                 const bool ran = RunPowerShellBuild(script, productRoot, engineDir, sdkRootStr, outDir, log);
+#else
+                const bool ran = RunCMakeBuild(script, productRoot, sdkRootStr, outDir, log);
+#endif
                 const fs::path psx = outDir / "PSX.EXE";
                 const bool hasPsx = fs::is_regular_file(psx, ec);
                 sdkBuilt = ran && hasPsx;

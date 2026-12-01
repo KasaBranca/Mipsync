@@ -1,0 +1,2 @@
+# Store text as LF; Windows checkouts may still use CRLF.
+* text=auto

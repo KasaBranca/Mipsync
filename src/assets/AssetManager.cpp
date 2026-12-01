@@ -22,7 +22,8 @@ AssetManager& AssetManager::Get() {
 
 void AssetManager::SetProjectRoot(const std::string& root) {
     std::error_code ec;
-    fs::path absRoot = fs::absolute(PathUtf8::FromString(root), ec);
+    // absolute("") is the working directory on libc++; keep "no project" empty.
+    fs::path absRoot = root.empty() ? fs::path{} : fs::absolute(PathUtf8::FromString(root), ec);
     const std::string newRoot = ec ? root : PathUtf8::ToString(absRoot);
     if (newRoot == m_Root)
         return;

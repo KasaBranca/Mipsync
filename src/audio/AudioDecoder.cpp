@@ -17,6 +17,8 @@
 #include <mfreadwrite.h>
 #include <objbase.h>
 #include <shlwapi.h>
+#elif defined(__APPLE__)
+#include <AudioToolbox/AudioToolbox.h>
 #endif
 
 namespace MipsyncEngine {
@@ -155,6 +157,58 @@ bool DecodeMediaFoundation(const std::string& path, DecodedAudio& out, std::stri
     if (FAILED(hr) || out.monoSamples.empty()) { error = "audio decode failed"; return false; }
     return true;
 }
+#elif defined(__APPLE__)
+bool DecodeAudioToolbox(const std::string& path, DecodedAudio& out, std::string& error) {
+    // AudioFile callbacks serve loose and packed assets from the same bytes.
+    const auto encoded = AssetFiles::Read(PathUtf8::FromString(path));
+    AudioFileID file = nullptr;
+    ExtAudioFileRef reader = nullptr;
+    OSStatus status = AudioFileOpenWithCallbacks(
+        const_cast<AssetFiles::Bytes*>(&encoded),
+        [](void* data, SInt64 position, UInt32 requested, void* buffer, UInt32* actual) -> OSStatus {
+            const auto& bytes = *static_cast<const AssetFiles::Bytes*>(data);
+            const auto start = std::min<size_t>(static_cast<size_t>(position), bytes.size());
+            *actual = static_cast<UInt32>(std::min<size_t>(requested, bytes.size() - start));
+            std::memcpy(buffer, bytes.data() + start, *actual);
+            return noErr;
+        },
+        nullptr,
+        [](void* data) -> SInt64 { return static_cast<SInt64>(static_cast<const AssetFiles::Bytes*>(data)->size()); },
+        nullptr, 0, &file);
+    if (status == noErr) status = ExtAudioFileWrapAudioFileID(file, false, &reader);
+    AudioStreamBasicDescription format{};
+    UInt32 size = sizeof(format);
+    if (status == noErr) status = ExtAudioFileGetProperty(reader, kExtAudioFileProperty_FileDataFormat, &size, &format);
+    const UInt32 channels = format.mChannelsPerFrame;
+    out.sampleRate = static_cast<uint32_t>(format.mSampleRate);
+    out.channels = channels;
+    format = {};
+    format.mFormatID = kAudioFormatLinearPCM;
+    format.mFormatFlags = kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked;
+    format.mSampleRate = out.sampleRate;
+    format.mChannelsPerFrame = channels;
+    format.mBitsPerChannel = 16;
+    format.mFramesPerPacket = 1;
+    format.mBytesPerFrame = format.mBytesPerPacket = channels * 2;
+    if (status == noErr) status = ExtAudioFileSetProperty(reader, kExtAudioFileProperty_ClientDataFormat, sizeof(format), &format);
+    std::vector<int16_t> pcm(status == noErr ? 4096 * channels : 0);
+    while (status == noErr) {
+        AudioBufferList list{1, {{channels, static_cast<UInt32>(pcm.size() * 2), pcm.data()}}};
+        UInt32 frames = 4096;
+        status = ExtAudioFileRead(reader, &frames, &list);
+        if (status != noErr || frames == 0) break;
+        out.playbackSamples.insert(out.playbackSamples.end(), pcm.begin(), pcm.begin() + frames * channels);
+        for (UInt32 frame = 0; frame < frames; ++frame) {
+            int sum = 0;
+            for (UInt32 ch = 0; ch < channels; ++ch) sum += pcm[frame * channels + ch];
+            out.monoSamples.push_back(static_cast<float>(sum) / (32768.0f * static_cast<float>(channels)));
+        }
+    }
+    if (reader) ExtAudioFileDispose(reader);
+    if (file) AudioFileClose(file);
+    if (status != noErr || out.monoSamples.empty()) { error = "audio decode failed"; return false; }
+    return true;
+}
 #endif
 } // namespace
 
@@ -168,6 +222,9 @@ bool DecodeAudioFile(const std::string& absolutePath, DecodedAudio& outAudio,
     if (ext == ".vag") return DecodeVag(absolutePath, outAudio, outError);
 #ifdef _WIN32
     return DecodeMediaFoundation(absolutePath, outAudio, outError);
+#elif defined(__APPLE__)
+    try { return DecodeAudioToolbox(absolutePath, outAudio, outError); }
+    catch (const std::exception& ex) { outError = ex.what(); return false; }
 #else
     outError = "audio decoding unavailable";
     return false;

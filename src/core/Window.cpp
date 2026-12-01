@@ -1,5 +1,7 @@
 #include "Window.h"
 #include "Win32AppIcon.h"
+#include "MacPlatform.h"
+#include "RuntimePaths.h"
 #include "Log.h"
 #include <stb_image.h>
 #include <filesystem>
@@ -28,6 +30,10 @@ static void TrySetWindowIconFromPng(GLFWwindow* window, const std::filesystem::p
 static void ApplyWindowIcon(GLFWwindow* window) {
 #ifdef _WIN32
     Win32AppIcon::ApplyToGlfwWindow(window);
+#elif defined(__APPLE__)
+    // Cocoa windows have no icon of their own; the Dock shows the application's.
+    (void)window;
+    MacPlatform::SetDockIcon(GetBundledResourcesDirectory() / "icons" / "dock_icon.png");
 #else
     namespace fs = std::filesystem;
     const fs::path rel = fs::path("resources") / "icons" / "app_icon.png";

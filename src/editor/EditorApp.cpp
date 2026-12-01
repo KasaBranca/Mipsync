@@ -7,6 +7,7 @@
 #endif
 #include <windows.h>
 #endif
+#include "../core/MacProcess.h"
 #include "AssetBrowserPanel.h"
 #include "EditorAnimatorControllerInspector.h"
 #include "EditorAnimatorGraph.h"
@@ -3364,6 +3365,11 @@ void EditorApp::TriggerRestart() {
     } else {
         MIPSYNC_WARN("Failed to restart editor: error {}", GetLastError());
     }
+#elif defined(__APPLE__)
+    if (MacProcess::Launch({GetExecutablePath().native(), "--project", m_Engine->GetProjectPath()}))
+        m_Engine->Quit();
+    else
+        MIPSYNC_WARN("Failed to restart editor");
 #else
     m_Engine->Quit();
 #endif
@@ -3640,8 +3646,12 @@ void EditorApp::HandleEditorShortcuts() {
 
 void EditorApp::HandlePlayModeShortcuts() {
     if (IsPreparingPlay()) return;
+#ifdef __APPLE__
+    const bool ctrl = ImGui::GetIO().KeyCtrl; // Command, as in the editor shortcuts.
+#else
     const bool ctrl = Input::IsKeyPressed(GLFW_KEY_LEFT_CONTROL) ||
                       Input::IsKeyPressed(GLFW_KEY_RIGHT_CONTROL);
+#endif
     const bool shift = Input::IsKeyPressed(GLFW_KEY_LEFT_SHIFT) ||
                        Input::IsKeyPressed(GLFW_KEY_RIGHT_SHIFT);
     const bool alt = Input::IsKeyPressed(GLFW_KEY_LEFT_ALT) ||

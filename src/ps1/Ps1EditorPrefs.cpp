@@ -1,5 +1,6 @@
 #include "Ps1EditorPrefs.h"
 #include "../assets/AssetManager.h"
+#include "../core/RuntimePaths.h"
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -23,6 +24,8 @@ fs::path EditorPrefsPath() {
     if (const char* appdata = std::getenv("APPDATA")) {
         return fs::path(appdata) / "MipsyncEngine" / "editor.json";
     }
+#elif defined(__APPLE__)
+    return GetEngineSettingsDirectory() / "editor.json";
 #endif
     return fs::current_path() / ".mipsync" / "editor.json";
 }
@@ -89,7 +92,7 @@ fs::path ExecutableDir() {
         return {};
     return fs::path(buf).parent_path();
 #else
-    return fs::current_path();
+    return GetExeDirectory();
 #endif
 }
 
@@ -100,7 +103,8 @@ std::string FindBundledEmulator() {
     const fs::path exeDir = ExecutableDir();
     if (exeDir.empty())
         return {};
-    const fs::path bundled = exeDir / "ps1_runtime" / "emulator" / "pcsx-redux.exe";
+    const fs::path bundled = exeDir / "ps1_runtime" / "emulator" /
+                             (std::string("pcsx-redux") + kExecutableSuffix);
     if (fs::is_regular_file(bundled, ec))
         return PathUtf8::ToString(bundled);
     return {};
@@ -152,6 +156,12 @@ std::string ResolveEmulatorPath(const EditorPrefs& prefs) {
             if (fs::is_regular_file(p, ec))
                 return PathUtf8::ToString(p);
         }
+    }
+#elif defined(__APPLE__)
+    for (const char* app : {"/Applications/PCSX-Redux.app/Contents/MacOS/pcsx-redux",
+                            "/Applications/DuckStation.app/Contents/MacOS/DuckStation"}) {
+        if (exists(app))
+            return app;
     }
 #endif
 

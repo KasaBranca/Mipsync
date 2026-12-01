@@ -36,6 +36,9 @@
 #  include <shellapi.h>
 #  include <commdlg.h>
 #endif
+#include "../core/MacPlatform.h"
+#include "../core/MacProcess.h"
+#include "../core/RuntimePaths.h"
 
 namespace MipsyncEngine {
 
@@ -81,10 +84,17 @@ std::string OpenFileDialogW(const wchar_t* filter, HWND owner = nullptr) {
 }
 #endif
 
+const char* RevealLabel() {
+    static const std::string label = std::string("Reveal in ") + kFileManagerName;
+    return label.c_str();
+}
+
 void RevealFolderInOS(const std::string& absPath) {
 #ifdef _WIN32
     std::wstring wpath = std::filesystem::path(PathUtf8::FromString(absPath)).wstring();
     ShellExecuteW(nullptr, L"open", wpath.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+#elif defined(__APPLE__)
+    MacProcess::Launch({"/usr/bin/open", absPath});
 #else
     (void)absPath;
 #endif
@@ -1091,7 +1101,7 @@ void AssetBrowserPanel::DrawAssetContextMenu(const AssetEntry& entry, size_t ent
         EditorMenu::MenuItem(selCount > 1 ? "Delete Selected" : "Delete"))
         DeleteSelectedAssets();
 
-    if (EditorMenu::MenuItem("Reveal in Explorer")) {
+    if (EditorMenu::MenuItem(RevealLabel())) {
         if (entry.isSubAsset && !entry.parentModelPath.empty()) {
             const std::string abs = AssetManager::Get().ToAbsolute(entry.parentModelPath);
             fs::path target = PathUtf8::FromString(abs);
@@ -1549,12 +1559,12 @@ void AssetBrowserPanel::DrawPanelContextMenu() {
         CreateAssetAndBeginRename(AssetKind::AnimatorController);
     if (EditorMenu::MenuItem("New Script"))
         CreateAssetAndBeginRename(AssetKind::Script);
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
     if (EditorMenu::MenuItem("Import..."))
         m_OpenImportDialog = true;
 #endif
     ImGui::Separator();
-    if (EditorMenu::MenuItem("Reveal in Explorer")) {
+    if (EditorMenu::MenuItem(RevealLabel())) {
         const std::string abs =
             AssetManager::Get().ToAbsolute(NormalizeContentFolder(m_CurrentFolder));
         RevealFolderInOS(abs);
@@ -2643,6 +2653,13 @@ void AssetBrowserPanel::RunPendingImportDialog() {
         return;
     }
 
+    if (!picked.empty())
+        ImportExternalPath(picked);
+#elif defined(__APPLE__)
+    if (!m_OpenImportDialog) return;
+    m_OpenImportDialog = false;
+
+    const std::string picked = MacPlatform::OpenFileDialog();
     if (!picked.empty())
         ImportExternalPath(picked);
 #endif

@@ -10,6 +10,7 @@
 #include "mips/Parser.h"
 #include "mips/MipsScriptLoader.h"
 #include "bootstrap/AgentIntegration.h"
+#include "core/RuntimePaths.h"
 #include "project/Project.h"
 
 #include <iostream>
@@ -317,12 +318,13 @@ int main() {
 
         const fs::path repositoryRoot = fs::path(__FILE__).parent_path().parent_path();
         const fs::path installRoot = root / "fake_editor_version";
+        const std::string cliName = std::string("mipsync") + MipsyncEngine::kExecutableSuffix;
         fs::create_directories(installRoot / "skills", ec);
         fs::copy(repositoryRoot / "skills" / "mipsync-cli",
                  installRoot / "skills" / "mipsync-cli",
                  fs::copy_options::recursive, ec);
         {
-            std::ofstream cli(installRoot / "mipsync.exe");
+            std::ofstream cli(installRoot / cliName);
             cli << "test";
         }
 
@@ -344,7 +346,7 @@ int main() {
                                      "references" / "runtime.md");
         const std::string runtimeContents((std::istreambuf_iterator<char>(runtimeBinding)),
                                           std::istreambuf_iterator<char>());
-        ok &= Check(runtimeContents.find((installRoot / "mipsync.exe").string()) !=
+        ok &= Check(runtimeContents.find((installRoot / cliName).string()) !=
                         std::string::npos,
                     "Agent Skill records the matching Editor version CLI path");
 
@@ -371,7 +373,7 @@ int main() {
         ok &= Check(!fs::exists(skill / "references/retired.md"), "retired Skill references are removed");
         std::ifstream newBinding(skill / "references/runtime.md");
         const std::string bindingText((std::istreambuf_iterator<char>(newBinding)), {});
-        ok &= Check(bindingText.find((newInstall / "mipsync.exe").string()) != std::string::npos,
+        ok &= Check(bindingText.find((newInstall / cliName).string()) != std::string::npos,
                     "upgraded Skill binds to new Editor CLI");
         const auto reopened = MipsyncEngine::EnsureAgentIntegration(root, newInstall);
         ok &= Check(reopened.success && !reopened.skillUpdated && !reopened.instructionsUpdated,
