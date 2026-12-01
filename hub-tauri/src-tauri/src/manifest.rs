@@ -1,8 +1,8 @@
 use serde::{Deserialize, Serialize};
 
-const OWNER_REPO: &str = "KasaBranca/Mipsync";
+const OWNER_REPO: &str = "MipsyncLabs/Mipsync";
 const MANIFEST_LATEST_URL: &str =
-    "https://github.com/KasaBranca/Mipsync/releases/latest/download/manifest.json";
+    "https://github.com/MipsyncLabs/Mipsync/releases/latest/download/manifest.json";
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]

@@ -7,7 +7,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
 $tag = "v$Version"
-$repository = "KasaBranca/Mipsync"
+$repository = "MipsyncLabs/Mipsync"
 $root = (Resolve-Path "$PSScriptRoot/..").Path
 $outDir = Join-Path $root "release"
 $engineZip = Join-Path $outDir "MipsyncEngine_Windows_x64.zip"

@@ -55,7 +55,7 @@ if ($HubManifestVersion) {
   }
   $hubManifestTag = "v$bridge"
 }
-$repository = "KasaBranca/Mipsync"
+$repository = "MipsyncLabs/Mipsync"
 if ($Version -notmatch '^(?<major>[1-9][0-9]*)\.(?<minor>0|[1-9][0-9]*)\.(?<patch>0|[1-9][0-9]*)(?<channel>[abf])(?<build>[1-9][0-9]*)$' -or [int]$Matches.major -ge 2000) {
   throw "Release version must use MAJOR.MINOR.PATCH[abf]BUILD, for example 1.0.0f1: $Version"
 }

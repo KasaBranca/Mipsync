@@ -1,7 +1,7 @@
 use serde::Deserialize;
 
 const API_BASE: &str = "https://api.github.com";
-const REPO: &str = "KasaBranca/Mipsync";
+const REPO: &str = "MipsyncLabs/Mipsync";
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "snake_case")]
