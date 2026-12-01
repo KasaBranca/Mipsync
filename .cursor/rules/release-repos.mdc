@@ -5,7 +5,7 @@ alwaysApply: true
 
 # Public repository and release workflow (IMPORTANT)
 
-`KasaBranca/Mipsync` is both the public source repository and the distribution
+`MipsyncLabs/Mipsync` is both the public source repository and the distribution
 repository. Develop on short-lived branches and merge to `main` often, through
 pull requests whose CI (`.github/workflows/ci.yml`) passes on Windows and macOS.
 Never force-push or replace the history of `main`.
@@ -28,7 +28,7 @@ commit with passing CI.
     - `MipsyncHub.exe`
     - `MipsyncHubUpdater.exe` (used for self-update)
 
-- Publish to `KasaBranca/Mipsync` via `gh release create vX.Y.Z ...` with assets:
+- Publish to `MipsyncLabs/Mipsync` via `gh release create vX.Y.Z ...` with assets:
   - Engine zip
   - Hub zip (omit if Hub was not changed; reuse the previous release's zip URL in manifest)
 
@@ -46,7 +46,7 @@ The `manifest.json` uploaded with each release contains a `hub.version` field.
 
 ## Hub behavior contract
 
-- Hub lists **all GitHub Releases** from `KasaBranca/Mipsync` and installs editor zips.
+- Hub lists **all GitHub Releases** from `MipsyncLabs/Mipsync` and installs editor zips.
 - Hub updates itself using `MipsyncHubUpdater.exe` (cannot overwrite a running exe).
 - `check_hub_update()` compares the embedded `MIPSYNC_RELEASE_VERSION` against
   `manifest.hub.version` using era-aware version ordering. Formal versions sort

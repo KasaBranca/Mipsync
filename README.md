@@ -115,7 +115,7 @@ Visit the [Mipsync website](https://mipsyncweb.pages.dev/) for the current proje
 ### Build the editor
 
 ```powershell
-git clone https://github.com/KasaBranca/Mipsync.git
+git clone https://github.com/MipsyncLabs/Mipsync.git
 cd Mipsync
 .\scripts\BuildEngine.ps1
 ```
