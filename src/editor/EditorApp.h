@@ -315,6 +315,10 @@ private:
     bool m_SceneViewHovered = false;
     bool m_SceneViewFocused = false;
     float m_LastSceneViewAspect = 16.0f / 9.0f;
+    /// Top-left of the rendered Scene View image (anchors the ProModeler overlay).
+    ImVec2 m_SceneViewImageMin{ 0.0f, 0.0f };
+    ImVec2 m_SceneViewImageSize{ 0.0f, 0.0f };
+    bool m_SceneViewImageValid = false;
     uint32_t m_SelectedEntityID = 0;
     uint32_t m_PendingReferenceEntityID = 0;
     std::string m_PendingReferenceAssetPath;
@@ -337,7 +341,7 @@ private:
     std::vector<size_t> m_ProModelerSelectedFaceTriangles;
     bool m_ProModelerSelectionIsExtrudedCap = false;
 
-    DockLayoutPreset m_DockLayoutPreset = DockLayoutPreset::SceneTopGameBottom;
+    DockLayoutPreset m_DockLayoutPreset = DockLayoutPreset::ClassicEditor;
     ImGuiID m_SceneConsoleDockNodeId = 0;
     ImGuiID m_ProjectDockNodeId = 0;
     bool m_ForceSceneViewTab = false;

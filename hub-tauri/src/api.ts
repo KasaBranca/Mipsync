@@ -38,8 +38,18 @@ export async function removeProject(path: string): Promise<void> {
   return invoke("remove_project", { path });
 }
 
-export async function openProject(path: string): Promise<void> {
-  return invoke("open_project", { path });
+export type OpenProjectResult =
+  | { status: "opened" }
+  | { status: "missingEditor"; version: string; localEditorAvailable: boolean };
+
+export async function openProject(path: string, useLocalEditor = false): Promise<OpenProjectResult> {
+  return invoke<OpenProjectResult>("open_project", { path, useLocalEditor });
+}
+
+export type RevealAction = "explorer" | "terminal";
+
+export async function revealProject(path: string, action: RevealAction): Promise<void> {
+  return invoke("reveal_project", { path, action });
 }
 
 export async function setProjectEngineVersion(
@@ -86,6 +96,8 @@ export type InstallsState = {
   installsRoot: string;
   activeVersion: string | null;
   installed: InstalledEditor[];
+  keptEditorVersions: string[];
+  rollbackVersion: string | null;
   psn00bsdkDir: string | null;
   openbiosPath: string | null;
 };
@@ -111,8 +123,8 @@ export async function getInstallsState(): Promise<InstallsState> {
   return invoke<InstallsState>("get_installs_state");
 }
 
-export async function installEditorRelease(version: string): Promise<InstallsState> {
-  return invoke<InstallsState>("install_editor_release", { version });
+export async function installEditorRelease(version: string, makeActive = false): Promise<InstallsState> {
+  return invoke<InstallsState>("install_editor_release", { version, makeActive });
 }
 
 export async function uninstallEditorRelease(version: string): Promise<InstallsState> {
@@ -121,6 +133,29 @@ export async function uninstallEditorRelease(version: string): Promise<InstallsS
 
 export async function setActiveEditor(version: string | null): Promise<InstallsState> {
   return invoke<InstallsState>("set_active_editor", { version });
+}
+
+export async function setEditorKept(version: string, keep: boolean): Promise<InstallsState> {
+  return invoke<InstallsState>("set_editor_kept", { version, keep });
+}
+
+export type EditorCleanupCandidate = {
+  version: string;
+  bytes: number;
+};
+
+export async function getEditorCleanupCandidates(): Promise<EditorCleanupCandidate[]> {
+  return invoke<EditorCleanupCandidate[]>("get_editor_cleanup_candidates");
+}
+
+export type EditorCleanupResult = {
+  removed: string[];
+  failures: string[];
+  installs: InstallsState;
+};
+
+export async function cleanupEditorInstalls(versions: string[]): Promise<EditorCleanupResult> {
+  return invoke<EditorCleanupResult>("cleanup_editor_installs", { versions });
 }
 
 export type Ps1ToolchainState = {

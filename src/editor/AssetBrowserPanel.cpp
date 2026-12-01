@@ -50,8 +50,8 @@ bool TrackAssetUndo(EditorApp* editor, const fs::path& path, bool recursive = fa
 // Asset thumbnails often use the editor's blue accent themselves. Keep file
 // selection neutral so the artwork remains readable instead of merging into
 // a saturated blue tile.
-const ImVec4 kProjectSelectionBg = UiTokens::Hex(0x545454);
-const ImVec4 kProjectSelectionBorder = UiTokens::Hex(0x787878);
+const ImVec4 kProjectSelectionBg = UiTokens::Rgba(0xFFFFFF, 0x24);
+const ImVec4 kProjectHoverBg = UiTokens::Rgba(0xFFFFFF, 0x0F);
 
 bool StrEndsWithCI(const std::string& s, const std::string& suffix) {
     if (s.size() < suffix.size()) return false;
@@ -1600,12 +1600,25 @@ void AssetBrowserPanel::DrawFolderTreeNode(const std::string& projectRelPath, co
         flags |= ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;
     }
 
-    ImGui::PushStyleColor(ImGuiCol_Header, kProjectSelectionBg);
-    if (readOnly)
-        ImGui::PushStyleColor(ImGuiCol_Text, EditorTheme::TextMuted);
+    flags |= ImGuiTreeNodeFlags_FramePadding;
     bool open = ImGui::TreeNodeEx(projectRelPath.empty() ? "(root)" : projectRelPath.c_str(),
-                                  flags, "%s", displayName.c_str());
-    ImGui::PopStyleColor(readOnly ? 2 : 1);
+                                  flags, "%s", "");
+    {
+        // Folder glyph + label, drawn like Hierarchy rows.
+        const ImVec2 rowMin = ImGui::GetItemRectMin(), rowMax = ImGui::GetItemRectMax();
+        const float iconSize = std::round(ImGui::GetFontSize() * 1.25f);
+        const float labelX = rowMin.x + ImGui::GetTreeNodeToLabelSpacing();
+        const float centerY = (rowMin.y + rowMax.y) * 0.5f;
+        ImDrawList* rowDraw = ImGui::GetWindowDrawList();
+        DrawFolderGlyph(rowDraw, ImVec2(labelX + iconSize * 0.5f, centerY), iconSize,
+                        readOnly ? IM_COL32(255, 255, 255, 110) : IM_COL32_WHITE);
+        const ImVec2 textSize = ImGui::CalcTextSize(displayName.c_str());
+        rowDraw->PushClipRect(ImVec2(labelX, rowMin.y), rowMax, true);
+        rowDraw->AddText(ImVec2(labelX + iconSize + 6.0f, std::floor(centerY - textSize.y * 0.5f)),
+                         ImGui::GetColorU32(readOnly ? EditorTheme::TextMuted : EditorTheme::TextPrimary),
+                         displayName.c_str());
+        rowDraw->PopClipRect();
+    }
     if (readOnly && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
         ImGui::SetTooltip("Read-only assets shipped with the engine.");
 
@@ -1666,9 +1679,11 @@ void AssetBrowserPanel::DrawFolderTreeNode(const std::string& projectRelPath, co
 }
 
 void AssetBrowserPanel::DrawFolderTree() {
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ImGui::GetStyle().ItemSpacing.x, 0.0f));
     for (const auto& topLevel : m_FolderTreeRoots) {
         DrawFolderTreeNode(topLevel, ContentRootLabel(topLevel));
     }
+    ImGui::PopStyleVar();
     DrawPanelContextMenu();
 }
 
@@ -1682,94 +1697,42 @@ void AssetBrowserPanel::DrawAssetThumbnail(ImDrawList* dl, const AssetEntry& ent
         return true;
     };
 
-    auto drawKindIconOrLabel = [&](AssetKind kind) {
-        ImVec2 iconMin = cellPos;
-        ImVec2 iconMax = cellMax;
-        const bool useCompactIcon =
-            kind == AssetKind::AnimationClip ||
-            kind == AssetKind::AnimatorController ||
-            kind == AssetKind::Scene ||
-            kind == AssetKind::Script;
-        if (useCompactIcon) {
-            constexpr float kIconScale = 0.65f;
-            const float inset = thumb * (1.0f - kIconScale) * 0.5f;
-            iconMin = ImVec2(cellPos.x + inset, cellPos.y + inset);
-            iconMax = ImVec2(cellMax.x - inset, cellMax.y - inset);
-        }
-
-        if (kind == AssetKind::Folder) {
-            // Keep the Project browser aligned with the bundled art direction.
-            // The vector icon is only a fallback for an incomplete install.
-            if (!TryDrawProjectAssetIcon(dl, AssetKind::Folder, cellPos, cellMax))
-                DrawFolderIcon(dl, cellPos, cellMax);
-            return;
-        }
-        if (TryDrawProjectAssetIcon(dl, kind, iconMin, iconMax, entry.projectRelPath))
-            return;
-        if (kind == AssetKind::Script) {
-            DrawScriptIcon(dl, iconMin, iconMax);
-            return;
-        }
-        const char* kindStr = AssetKindLabel(kind);
-        const ImVec2 ts = ImGui::CalcTextSize(kindStr);
-        dl->AddText(ImVec2(cellPos.x + (thumb - ts.x) * 0.5f, cellPos.y + (thumb - ts.y) * 0.5f),
-                    ImGui::ColorConvertFloat4ToU32(AssetKindColor(kind)), kindStr);
-    };
-
     if (entry.isDirectory || entry.kind == AssetKind::Folder) {
-        drawKindIconOrLabel(AssetKind::Folder);
+        DrawFolderIcon(dl, cellPos, cellMax);
         return;
     }
 
-    if (entry.kind == AssetKind::Script) {
-        drawKindIconOrLabel(AssetKind::Script);
-        return;
-    }
-
-    if (entry.kind == AssetKind::AnimationClip) {
-        drawKindIconOrLabel(AssetKind::AnimationClip);
-        return;
-    }
-
-    if (entry.kind == AssetKind::Model && m_Editor && m_Editor->GetEngine()) {
-        if (drawTex(AssetThumbnail::Get().GetMeshThumbnail(entry.projectRelPath,
-                                                           m_Editor->GetEngine()->GetRenderer())))
-            return;
-        drawKindIconOrLabel(AssetKind::Model);
-        return;
-    }
-
-    if (entry.kind == AssetKind::Texture) {
+    auto* engine = m_Editor ? m_Editor->GetEngine() : nullptr;
+    switch (entry.kind) {
+    case AssetKind::Texture:
         if (drawTex(AssetManager::Get().GetTexture(entry.projectRelPath)))
             return;
-        drawKindIconOrLabel(AssetKind::Texture);
-        return;
-    }
-
-    if (entry.kind == AssetKind::Material && m_Editor && m_Editor->GetEngine()) {
-        if (drawTex(AssetThumbnail::Get().GetMaterialThumbnail(entry.projectRelPath,
-                                                               m_Editor->GetEngine()->GetRenderer())))
+        break;
+    case AssetKind::Model:
+        if (engine && drawTex(AssetThumbnail::Get().GetMeshThumbnail(entry.projectRelPath,
+                                                                    engine->GetRenderer())))
             return;
-        drawKindIconOrLabel(AssetKind::Material);
-        return;
-    }
-
-    if (entry.kind == AssetKind::Audio) {
+        break;
+    case AssetKind::Material:
+        if (engine && drawTex(AssetThumbnail::Get().GetMaterialThumbnail(entry.projectRelPath,
+                                                                        engine->GetRenderer())))
+            return;
+        break;
+    case AssetKind::Audio:
         if (drawTex(AssetThumbnail::Get().GetAudioThumbnail(entry.projectRelPath)))
             return;
-        drawKindIconOrLabel(AssetKind::Audio);
-        return;
+        break;
+    case AssetKind::Prefab:
+        // A prefab without a referenced 3D model falls back to the file icon.
+        if (engine && drawTex(AssetThumbnail::Get().GetPrefabThumbnail(
+                          entry.projectRelPath, engine->GetRenderer())))
+            return;
+        break;
+    default:
+        break;
     }
 
-    if (entry.kind == AssetKind::Prefab) {
-        if (m_Editor && m_Editor->GetEngine())
-            drawTex(AssetThumbnail::Get().GetPrefabThumbnail(
-                entry.projectRelPath, m_Editor->GetEngine()->GetRenderer()));
-        // A prefab with no referenced 3D model intentionally shows only the tile background.
-        return;
-    }
-
-    drawKindIconOrLabel(entry.kind);
+    DrawAssetKindIcon(dl, entry.kind, cellPos, cellMax);
 }
 
 namespace {
@@ -1842,10 +1805,12 @@ void AssetBrowserPanel::DrawFileGridCell(const AssetEntry& entry, size_t display
         PointInScreenRect(io.MouseClickedPos[ImGuiMouseButton_Left], cellPos, expandMax);
 
     ImGui::SetCursorScreenPos(cellPos);
-    ImGui::PushStyleColor(ImGuiCol_Header, kProjectSelectionBg);
+    ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0, 0, 0, 0));
+    ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(0, 0, 0, 0));
+    ImGui::PushStyleColor(ImGuiCol_HeaderActive, ImVec4(0, 0, 0, 0));
     ImGui::Selectable("##cell", isSelected, ImGuiSelectableFlags_AllowDoubleClick,
                       ImVec2(cellThumb, cellThumb));
-    ImGui::PopStyleColor();
+    ImGui::PopStyleColor(3);
     if (m_PendingRevealPath == entry.projectRelPath) {
         ImGui::SetScrollHereY(0.5f);
         m_PendingRevealPath.clear();
@@ -1853,7 +1818,19 @@ void AssetBrowserPanel::DrawFileGridCell(const AssetEntry& entry, size_t display
     const bool cellHovered = ImGui::IsItemHovered();
 
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    DrawAssetThumbnail(dl, entry, cellPos, cellThumb);
+    const float nameHeight = ImGui::GetTextLineHeight() + 6.0f;
+    if (isSelected || cellHovered) {
+        dl->AddRectFilled(ImVec2(cellPos.x - 2.0f, cellPos.y - 2.0f),
+                          ImVec2(cellMax.x + 2.0f, cellMax.y + nameHeight),
+                          ImGui::ColorConvertFloat4ToU32(isSelected ? kProjectSelectionBg : kProjectHoverBg),
+                          EditorTheme::ShapeCornerMedium);
+    }
+    {
+        // Inset artwork so tiles breathe inside their plate.
+        const float inset = std::floor(cellThumb * 0.08f);
+        DrawAssetThumbnail(dl, entry, ImVec2(cellPos.x + inset, cellPos.y + inset),
+                           cellThumb - inset * 2.0f);
+    }
 
     if (showExpand) {
         const bool expandHot =
@@ -1873,10 +1850,6 @@ void AssetBrowserPanel::DrawFileGridCell(const AssetEntry& entry, size_t display
         }
     }
 
-    if (isSelected) {
-        const ImU32 sel = ImGui::ColorConvertFloat4ToU32(kProjectSelectionBorder);
-        dl->AddRect(cellPos, cellMax, sel, 0.0f, 0, 2.5f);
-    }
 
     if (!expandActivated && !clickStartedInExpand && entry.isDirectory &&
         ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && cellHovered) {
@@ -1936,12 +1909,23 @@ void AssetBrowserPanel::DrawFileGridCell(const AssetEntry& entry, size_t display
             CommitInlineRename(entry);
         }
     } else {
-        ImGui::PushTextWrapPos(ImGui::GetCursorPos().x + cellThumb);
-        if (entry.isSubAsset || IsReadOnlyAsset(entry.projectRelPath))
-            ImGui::TextColored(EditorTheme::TextMuted, "%s", entry.name.c_str());
-        else
-            ImGui::TextWrapped("%s", entry.name.c_str());
-        ImGui::PopTextWrapPos();
+        // One centered line; long names end in an ellipsis (full path in tooltip).
+        const ImVec2 nameMin(cellPos.x, ImGui::GetCursorScreenPos().y + 2.0f);
+        ImGui::Dummy(ImVec2(cellThumb, nameHeight - 4.0f));
+        const ImVec2 nameMax(cellPos.x + cellThumb, nameMin.y + ImGui::GetTextLineHeight());
+        const ImVec2 nameSize = ImGui::CalcTextSize(entry.name.c_str());
+        const bool muted = entry.isSubAsset || IsReadOnlyAsset(entry.projectRelPath);
+        ImGui::PushStyleColor(ImGuiCol_Text, muted ? EditorTheme::TextMuted
+                                         : isSelected ? EditorTheme::TextPrimary
+                                                      : EditorTheme::TextSecondary);
+        if (nameSize.x <= cellThumb) {
+            dl->AddText(ImVec2(std::floor(nameMin.x + (cellThumb - nameSize.x) * 0.5f), nameMin.y),
+                        ImGui::GetColorU32(ImGuiCol_Text), entry.name.c_str());
+        } else {
+            ImGui::RenderTextEllipsis(dl, nameMin, nameMax, nameMax.x, entry.name.c_str(), nullptr,
+                                      &nameSize);
+        }
+        ImGui::PopStyleColor();
     }
 
     ImGui::EndGroup();
@@ -2359,6 +2343,12 @@ void AssetBrowserPanel::OnImGuiRender() {
         ImGui::BeginChild("##tree", ImVec2(treeW, 0.0f), true);
         DrawFolderTree();
         ImGui::EndChild();
+        {
+            const ImVec2 treeMax = ImGui::GetItemRectMax();
+            const float x = std::floor(treeMax.x + ImGui::GetStyle().ItemSpacing.x * 0.5f) + 0.5f;
+            ImGui::GetWindowDrawList()->AddLine(ImVec2(x, ImGui::GetItemRectMin().y), ImVec2(x, treeMax.y),
+                                                ImGui::GetColorU32(EditorTheme::Border));
+        }
 
         ImGui::SameLine();
 

@@ -21,7 +21,8 @@ public:
     std::shared_ptr<Texture> GetMeshThumbnail(const std::string& projectRelativePath, Renderer& renderer);
     std::shared_ptr<Texture> GetMaterialThumbnail(const std::string& projectRelativePath, Renderer& renderer);
     std::shared_ptr<Texture> GetAudioThumbnail(const std::string& projectRelativePath);
-    /// Uses the first referenced model in a prefab. Returns null for model-less prefabs.
+    /// Renders the whole prefab (children, materials, ProModeler meshes, skinned
+    /// characters). Returns null for prefabs without any geometry.
     std::shared_ptr<Texture> GetPrefabThumbnail(const std::string& projectRelativePath,
                                                 Renderer& renderer);
 
@@ -49,11 +50,15 @@ private:
     std::unordered_map<std::string, std::shared_ptr<Texture>> m_AudioCache;
     /// Do not decode/write/load the same broken audio thumbnail every UI frame.
     std::unordered_set<std::string> m_AudioThumbnailFailed;
-    struct PrefabModelCacheEntry {
-        std::string modelPath;
+    struct PrefabCacheEntry {
         long long sourceStamp = 0;
+        /// Absolute paths of files the prefab references (staleness inputs).
+        std::vector<std::string> dependencies;
+        std::shared_ptr<Texture> texture;
+        /// No geometry or render failure; retried when an input changes.
+        bool failed = false;
     };
-    std::unordered_map<std::string, PrefabModelCacheEntry> m_PrefabModelCache;
+    std::unordered_map<std::string, PrefabCacheEntry> m_PrefabCache;
     /// Avoid re-loading huge FBX/OBJ every frame when thumbnail generation failed once.
     std::unordered_set<std::string> m_MeshThumbnailFailed;
     /// Skinned FBX: skip static mesh thumbnail path (use kind label instead).

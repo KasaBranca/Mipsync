@@ -3,6 +3,7 @@
 #include "AssetBrowserPanel.h"
 #include "EditorTheme.h"
 #include "EditorToolbar.h"
+#include "EditorIconSet.h"
 #include "../assets/AssetManager.h"
 #include "../animation/AnimatorControllerIO.h"
 #include "../animation/AnimationTypes.h"
@@ -624,7 +625,7 @@ void EditorApp::DrawAnimationPanel() {
     auto animationTransportButton = [&](const char* id, AnimationTransportIcon icon,
                                         bool active = false) {
         constexpr float width = 30.0f;
-        const float height = toolbar.Height();
+        const float height = toolbar.ItemHeight();
         const ImVec2 pos = ImGui::GetCursorScreenPos();
         ImGui::InvisibleButton(id, ImVec2(width, height));
         const bool hovered = ImGui::IsItemHovered();
@@ -633,54 +634,24 @@ void EditorApp::DrawAnimationPanel() {
         ImDrawList* draw = ImGui::GetWindowDrawList();
         const ImVec2 min = pos;
         const ImVec2 max(pos.x + width, pos.y + height);
-        ImVec4 face = active ? UiTokens::Success : UiTokens::BgTertiary;
+        ImVec4 face = active ? UiTokens::Brand : UiTokens::BgTertiary;
         if (held)
-            face = UiTokens::BgPressed;
-        else if (hovered && !active)
-            face = UiTokens::BgHover;
-        toolbar.CapsuleFace(face, static_cast<int>(icon), 5);
+            face = active ? UiTokens::BrandPressed : UiTokens::BgPressed;
+        else if (hovered)
+            face = active ? UiTokens::BrandHover : UiTokens::BgHover;
+        toolbar.CapsuleFace(face, static_cast<int>(icon), 5, 0.0f);
 
-        const ImU32 color = ImGui::ColorConvertFloat4ToU32(UiTokens::Icon);
+        const ImU32 color = ImGui::ColorConvertFloat4ToU32(active ? UiTokens::TextOnBrand : UiTokens::Icon);
         const ImVec2 center((min.x + max.x) * 0.5f, (min.y + max.y) * 0.5f);
-        auto drawLeftTriangle = [&]() {
-            draw->AddTriangleFilled(ImVec2(center.x + 3.0f, center.y - 4.5f),
-                                    ImVec2(center.x + 3.0f, center.y + 4.5f),
-                                    ImVec2(center.x - 3.0f, center.y), color);
-        };
-        auto drawRightTriangle = [&]() {
-            draw->AddTriangleFilled(ImVec2(center.x - 3.0f, center.y - 4.5f),
-                                    ImVec2(center.x - 3.0f, center.y + 4.5f),
-                                    ImVec2(center.x + 3.0f, center.y), color);
-        };
-
+        EditorIcon glyph = EditorIcon::Play;
         switch (icon) {
-        case AnimationTransportIcon::First:
-            draw->AddRectFilled(ImVec2(center.x - 5.0f, center.y - 5.0f),
-                                ImVec2(center.x - 3.0f, center.y + 5.0f), color);
-            drawLeftTriangle();
-            break;
-        case AnimationTransportIcon::Previous:
-            drawLeftTriangle();
-            break;
-        case AnimationTransportIcon::PlayPause:
-            if (state.playing) {
-                draw->AddRectFilled(ImVec2(center.x - 4.0f, center.y - 5.0f),
-                                    ImVec2(center.x - 1.5f, center.y + 5.0f), color);
-                draw->AddRectFilled(ImVec2(center.x + 1.5f, center.y - 5.0f),
-                                    ImVec2(center.x + 4.0f, center.y + 5.0f), color);
-            } else {
-                drawRightTriangle();
-            }
-            break;
-        case AnimationTransportIcon::Next:
-            drawRightTriangle();
-            break;
-        case AnimationTransportIcon::Last:
-            drawRightTriangle();
-            draw->AddRectFilled(ImVec2(center.x + 3.0f, center.y - 5.0f),
-                                ImVec2(center.x + 5.0f, center.y + 5.0f), color);
-            break;
+        case AnimationTransportIcon::First: glyph = EditorIcon::First; break;
+        case AnimationTransportIcon::Previous: glyph = EditorIcon::Previous; break;
+        case AnimationTransportIcon::PlayPause: glyph = state.playing ? EditorIcon::Pause : EditorIcon::Play; break;
+        case AnimationTransportIcon::Next: glyph = EditorIcon::Next; break;
+        case AnimationTransportIcon::Last: glyph = EditorIcon::Last; break;
         }
+        DrawEditorIcon(draw, glyph, center, 16.0f, color);
         toolbar.Item(false);
         return pressed;
     };

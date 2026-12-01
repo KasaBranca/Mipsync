@@ -19,7 +19,7 @@ bool DrawGameViewControls(GameViewSettings& settings) {
         modeWidth = ImGui::CalcTextSize("Maximized").x + 16.0f + ImGui::GetFrameHeight();
     }
     const bool wrap = 60.0f + statsWidth + gizmoWidth > toolbar.Width();
-    modeWidth = wrap ? toolbar.Width() : std::max(60.0f, std::min(modeWidth, toolbar.Width() - statsWidth - gizmoWidth));
+    modeWidth = wrap ? toolbar.Width() : std::max(60.0f, std::min(modeWidth, toolbar.RightAlignedX(statsWidth + gizmoWidth, 3) - 4.0f));
     const bool maximized = settings.playMode == GameViewPlayMode::Maximized;
     const char* preview = compact ? (maximized ? "Maximized" : "Focused")
                                   : (maximized ? "Play Maximized" : "Play Focused");
@@ -42,7 +42,7 @@ bool DrawGameViewControls(GameViewSettings& settings) {
         secondRow.emplace();
         toggles = &*secondRow;
     }
-    toggles->SetX(std::max(toggles->CursorX(), toggles->Width() - statsWidth - gizmoWidth));
+    toggles->SetX(std::max(toggles->CursorX(), toggles->RightAlignedX(statsWidth + gizmoWidth, 2)));
     auto toggle = [&](const char* label, ToolbarIcon icon, bool& enabled, float width, const char* tooltip) {
         if (toggles->CursorX() > 0.0f && width > toggles->Width() - toggles->CursorX() + 0.5f) {
             toggles->End();
@@ -50,8 +50,8 @@ bool DrawGameViewControls(GameViewSettings& settings) {
             toggles = &*secondRow;
         }
         const bool wasEnabled = enabled;
-        if (wasEnabled) ImGui::PushStyleColor(ImGuiCol_Button, EditorTheme::Selection);
-        if (toggles->IconButton(label, icon, width)) { enabled = !enabled; changed = true; }
+        if (wasEnabled) ImGui::PushStyleColor(ImGuiCol_Button, UiTokens::BgSelected);
+        if (toggles->IconButton(label, icon, width, wasEnabled)) { enabled = !enabled; changed = true; }
         if (wasEnabled) ImGui::PopStyleColor();
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tooltip);
     };

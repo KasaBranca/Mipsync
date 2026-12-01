@@ -23,7 +23,7 @@
  */
 
 // ─────────────────────────────────────────────────
-// Mipsync Engine — Godot Engine Editor Theme Design
+// Mipsync Engine — Editor Theme (Figma-style design system)
 // ─────────────────────────────────────────────────
 
 #include <imgui.h>
@@ -50,39 +50,48 @@ constexpr ImVec4 WithAlpha(ImVec4 c, float a) {
     return { c.x, c.y, c.z, a };
 }
 
-// Neutral editor chrome: quiet canvas, readable gray panels, darker tab rails,
-// and the Mipsync blue reserved for selection and interactive feedback.
-static constexpr ImVec4 Bg                = Hex(0x242628);
-static constexpr ImVec4 BgSecondary       = Hex(0x36383B);
-static constexpr ImVec4 BgTertiary        = Hex(0x44474B);
-static constexpr ImVec4 BgHover           = Hex(0x50545A);
-static constexpr ImVec4 BgPressed         = Hex(0x2A2D30);
-static constexpr ImVec4 BgSelected        = Hex(0x0D99FF);
+// Figma-style dark chrome. The app canvas sits behind floating panels; panels
+// share one surface tone; controls are one step lighter and borderless. Blue is
+// reserved for selection, focus and the primary action only.
+static constexpr ImVec4 Bg                = Hex(0x1E1E1E); // canvas, panel gaps
+static constexpr ImVec4 BgSecondary       = Hex(0x2C2C2C); // panel surface
+static constexpr ImVec4 BgTertiary        = Hex(0x383838); // controls, inputs
+static constexpr ImVec4 BgHover           = Hex(0x424242);
+static constexpr ImVec4 BgPressed         = Hex(0x303030);
+static constexpr ImVec4 BgRowHover        = Rgba(0xFFFFFF, 0x0F);
+static constexpr ImVec4 BgSelected        = Rgba(0x0D99FF, 0x4D); // list selection
 static constexpr ImVec4 BgSelectedStrong  = Hex(0x0D99FF);
+static constexpr ImVec4 BgMenu            = Hex(0x1F1F1F);
 
 // brand / interactive
 static constexpr ImVec4 Brand             = Hex(0x0D99FF);
 static constexpr ImVec4 BrandHover        = Hex(0x3AA9FF);
-static constexpr ImVec4 BrandPressed      = Hex(0x0878C9);
+static constexpr ImVec4 BrandPressed      = Hex(0x0A84DB);
 static constexpr ImVec4 BrandSecondary    = Hex(0x0D99FF);
-static constexpr ImVec4 BrandTertiary     = Hex(0x164B70);
+static constexpr ImVec4 BrandTertiary     = Hex(0x1B3A52);
+
+// Mipsync mark colors (logo bars). Used sparingly as identity accents.
+static constexpr ImVec4 MarkYellow        = Hex(0xF6C522);
+static constexpr ImVec4 MarkRed           = Hex(0xED1B24);
+static constexpr ImVec4 MarkTeal          = Hex(0x2CB7A4);
+static constexpr ImVec4 MarkBlue          = Hex(0x0185C6);
 
 // accent purple (variants / components)
 static constexpr ImVec4 Component         = Hex(0x9747FF);
 static constexpr ImVec4 ComponentHover    = Hex(0x8638E5);
 
 // text
-static constexpr ImVec4 Text              = Hex(0xECEEF1);
-static constexpr ImVec4 TextSecondary     = Hex(0xC3C7CD);
-static constexpr ImVec4 TextTertiary      = Hex(0xA0A6AE);
-static constexpr ImVec4 TextDisabled      = Hex(0x777D85);
+static constexpr ImVec4 Text              = Hex(0xEDEDED);
+static constexpr ImVec4 TextSecondary     = Hex(0xB4B4B4);
+static constexpr ImVec4 TextTertiary      = Hex(0x8C8C8C);
+static constexpr ImVec4 TextDisabled      = Hex(0x626262);
 static constexpr ImVec4 TextOnBrand       = Hex(0xFFFFFF);
-static constexpr ImVec4 TextBrand         = Hex(0x0D99FF);
+static constexpr ImVec4 TextBrand         = Hex(0x4CB3FF);
 
-// borders
-static constexpr ImVec4 Border            = Hex(0x27292C);
-static constexpr ImVec4 BorderHighlight   = Hex(0x60656D);
-static constexpr ImVec4 BorderStrong      = Hex(0x757C86);
+// borders: dividers only; surfaces are separated by tone, not outlines
+static constexpr ImVec4 Border            = Hex(0x3A3A3A);
+static constexpr ImVec4 BorderHighlight   = Hex(0x4A4A4A);
+static constexpr ImVec4 BorderStrong      = Hex(0x575757);
 static constexpr ImVec4 BorderSelected    = Hex(0x0D99FF);
 
 // feedback
@@ -95,10 +104,11 @@ static constexpr ImVec4 SuccessBg         = Hex(0x142A1E);
 static constexpr ImVec4 Warning           = Hex(0xFFCD29);
 static constexpr ImVec4 WarningText       = Hex(0xFAB815);
 
-// icons
-static constexpr ImVec4 Icon              = Rgba(0xFFFFFF, 0xE5);
-static constexpr ImVec4 IconSecondary     = Rgba(0xFFFFFF, 0x80);
-static constexpr ImVec4 IconBrand         = Hex(0x007BE5);
+// icons: one monochrome family; color only carries state
+static constexpr ImVec4 Icon              = Rgba(0xFFFFFF, 0xE0);
+static constexpr ImVec4 IconSecondary     = Rgba(0xFFFFFF, 0x99);
+static constexpr ImVec4 IconTertiary      = Rgba(0xFFFFFF, 0x66);
+static constexpr ImVec4 IconBrand         = Hex(0x0D99FF);
 
 } // namespace UiTokens
 
@@ -141,6 +151,16 @@ public:
 
     static ImVec4 GetClearColor();
 
+    /// Inter weights loaded at the editor size. Regular is the default font;
+    /// Medium marks tab-like/section labels, SemiBold marks headings.
+    static ImFont* FontMedium();
+    static ImFont* FontSemiBold();
+    /// A down/right chevron stroke, the single disclosure glyph of the editor.
+    static void DrawChevron(ImDrawList* drawList, ImVec2 center, float size, ImU32 color,
+                            bool open);
+    /// Centered title + explanation for a panel with nothing to show.
+    static void DrawEmptyState(const char* title, const char* body);
+
     // ── Semantic aliases (used across editor panels) ──
     static ImVec4 BtnFace;
     static ImVec4 BtnFaceLight;
@@ -180,9 +200,9 @@ public:
     static ImVec4 BorderLight;
     static ImVec4 BorderDark;
 
-    static constexpr float ButtonHeight          = 27.0f;
-    static constexpr float ShapeCornerExtraSmall = 2.0f;
-    static constexpr float ShapeCornerSmall      = 4.0f;
+    static constexpr float ButtonHeight          = 28.0f;
+    static constexpr float ShapeCornerExtraSmall = 3.0f;
+    static constexpr float ShapeCornerSmall      = 5.0f;
     static constexpr float ShapeCornerMedium     = 6.0f;
     static constexpr float ShapeCornerLarge      = 8.0f;
     static constexpr float ShapeCornerExtraLarge = 12.0f;

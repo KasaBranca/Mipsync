@@ -22,7 +22,8 @@ std::vector<std::string> LoadAnimationClipNames(const std::string& modelProjectP
 bool DrawAnimatorClipField(const char* label, std::string& clipName, int& clipStackIndex,
                            std::string* clipSourceModelPath, const std::string& modelProjectPath,
                            const std::shared_ptr<class SkeletalModelAsset>& model,
-                           const std::vector<std::string>& clips, bool& changed);
+                           const std::vector<std::string>& clips, bool& changed,
+                           bool showCustomName = true);
 bool SyncControllerStateClipStacks(AnimatorControllerAsset& asset);
 bool AnimatorStateUsesClip(const AnimatorControllerAsset& asset, const std::string& clipName);
 bool StateUsesAnimStack(const AnimatorControllerAsset& asset, const std::string& modelPath,

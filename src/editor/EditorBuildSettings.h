@@ -68,6 +68,7 @@ private:
     ProjectInfo m_Project;
     Ps1::EditorPrefs m_Ps1Prefs;
     bool m_Open = false;
+    int m_Platform = 0; // 0 = PlayStation, 1 = Windows
     std::string m_LastBuildMessage;
     bool m_LastBuildOk = false;
     Ps1::Ps1BuildResult m_LastPs1Build;

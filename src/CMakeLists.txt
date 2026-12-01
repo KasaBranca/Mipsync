@@ -1,7 +1,8 @@
-include("${CMAKE_SOURCE_DIR}/cmake/CompileInspectorScriptIcon.cmake")
-compile_inspector_script_icon(
-    "${CMAKE_SOURCE_DIR}/resources/icons/project/script.svg"
-    "${CMAKE_BINARY_DIR}/generated/InspectorScriptIcon.h")
+include("${CMAKE_SOURCE_DIR}/cmake/EmbedEditorIcons.cmake")
+embed_editor_icons("${CMAKE_SOURCE_DIR}/resources/icons/ui"
+    "${CMAKE_BINARY_DIR}/generated/EditorIconSvgs.h")
+embed_editor_icons("${CMAKE_SOURCE_DIR}/resources/icons/assets"
+    "${CMAKE_BINARY_DIR}/generated/EditorAssetIconSvgs.h" EditorAssetIconSvg)
 
 add_library(MipsyncAssetFiles STATIC core/AssetFiles.cpp)
 add_library(MipsyncSkinnedSurfaceReduction STATIC
@@ -82,6 +83,7 @@ set(MIPSYNC_ENGINE_SOURCES
     editor/EditorCanvasGizmo.cpp
     editor/EditorColliderGizmo.cpp
     editor/EditorIcons.cpp
+    editor/EditorIconSet.cpp
     editor/EditorLightGizmo.cpp
     editor/EditorRectTransformGizmo.cpp
     editor/EditorSceneCamera.cpp
@@ -471,10 +473,12 @@ add_test(NAME MipsyncComponentPicker COMMAND MipsyncComponentPickerTests)
 add_executable(MipsyncPreferencesTests
     ${CMAKE_SOURCE_DIR}/tests/EditorPreferencesTests.cpp
     editor/EditorPreferences.cpp editor/EditorDropdown.cpp editor/EditorMenu.cpp
-    editor/EditorSlider.cpp editor/EditorTheme.cpp)
+    editor/EditorSlider.cpp editor/EditorTheme.cpp editor/EditorIconSet.cpp
+    "${CMAKE_BINARY_DIR}/generated/EditorIconSvgs.h" "${CMAKE_BINARY_DIR}/generated/EditorAssetIconSvgs.h")
 target_compile_features(MipsyncPreferencesTests PRIVATE cxx_std_20)
-target_include_directories(MipsyncPreferencesTests PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/extern/glad/include)
-target_link_libraries(MipsyncPreferencesTests PRIVATE imgui_lib nlohmann_json::nlohmann_json glm::glm)
+target_include_directories(MipsyncPreferencesTests PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/extern/glad/include
+    ${CMAKE_BINARY_DIR}/generated)
+target_link_libraries(MipsyncPreferencesTests PRIVATE imgui_lib glad nanosvg nlohmann_json::nlohmann_json glm::glm)
 if(WIN32)
     target_link_libraries(MipsyncPreferencesTests PRIVATE user32 gdi32)
 endif()
@@ -490,12 +494,13 @@ if(WIN32)
     add_executable(MipsyncPreferencesNativeTests
         ${CMAKE_SOURCE_DIR}/tests/EditorPreferencesNativeTests.cpp
         editor/EditorPreferences.cpp editor/EditorDropdown.cpp editor/EditorMenu.cpp
-        editor/EditorSlider.cpp editor/EditorTheme.cpp)
+        editor/EditorSlider.cpp editor/EditorTheme.cpp editor/EditorIconSet.cpp
+        "${CMAKE_BINARY_DIR}/generated/EditorIconSvgs.h" "${CMAKE_BINARY_DIR}/generated/EditorAssetIconSvgs.h")
     target_compile_features(MipsyncPreferencesNativeTests PRIVATE cxx_std_20)
     target_include_directories(MipsyncPreferencesNativeTests PRIVATE
-        ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/extern/glad/include)
+        ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/extern/glad/include ${CMAKE_BINARY_DIR}/generated)
     target_link_libraries(MipsyncPreferencesNativeTests PRIVATE
-        imgui_lib glad nlohmann_json::nlohmann_json glm::glm user32 gdi32)
+        imgui_lib glad nanosvg nlohmann_json::nlohmann_json glm::glm user32 gdi32)
     add_test(NAME MipsyncPreferencesNative COMMAND MipsyncPreferencesNativeTests)
     set_tests_properties(MipsyncPreferencesNative PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
 endif()
@@ -578,6 +583,7 @@ target_link_libraries(MipsyncEngine PRIVATE
     nlohmann_json::nlohmann_json
     imgui_lib
     imguizmo_lib
+    nanosvg
     stb
     tinyobjloader
     ufbx
@@ -636,6 +642,9 @@ if(IS_DIRECTORY "${CMAKE_SOURCE_DIR}/resources/licenses")
         COMMAND ${CMAKE_COMMAND} -E copy_directory
             "${CMAKE_SOURCE_DIR}/resources/licenses"
             "$<TARGET_FILE_DIR:MipsyncEngine>/resources/licenses"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${CMAKE_SOURCE_DIR}/third_party/licenses/NANOSVG.txt"
+            "$<TARGET_FILE_DIR:MipsyncEngine>/resources/licenses/NANOSVG.txt"
         COMMENT "Copying third-party license notices next to executable"
     )
 endif()

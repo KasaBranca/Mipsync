@@ -27,6 +27,7 @@
 #include <filesystem>
 #include <vector>
 #include <cmath>
+#include <cstring>
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -94,6 +95,8 @@ ImVec4 EditorTheme::DangerHover = UiTokens::DangerHover;
 namespace {
 
 bool gDarkMode = true;
+ImFont* gFontMedium = nullptr;
+ImFont* gFontSemiBold = nullptr;
 
 ImU32 U32(const ImVec4& c) {
     return ImGui::ColorConvertFloat4ToU32(c);
@@ -137,10 +140,11 @@ void EditorTheme::SetDarkMode(bool dark) {
     BtnDarkShadow = pressed;
     BtnHighlight = borderStrong;
     PanelFace = panel;
-    PanelAlt = panelAlt;
+    PanelAlt = bg;
+    (void)panelAlt;
     WorkArea = bg;
     Desktop = bg;
-    InputBg = dark ? UiTokens::BgPressed : UiTokens::Hex(0xF3F3F3);
+    InputBg = dark ? UiTokens::BgTertiary : UiTokens::Hex(0xF3F3F3);
     TitleBarTop = panel;
     TitleBarBottom = panel;
     TitleBarText = text;
@@ -222,6 +226,71 @@ ImVec4 EditorTheme::GetClearColor() {
     return Desktop;
 }
 
+ImFont* EditorTheme::FontMedium() {
+    return gFontMedium ? gFontMedium : ImGui::GetFont();
+}
+
+ImFont* EditorTheme::FontSemiBold() {
+    return gFontSemiBold ? gFontSemiBold : ImGui::GetFont();
+}
+
+void EditorTheme::DrawChevron(ImDrawList* drawList, ImVec2 center, float size, ImU32 color,
+                              bool open) {
+    if (!drawList) return;
+    const float h = size * 0.5f;
+    const float q = size * 0.25f;
+    const float thickness = std::max(1.25f, size / 7.0f);
+    const ImDrawListFlags saved = drawList->Flags;
+    drawList->Flags |= ImDrawListFlags_AntiAliasedLines;
+    if (open) {
+        const ImVec2 points[] = { ImVec2(center.x - h * 0.8f, center.y - q * 0.9f),
+                                  ImVec2(center.x, center.y + q * 1.1f),
+                                  ImVec2(center.x + h * 0.8f, center.y - q * 0.9f) };
+        drawList->AddPolyline(points, 3, color, ImDrawFlags_None, thickness);
+    } else {
+        const ImVec2 points[] = { ImVec2(center.x - q * 0.9f, center.y - h * 0.8f),
+                                  ImVec2(center.x + q * 1.1f, center.y),
+                                  ImVec2(center.x - q * 0.9f, center.y + h * 0.8f) };
+        drawList->AddPolyline(points, 3, color, ImDrawFlags_None, thickness);
+    }
+    drawList->Flags = saved;
+}
+
+void EditorTheme::DrawEmptyState(const char* title, const char* body) {
+    const ImVec2 avail = ImGui::GetContentRegionAvail();
+    if (avail.x < 40.0f || avail.y < 40.0f) return;
+    const float wrap = std::min(avail.x - 32.0f, 260.0f);
+    ImFont* titleFont = FontMedium();
+    const float size = ImGui::GetFontSize();
+    const ImVec2 titleSize = titleFont->CalcTextSizeA(size, FLT_MAX, 0.0f, title);
+    const ImVec2 bodySize = ImGui::CalcTextSize(body, nullptr, false, wrap);
+    const float total = titleSize.y + 6.0f + bodySize.y;
+    const ImVec2 origin = ImGui::GetCursorScreenPos();
+    const float top = origin.y + std::max(12.0f, (avail.y - total) * 0.4f);
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    draw->AddText(titleFont, size, ImVec2(std::floor(origin.x + (avail.x - titleSize.x) * 0.5f), top),
+                  U32(TextSecondary), title);
+    ImGui::SetCursorScreenPos(ImVec2(std::floor(origin.x + (avail.x - wrap) * 0.5f),
+                                     top + titleSize.y + 6.0f));
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + wrap);
+    ImGui::PushStyleColor(ImGuiCol_Text, TextMuted);
+    // Center each wrapped line by measuring them individually.
+    const char* text = body;
+    const char* end = body + std::strlen(body);
+    while (text < end) {
+        const char* lineEnd = ImGui::GetFont()->CalcWordWrapPosition(size, text, end, wrap);
+        if (lineEnd == text) lineEnd = end;
+        const float width = ImGui::CalcTextSize(text, lineEnd).x;
+        const ImVec2 lineStart = ImGui::GetCursorScreenPos();
+        ImGui::SetCursorScreenPos(ImVec2(std::floor(origin.x + (avail.x - width) * 0.5f), lineStart.y));
+        ImGui::TextUnformatted(text, lineEnd);
+        text = lineEnd;
+        while (text < end && (*text == ' ' || *text == '\n')) ++text;
+    }
+    ImGui::PopStyleColor();
+    ImGui::PopTextWrapPos();
+}
+
 bool EditorTheme::StyledButton(const char* label, const ImVec2& size, AeroButtonKind kind) {
     const float h = size.y > 0.0f ? size.y : ButtonHeight;
 
@@ -229,8 +298,8 @@ bool EditorTheme::StyledButton(const char* label, const ImVec2& size, AeroButton
     ImVec4 hover = BtnFaceLight;
     ImVec4 active = BtnDarkShadow;
     ImVec4 text = TextPrimary;
-    ImVec4 border = BorderLight;
-    float borderSize = 1.0f;
+    ImVec4 border = ImVec4(0, 0, 0, 0);
+    float borderSize = 0.0f;
     float rounding = ShapeCornerSmall;
 
     switch (kind) {
@@ -264,8 +333,8 @@ bool EditorTheme::StyledButton(const char* label, const ImVec2& size, AeroButton
     }
 
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, rounding);
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8.0f, 4.0f));
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, std::max(1.0f, borderSize));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10.0f, 4.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, borderSize);
     ImGui::PushStyleColor(ImGuiCol_Border, border);
     ImGui::PushStyleColor(ImGuiCol_Button, face);
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, hover);
@@ -314,9 +383,9 @@ bool EditorTheme::Checkbox(const char* label, bool* value) {
 
     ImDrawList* drawList = ImGui::GetWindowDrawList();
     drawList->AddRectFilled(min, max, ImGui::GetColorU32(fill), ShapeCornerExtraSmall);
-    drawList->AddRect(min, max,
-                      ImGui::GetColorU32(*value ? Selection : BorderLight),
-                      ShapeCornerExtraSmall, 0, 1.0f);
+    if (!*value)
+        drawList->AddRect(min, max, ImGui::GetColorU32(BorderStrong),
+                          ShapeCornerExtraSmall, 0, 1.0f);
 
     if (*value) {
         const float scale = size / 18.0f;
@@ -325,8 +394,11 @@ bool EditorTheme::Checkbox(const char* label, bool* value) {
         const ImVec2 checkC(min.x + 13.5f * scale, min.y + 5.7f * scale);
         const ImU32 checkColor = ImGui::GetColorU32(SelectionText);
         const float thickness = std::max(1.5f, 1.7f * scale);
-        drawList->AddLine(checkA, checkB, checkColor, thickness);
-        drawList->AddLine(checkB, checkC, checkColor, thickness);
+        const ImVec2 check[] = { checkA, checkB, checkC };
+        const ImDrawListFlags saved = drawList->Flags;
+        drawList->Flags |= ImDrawListFlags_AntiAliasedLines;
+        drawList->AddPolyline(check, 3, checkColor, ImDrawFlags_None, thickness);
+        drawList->Flags = saved;
     }
 
     if (labelSize.x > 0.0f) {
@@ -346,80 +418,85 @@ bool EditorTheme::Checkbox(const char* label, bool* value) {
 }
 
 void EditorTheme::Apply() {
-    // Godot 4 Editor Theme StyleBoxFlat configuration
+    // Figma-style system: tone-separated surfaces, borderless rounded
+    // controls, generous rows, and one accent reserved for selection/focus.
     ImGuiStyle& s = ImGui::GetStyle();
     ImVec4* c = s.Colors;
 
-    const float rSm = ShapeCornerSmall; // 4.0f
-
     s.WindowRounding = 0.0f;
-    s.ChildRounding = 3.0f;
-    s.FrameRounding = rSm;
-    s.PopupRounding = ShapeCornerMedium; // 6.0f
-    s.ScrollbarRounding = rSm;
-    s.GrabRounding = rSm;
-    s.TabRounding = rSm;
+    s.ChildRounding = ShapeCornerMedium;
+    s.FrameRounding = ShapeCornerSmall;
+    s.PopupRounding = ShapeCornerLarge;
+    s.ScrollbarRounding = 8.0f;
+    s.GrabRounding = ShapeCornerSmall;
+    s.TabRounding = ShapeCornerSmall;
 
-    s.WindowPadding = ImVec2(8.0f, 8.0f);
-    s.FramePadding = ImVec2(8.0f, 4.0f);
-    s.ItemSpacing = ImVec2(6.0f, 4.0f);
+    s.WindowPadding = ImVec2(10.0f, 10.0f);
+    s.FramePadding = ImVec2(8.0f, 5.0f);
+    s.ItemSpacing = ImVec2(8.0f, 6.0f);
     s.ItemInnerSpacing = ImVec2(6.0f, 4.0f);
     s.CellPadding = ImVec2(6.0f, 3.0f);
-    s.ScrollbarSize = 11.0f;
-    s.GrabMinSize = 8.0f;
-    s.IndentSpacing = 14.0f;
-
-    s.WindowBorderSize = 1.0f;
-    s.ChildBorderSize = 1.0f;
-    s.PopupBorderSize = 1.0f;
-    s.FrameBorderSize = 1.0f;
-    s.TabBorderSize = 1.0f;
-    s.TabBarBorderSize = 1.0f;
-    // Selection is indicated by the tab face; no top accent line.
+    s.ScrollbarSize = 10.0f;
+    s.GrabMinSize = 10.0f;
+    s.IndentSpacing = 16.0f;
     s.TabBarOverlineSize = 0.0f;
-    // Godot's editor exposes parent/child relationships instead of relying on
-    // indentation alone. Dear ImGui's native tree-line renderer gives us the
-    // same behavior without changing any row or dock geometry.
-    s.TreeLinesFlags = ImGuiTreeNodeFlags_DrawLinesToNodes;
-    s.TreeLinesSize = 1.0f;
-    s.TreeLinesRounding = ShapeCornerSmall;
+    s.TabBorderSize = 0.0f;
+    s.TabBarBorderSize = 0.0f;
+
+    // Surfaces are separated by tone; outlines are reserved for dividers.
+    s.WindowBorderSize = 0.0f;
+    s.ChildBorderSize = 0.0f;
+    s.PopupBorderSize = 1.0f;
+    s.FrameBorderSize = 0.0f;
     s.SeparatorTextBorderSize = 1.0f;
     s.SeparatorTextAlign = ImVec2(0.0f, 0.5f);
-    s.SeparatorTextPadding = ImVec2(8.0f, s.FramePadding.y);
+    s.SeparatorTextPadding = ImVec2(10.0f, 4.0f);
+
+    // Floating-panel docking: panels are separated by a canvas gap, and the
+    // ImGui window-menu (down-arrow) button never appears in panel headers.
+    s.DockingSeparatorSize = 4.0f;
+    s.WindowMenuButtonPosition = ImGuiDir_None;
+
+    s.TreeLinesFlags = ImGuiTreeNodeFlags_DrawLinesNone;
+    s.TreeLinesSize = 1.0f;
+    s.TreeLinesRounding = 0.0f;
     s.CircleTessellationMaxError = 0.20f;
     s.CurveTessellationTol = 1.0f;
-    // UI chrome is made from one-pixel rules. Line antialiasing spreads those
-    // rules over neighbouring pixels and makes compact inputs/buttons look as
-    // though the whole editor was rendered at a lower resolution. Keep filled
-    // rounded corners antialiased, but rasterize borders and icon strokes crisply.
+    // Axis-aligned 1 px rules stay crisp; strokes that need smoothness (icons,
+    // chevrons) opt into antialiasing locally.
     s.AntiAliasedLines = false;
     s.AntiAliasedLinesUseTex = false;
     s.AntiAliasedFill = true;
+    s.DisabledAlpha = 0.45f;
+    s.SelectableTextAlign = ImVec2(0.0f, 0.5f);
 
     c[ImGuiCol_Text] = TextPrimary;
-    c[ImGuiCol_TextDisabled] = TextDisabled;
+    // TextDisabled is used for secondary labels and hints throughout the
+    // editor, so it maps to the readable tertiary tone; disabled widgets are
+    // dimmed through DisabledAlpha instead.
+    c[ImGuiCol_TextDisabled] = TextMuted;
     c[ImGuiCol_WindowBg] = PanelFace;
-    c[ImGuiCol_ChildBg] = PanelFace;
-    c[ImGuiCol_PopupBg] = PanelFace;
+    c[ImGuiCol_ChildBg] = ImVec4(0, 0, 0, 0);
+    c[ImGuiCol_PopupBg] = gDarkMode ? UiTokens::BgMenu : PanelFace;
     c[ImGuiCol_Border] = BorderLight;
     c[ImGuiCol_BorderShadow] = ImVec4(0, 0, 0, 0);
 
     c[ImGuiCol_FrameBg] = InputBg;
     c[ImGuiCol_FrameBgHovered] = SurfaceHover;
-    c[ImGuiCol_FrameBgActive] = SurfaceContainerHigh;
+    c[ImGuiCol_FrameBgActive] = SurfaceHover;
 
-    c[ImGuiCol_TitleBg] = PanelAlt;
+    c[ImGuiCol_TitleBg] = PanelFace;
     c[ImGuiCol_TitleBgActive] = PanelFace;
-    c[ImGuiCol_TitleBgCollapsed] = WorkArea;
+    c[ImGuiCol_TitleBgCollapsed] = PanelFace;
 
-    c[ImGuiCol_MenuBarBg] = PanelFace;
+    c[ImGuiCol_MenuBarBg] = WorkArea;
 
-    c[ImGuiCol_ScrollbarBg] = PanelAlt;
-    c[ImGuiCol_ScrollbarGrab] = BorderStrong;
-    c[ImGuiCol_ScrollbarGrabHovered] = SurfaceHover;
-    c[ImGuiCol_ScrollbarGrabActive] = Accent;
+    c[ImGuiCol_ScrollbarBg] = ImVec4(0, 0, 0, 0);
+    c[ImGuiCol_ScrollbarGrab] = UiTokens::Rgba(0xFFFFFF, 0x26);
+    c[ImGuiCol_ScrollbarGrabHovered] = UiTokens::Rgba(0xFFFFFF, 0x40);
+    c[ImGuiCol_ScrollbarGrabActive] = UiTokens::Rgba(0xFFFFFF, 0x59);
 
-    c[ImGuiCol_CheckMark] = TextPrimary;
+    c[ImGuiCol_CheckMark] = SelectionText;
     c[ImGuiCol_SliderGrab] = Accent;
     c[ImGuiCol_SliderGrabActive] = AccentActive;
 
@@ -427,38 +504,39 @@ void EditorTheme::Apply() {
     c[ImGuiCol_ButtonHovered] = BtnFaceLight;
     c[ImGuiCol_ButtonActive] = BtnDarkShadow;
 
-    c[ImGuiCol_Header] = Selection;
-    c[ImGuiCol_HeaderHovered] = SurfaceHover;
-    c[ImGuiCol_HeaderActive] = AccentActive;
+    // Lists and trees: quiet hover, translucent-blue selection.
+    c[ImGuiCol_Header] = UiTokens::BgSelected;
+    c[ImGuiCol_HeaderHovered] = UiTokens::BgRowHover;
+    c[ImGuiCol_HeaderActive] = UiTokens::BgSelected;
 
     c[ImGuiCol_Separator] = BorderLight;
-    c[ImGuiCol_SeparatorHovered] = Accent;
-    c[ImGuiCol_SeparatorActive] = AccentHover;
+    c[ImGuiCol_SeparatorHovered] = UiTokens::WithAlpha(Accent, 0.70f);
+    c[ImGuiCol_SeparatorActive] = Accent;
 
-    c[ImGuiCol_ResizeGrip] = SurfaceContainerHigh;
-    c[ImGuiCol_ResizeGripHovered] = Accent;
-    c[ImGuiCol_ResizeGripActive] = AccentHover;
+    c[ImGuiCol_ResizeGrip] = ImVec4(0, 0, 0, 0);
+    c[ImGuiCol_ResizeGripHovered] = UiTokens::WithAlpha(Accent, 0.60f);
+    c[ImGuiCol_ResizeGripActive] = Accent;
 
-    c[ImGuiCol_Tab] = PanelAlt;
-    c[ImGuiCol_TabHovered] = SurfaceHover;
-    c[ImGuiCol_TabSelected] = PanelFace;
+    // Panel headers read as segmented text tabs on the panel surface.
+    c[ImGuiCol_Tab] = PanelFace;
+    c[ImGuiCol_TabHovered] = UiTokens::BgRowHover;
+    c[ImGuiCol_TabSelected] = SurfaceContainerHigh;
     c[ImGuiCol_TabSelectedOverline] = ImVec4(0, 0, 0, 0);
-    c[ImGuiCol_TabDimmed] = PanelAlt;
-    c[ImGuiCol_TabDimmedSelected] = PanelFace;
+    c[ImGuiCol_TabDimmed] = PanelFace;
+    c[ImGuiCol_TabDimmedSelected] = SurfaceContainerHigh;
     c[ImGuiCol_TabDimmedSelectedOverline] = ImVec4(0, 0, 0, 0);
+    c[ImGuiCol_TabActive] = SurfaceContainerHigh;
+    c[ImGuiCol_TabUnfocused] = PanelFace;
+    c[ImGuiCol_TabUnfocusedActive] = SurfaceContainerHigh;
 
-    c[ImGuiCol_TabActive] = PanelFace;
-    c[ImGuiCol_TabUnfocused] = PanelAlt;
-    c[ImGuiCol_TabUnfocusedActive] = PanelFace;
-
-    c[ImGuiCol_DockingPreview] = UiTokens::WithAlpha(Accent, 0.35f);
+    c[ImGuiCol_DockingPreview] = UiTokens::WithAlpha(Accent, 0.30f);
     c[ImGuiCol_DockingEmptyBg] = WorkArea;
 
     c[ImGuiCol_TableHeaderBg] = SurfaceContainerHigh;
-    c[ImGuiCol_TableBorderStrong] = BorderStrong;
+    c[ImGuiCol_TableBorderStrong] = BorderLight;
     c[ImGuiCol_TableBorderLight] = BorderLight;
     c[ImGuiCol_TableRowBg] = ImVec4(0, 0, 0, 0);
-    c[ImGuiCol_TableRowBgAlt] = UiTokens::WithAlpha(Accent, 0.04f);
+    c[ImGuiCol_TableRowBgAlt] = UiTokens::Rgba(0xFFFFFF, 0x06);
 
     c[ImGuiCol_PlotLines] = Accent;
     c[ImGuiCol_PlotHistogram] = UiTokens::Component;
@@ -466,10 +544,10 @@ void EditorTheme::Apply() {
     c[ImGuiCol_NavWindowingHighlight] = Accent;
     c[ImGuiCol_InputTextCursor] = TextPrimary;
     c[ImGuiCol_TextLink] = LinkCyan;
-    c[ImGuiCol_TreeLines] = UiTokens::WithAlpha(BorderStrong, 0.65f);
+    c[ImGuiCol_TreeLines] = BorderLight;
     c[ImGuiCol_ModalWindowDimBg] = ImVec4(0.0f, 0.0f, 0.0f, 0.55f);
 
-    c[ImGuiCol_DragDropTarget] = UiTokens::WithAlpha(Accent, 0.45f);
+    c[ImGuiCol_DragDropTarget] = Accent;
     c[ImGuiCol_TextSelectedBg] = UiTokens::WithAlpha(Accent, 0.35f);
 }
 
@@ -499,18 +577,39 @@ float EditorTheme::GetDefaultFontSizeForDisplay() {
 static void LoadFontsInternal(float fontSize) {
     ImGuiIO& io = ImGui::GetIO();
 
+    // Inter is designed for UI sizes; render it at its natural weight. The old
+    // 1.1x rasterizer boost made 13 px text look smeared and heavy.
     ImFontConfig cfg;
     cfg.OversampleH = 2;
-    cfg.OversampleV = 2;
+    cfg.OversampleV = 1;
     cfg.PixelSnapH = true;
-    cfg.RasterizerMultiply = 1.10f;
+    cfg.RasterizerMultiply = 1.0f;
 
-    const std::filesystem::path regular = ResolveBundledFont("Inter-Regular.ttf");
+    const char* cjkPaths[] = {
+        "C:\\Windows\\Fonts\\meiryo.ttc",
+        "C:\\Windows\\Fonts\\YuGothM.ttc",
+        "C:\\Windows\\Fonts\\YuGothR.ttc",
+    };
+    auto mergeCjk = [&]() {
+        ImFontConfig cjkCfg = cfg;
+        cjkCfg.MergeMode = true;
+        for (const char* path : cjkPaths) {
+            if (std::filesystem::exists(path)) {
+                io.Fonts->AddFontFromFileTTF(path, fontSize, &cjkCfg,
+                                             io.Fonts->GetGlyphRangesJapanese());
+                break;
+            }
+        }
+    };
+    auto loadInter = [&](const char* file) -> ImFont* {
+        const std::filesystem::path path = ResolveBundledFont(file);
+        if (path.empty()) return nullptr;
+        ImFont* font = io.Fonts->AddFontFromFileTTF(PathUtf8::ToString(path).c_str(), fontSize, &cfg);
+        if (font) mergeCjk();
+        return font;
+    };
 
-    ImFont* font = nullptr;
-    if (!regular.empty())
-        font = io.Fonts->AddFontFromFileTTF(PathUtf8::ToString(regular).c_str(), fontSize, &cfg);
-
+    ImFont* font = loadInter("Inter-Regular.ttf");
     if (!font) {
         const char* fallbacks[] = {
             "C:\\Windows\\Fonts\\SegUIVar.ttf",
@@ -522,29 +621,14 @@ static void LoadFontsInternal(float fontSize) {
                 break;
             }
         }
+        if (font) mergeCjk();
     }
-
     if (!font)
-        io.Fonts->AddFontDefault(&cfg);
+        font = io.Fonts->AddFontDefault(&cfg);
+    io.FontDefault = font;
 
-    const char* cjkPaths[] = {
-        "C:\\Windows\\Fonts\\meiryo.ttc",
-        "C:\\Windows\\Fonts\\YuGothM.ttc",
-        "C:\\Windows\\Fonts\\YuGothR.ttc",
-    };
-    ImFontConfig cjkCfg;
-    cjkCfg.MergeMode = true;
-    cjkCfg.OversampleH = 2;
-    cjkCfg.OversampleV = 2;
-    cjkCfg.PixelSnapH = true;
-    cjkCfg.RasterizerMultiply = 1.10f;
-    for (const char* path : cjkPaths) {
-        if (std::filesystem::exists(path)) {
-            io.Fonts->AddFontFromFileTTF(path, fontSize, &cjkCfg,
-                                         io.Fonts->GetGlyphRangesJapanese());
-            break;
-        }
-    }
+    gFontMedium = loadInter("Inter-Medium.ttf");
+    gFontSemiBold = loadInter("Inter-SemiBold.ttf");
 
     io.FontGlobalScale = 1.0f;
 }

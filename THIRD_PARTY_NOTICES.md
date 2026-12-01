@@ -27,6 +27,7 @@ These projects are not copied into this Git repository. CMake FetchContent downl
 | nlohmann/json 3.11.3 | `9cca280a4d0ccf0c08f47a99aa71d1b0e52f8d03` | MIT | `third_party/licenses/NLOHMANN_JSON.txt` |
 | Dear ImGui docking revision | `5098ce161db7f3919630b2b575347fc3b2ce5c62` | MIT | `third_party/licenses/DEAR_IMGUI.txt` |
 | ImGuizmo | `a712ea83e937cc6f11e22c3b2c82920857ae13df` | MIT | `third_party/licenses/IMGUizmo.txt` |
+| NanoSVG (editor icon rasterizer) | `239e102ec2c691f2902e20ace2ed36ee4a35cfe6` | zlib | `third_party/licenses/NANOSVG.txt` |
 | ufbx 0.14.1 | `2aef1971276442f9f6ce14c42b37deb8da9f4d3d` | MIT or Public Domain | `third_party/licenses/UFBX.txt` |
 | Jolt Physics 5.2.0 | `a63aa3b8e24cf95f3fab2613f9a3015b164ef62c` | MIT | `third_party/licenses/JOLT_PHYSICS.txt` |
 

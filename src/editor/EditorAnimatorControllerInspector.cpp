@@ -1,4 +1,5 @@
 #include "EditorAnimatorControllerInspector.h"
+#include "EditorAnimatorUi.h"
 #include "EditorAnimatorGraph.h"
 #include "EditorApp.h"
 #include "../core/Engine.h"
@@ -185,7 +186,8 @@ bool ApplyAnimatorModelToController(AnimatorControllerAsset& asset,
 bool DrawAnimatorClipField(const char* label, std::string& clipName, int& clipStackIndex,
                            std::string* clipSourceModelPath, const std::string& modelProjectPath,
                            const std::shared_ptr<SkeletalModelAsset>& model,
-                           const std::vector<std::string>& clips, bool& changed) {
+                           const std::vector<std::string>& clips, bool& changed,
+                           bool showCustomName) {
     if (model && !model->animationNames.empty()) {
         std::string preview = clipName.empty() ? "<select clip>" : clipName;
         if (clipStackIndex >= 0)
@@ -234,6 +236,8 @@ bool DrawAnimatorClipField(const char* label, std::string& clipName, int& clipSt
         }
     }
 
+    if (!showCustomName)
+        return changed;
     char clipBuf[256] = {};
     std::strncpy(clipBuf, clipName.c_str(), sizeof(clipBuf) - 1);
     ImGui::TextColored(EditorTheme::TextSecondary, "Custom Clip Name");
@@ -244,181 +248,279 @@ bool DrawAnimatorClipField(const char* label, std::string& clipName, int& clipSt
     return changed;
 }
 
-void DrawAnimatorParametersSidebar(AnimatorControllerAsset& asset, bool& changed) {
-    static int selectedParameter = -1;
-    static ImGuiTextFilter nameFilter;
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8.0f, 7.0f));
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6.0f, 5.0f));
-    selectedParameter = std::clamp(selectedParameter, -1,
-                                   static_cast<int>(asset.parameters.size()) - 1);
+namespace {
 
-    EditorToolbar parameterBar;
-    parameterBar.Text("Parameters", EditorTheme::TextSecondary);
-    parameterBar.SetX(parameterBar.Width() - 32.0f);
-    if (parameterBar.Button("+##add_parameter", 32.0f))
-        ImGui::OpenPopup("Add Animator Parameter");
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Add a Float, Int, Bool or Trigger parameter");
-    parameterBar.End();
-    ImGui::Dummy(ImVec2(0.0f, 3.0f));
-    ImGui::SetNextItemWidth(-1.0f);
-    if (ImGui::InputTextWithHint("##ParameterSearch", "Search parameters", nameFilter.InputBuf,
-                                sizeof(nameFilter.InputBuf)))
-        nameFilter.Build();
-    ImGui::TextColored(EditorTheme::TextMuted, "Default values");
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Initial values saved in this controller.");
+bool RenameAnimatorParameter(AnimatorControllerAsset& asset, size_t index, const std::string& next) {
+    if (index >= asset.parameters.size() || next.empty())
+        return false;
+    auto& p = asset.parameters[index];
+    if (next == p.name)
+        return false;
+    const bool duplicate = std::any_of(asset.parameters.begin(), asset.parameters.end(),
+        [&](const AnimatorParameterDef& other) { return &other != &p && other.name == next; });
+    if (duplicate)
+        return false;
+    const std::string old = p.name;
+    p.name = next;
+    for (auto& transition : asset.transitions)
+        for (auto& condition : transition.conditions)
+            if (condition.parameter == old)
+                condition.parameter = next;
+    return true;
+}
 
-    auto uniqueParameterName = [&](const char* preferred) {
-        auto used = [&](const std::string& candidate) {
-            return std::any_of(asset.parameters.begin(), asset.parameters.end(),
-                               [&](const AnimatorParameterDef& p) { return p.name == candidate; });
-        };
-        std::string base = preferred;
-        if (!used(base))
-            return base;
-        for (int suffix = 1; suffix < 10000; ++suffix) {
-            std::string candidate = base + " " + std::to_string(suffix);
-            if (!used(candidate))
-                return candidate;
-        }
-        return base + " New";
+void SetAnimatorParameterType(AnimatorControllerAsset& asset, size_t index, AnimatorParamType type) {
+    auto& p = asset.parameters[index];
+    p.type = type;
+    const bool flag = type == AnimatorParamType::Bool || type == AnimatorParamType::Trigger;
+    for (auto& transition : asset.transitions)
+        for (auto& condition : transition.conditions)
+            if (condition.parameter == p.name)
+                condition.mode = flag ? AnimatorConditionMode::IfTrue : AnimatorConditionMode::Greater;
+}
+
+std::string UniqueAnimatorParameterName(const AnimatorControllerAsset& asset, const std::string& preferred) {
+    auto used = [&](const std::string& candidate) {
+        return std::any_of(asset.parameters.begin(), asset.parameters.end(),
+                           [&](const AnimatorParameterDef& p) { return p.name == candidate; });
     };
-
-    if (EditorMenu::BeginPopup("Add Animator Parameter")) {
-        const struct { const char* label; AnimatorParamType type; } types[] = {
-            { "Float", AnimatorParamType::Float }, { "Int", AnimatorParamType::Int },
-            { "Bool", AnimatorParamType::Bool }, { "Trigger", AnimatorParamType::Trigger },
-        };
-        for (const auto& entry : types) {
-            if (EditorMenu::MenuItem(entry.label)) {
-                AnimatorParameterDef parameter{};
-                parameter.name = uniqueParameterName(entry.label);
-                parameter.type = entry.type;
-                asset.parameters.push_back(std::move(parameter));
-                selectedParameter = static_cast<int>(asset.parameters.size()) - 1;
-                changed = true;
-            }
-        }
-        EditorMenu::EndPopup();
+    if (!used(preferred))
+        return preferred;
+    for (int suffix = 1; suffix < 10000; ++suffix) {
+        std::string candidate = preferred + " " + std::to_string(suffix);
+        if (!used(candidate))
+            return candidate;
     }
+    return preferred + " New";
+}
 
-    auto typeGlyph = [](AnimatorParamType t) -> const char* {
-        switch (t) {
-        case AnimatorParamType::Float: return "F";
-        case AnimatorParamType::Bool: return "B";
-        case AnimatorParamType::Int: return "I";
-        case AnimatorParamType::Trigger: return "T";
-        }
-        return "?";
+constexpr AnimatorParamType kParameterTypes[] = {
+    AnimatorParamType::Float, AnimatorParamType::Int, AnimatorParamType::Bool, AnimatorParamType::Trigger,
+};
+
+// Menu row with a colored type badge.
+bool ParameterTypeMenuItem(AnimatorParamType type, bool selected = false) {
+    const std::string label = std::string("      ") + AnimatorUi::ParameterTypeName(type);
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    const bool clicked = EditorMenu::MenuItem(label.c_str(), nullptr, selected);
+    const float h = ImGui::GetItemRectSize().y;
+    const float badge = std::round(ImGui::GetFontSize() * 1.05f);
+    AnimatorUi::DrawParameterBadge(ImGui::GetWindowDrawList(),
+                                   ImVec2(ImGui::GetItemRectMin().x + 8.0f, at.y + std::floor((h - badge) * 0.5f)),
+                                   badge, type);
+    return clicked;
+}
+
+} // namespace
+
+void DrawAnimatorParametersSidebar(AnimatorControllerAsset& asset, bool& changed) {
+    using namespace AnimatorUi;
+    static int selectedParameter = -1;
+    static int renamingParameter = -1;
+    static bool focusRename = false;
+    static char renameBuf[96] = {};
+    static ImGuiTextFilter nameFilter;
+    selectedParameter = std::clamp(selectedParameter, -1, static_cast<int>(asset.parameters.size()) - 1);
+    if (renamingParameter >= static_cast<int>(asset.parameters.size()))
+        renamingParameter = -1;
+
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float fontSize = ImGui::GetFontSize();
+    const float rowH = std::round(fontSize * 2.0f);
+    const float btn = ImGui::GetFrameHeight();
+    int paramRemove = -1;
+    int paramDuplicate = -1;
+
+    auto addParameter = [&](AnimatorParamType type) {
+        AnimatorParameterDef parameter{};
+        parameter.name = UniqueAnimatorParameterName(asset, ParameterTypeName(type));
+        parameter.type = type;
+        asset.parameters.push_back(std::move(parameter));
+        selectedParameter = static_cast<int>(asset.parameters.size()) - 1;
+        renamingParameter = selectedParameter;
+        std::strncpy(renameBuf, asset.parameters.back().name.c_str(), sizeof(renameBuf) - 1);
+        focusRename = true;
+        changed = true;
+    };
+    auto beginRename = [&](int index) {
+        renamingParameter = index;
+        selectedParameter = index;
+        std::memset(renameBuf, 0, sizeof(renameBuf));
+        std::strncpy(renameBuf, asset.parameters[static_cast<size_t>(index)].name.c_str(), sizeof(renameBuf) - 1);
+        focusRename = true;
     };
 
-    int paramRemove = -1;
-    for (size_t i = 0; i < asset.parameters.size(); ++i) {
-        auto& p = asset.parameters[i];
-        if (!nameFilter.PassFilter(p.name.c_str())) continue;
-        ImGui::PushID(static_cast<int>(i));
-        const bool selected = selectedParameter == static_cast<int>(i);
-        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 0.0f));
-        const ImVec2 rowMin = ImGui::GetCursorScreenPos();
-        const float rowWidth = ImGui::GetContentRegionAvail().x;
-        const ImVec2 rowMax(rowMin.x + rowWidth, rowMin.y + 34.0f);
-        const float valueWidth = std::min(72.0f, rowWidth * 0.38f);
-        const float nameWidth = rowWidth - valueWidth - 8.0f;
-        ImDrawList* draw = ImGui::GetWindowDrawList();
-        draw->AddRectFilled(rowMin, rowMax, ImGui::ColorConvertFloat4ToU32(
-            selected ? UiTokens::WithAlpha(EditorTheme::Accent, 0.18f)
-                     : UiTokens::WithAlpha(EditorTheme::InputBg, 0.35f)), 3.0f);
-        ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0, 0, 0, 0));
-        ImGui::PushStyleColor(ImGuiCol_HeaderHovered, UiTokens::WithAlpha(EditorTheme::Accent, 0.24f));
-        ImGui::PushStyleColor(ImGuiCol_HeaderActive, UiTokens::WithAlpha(EditorTheme::Accent, 0.30f));
-        if (EditorDropdown::Selectable("##parameter_row", selected, ImGuiSelectableFlags_AllowDoubleClick,
-                              ImVec2(nameWidth, 34.0f)))
-            selectedParameter = static_cast<int>(i);
-        ImGui::PopStyleColor(3);
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s\nClick to rename or change its type.", p.name.c_str());
-        if (EditorMenu::BeginPopupContextItem("ParameterActions")) {
-            if (EditorMenu::MenuItem("Edit Parameter")) selectedParameter = static_cast<int>(i);
-            if (EditorMenu::MenuItem("Delete Parameter")) paramRemove = static_cast<int>(i);
+    // ── Header: title, count, add ─────────────────────────────────────────
+    {
+        const ImVec2 start = ImGui::GetCursorScreenPos();
+        const float width = ImGui::GetContentRegionAvail().x;
+        ImGui::AlignTextToFramePadding();
+        ImGui::PushFont(EditorTheme::FontSemiBold());
+        ImGui::TextUnformatted("Parameters");
+        ImGui::PopFont();
+        if (!asset.parameters.empty()) {
+            ImGui::SameLine(0.0f, 6.0f);
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextColored(UiTokens::TextTertiary, "%d", static_cast<int>(asset.parameters.size()));
+        }
+        ImGui::SameLine(0.0f, 0.0f);
+        ImGui::SetCursorScreenPos(ImVec2(start.x + width - btn, start.y));
+        if (IconButton("##add_parameter", EditorIcon::Plus, ImVec2(btn, btn), "Add parameter"))
+            ImGui::OpenPopup("##AddAnimatorParameter");
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(6.0f, 6.0f));
+        if (EditorMenu::BeginPopup("##AddAnimatorParameter")) {
+            for (const AnimatorParamType type : kParameterTypes)
+                if (ParameterTypeMenuItem(type))
+                    addParameter(type);
             EditorMenu::EndPopup();
         }
-        draw->AddRectFilled(ImVec2(rowMin.x + 6.0f, rowMin.y + 6.0f),
-                            ImVec2(rowMin.x + 24.0f, rowMin.y + 24.0f),
-                            ImGui::ColorConvertFloat4ToU32(EditorTheme::InputBg), 3.0f);
-        draw->AddText(
-            ImVec2(rowMin.x + 10.0f, rowMin.y + 8.0f),
-            ImGui::ColorConvertFloat4ToU32(EditorTheme::PsAccent),
-            typeGlyph(p.type));
-        draw->PushClipRect(ImVec2(rowMin.x + 30.0f, rowMin.y),
-                           ImVec2(rowMin.x + nameWidth - 2.0f, rowMax.y), true);
-        draw->AddText(
-            ImVec2(rowMin.x + 30.0f, rowMin.y + 8.0f),
-            ImGui::ColorConvertFloat4ToU32(EditorTheme::TextPrimary), p.name.c_str());
-        draw->PopClipRect();
-        ImGui::SetCursorScreenPos(ImVec2(rowMax.x - valueWidth, rowMin.y + 5.0f));
+        ImGui::PopStyleVar();
+    }
+
+    // ── Search ─────────────────────────────────────────────────────────────
+    if (!asset.parameters.empty()) {
+        ImGui::Dummy(ImVec2(0.0f, 2.0f));
+        const float iconSize = IconSize();
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
+                            ImVec2(iconSize + 12.0f, ImGui::GetStyle().FramePadding.y));
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        if (ImGui::InputTextWithHint("##ParameterSearch", "Search", nameFilter.InputBuf,
+                                     sizeof(nameFilter.InputBuf)))
+            nameFilter.Build();
+        ImGui::PopStyleVar();
+        DrawEditorIcon(dl, EditorIcon::Search, ImVec2(at.x + 6.0f + iconSize * 0.5f, at.y + btn * 0.5f),
+                       iconSize, U32(UiTokens::IconTertiary));
+        ImGui::Dummy(ImVec2(0.0f, 2.0f));
+    }
+
+    // ── Rows ───────────────────────────────────────────────────────────────
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 2.0f));
+    for (size_t i = 0; i < asset.parameters.size(); ++i) {
+        auto& p = asset.parameters[i];
+        if (!nameFilter.PassFilter(p.name.c_str()))
+            continue;
+        const int index = static_cast<int>(i);
+        ImGui::PushID(index);
+        const bool selected = selectedParameter == index;
+        const bool renaming = renamingParameter == index;
+        const ImVec2 rowMin = ImGui::GetCursorScreenPos();
+        const float rowWidth = ImGui::GetContentRegionAvail().x;
+        const ImVec2 rowMax(rowMin.x + rowWidth, rowMin.y + rowH);
+        const float valueWidth = std::clamp(std::floor(rowWidth * 0.34f), 44.0f, 72.0f);
+        const float valueX = rowMax.x - valueWidth - 4.0f;
+        const float badge = std::round(fontSize * 1.05f);
+        const float nameX = rowMin.x + 8.0f + badge + 8.0f;
+
+        ImGui::SetNextItemAllowOverlap();
+        ImGui::InvisibleButton("##row", ImVec2(rowWidth, rowH));
+        const bool rowHovered = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenOverlappedByItem);
+        if (ImGui::IsItemClicked(ImGuiMouseButton_Left) || ImGui::IsItemClicked(ImGuiMouseButton_Right))
+            selectedParameter = index;
+        if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+            beginRename(index);
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal) && !renaming)
+            ImGui::SetTooltip("%s  (%s)\nDouble-click to rename \xC2\xB7 right-click for more",
+                              p.name.c_str(), ParameterTypeName(p.type));
+        if (EditorMenu::BeginPopupContextItem("##ParameterActions")) {
+            if (EditorMenu::MenuItem("Rename")) beginRename(index);
+            if (EditorMenu::BeginMenu("Type")) {
+                for (const AnimatorParamType type : kParameterTypes)
+                    if (ParameterTypeMenuItem(type, p.type == type) && p.type != type) {
+                        SetAnimatorParameterType(asset, i, type);
+                        changed = true;
+                    }
+                EditorMenu::EndMenu();
+            }
+            if (EditorMenu::MenuItem("Duplicate")) paramDuplicate = index;
+            ImGui::Separator();
+            if (EditorMenu::MenuItem("Delete", "Del")) paramRemove = index;
+            EditorMenu::EndPopup();
+        }
+
+        if (selected || rowHovered)
+            dl->AddRectFilled(rowMin, rowMax, U32(selected ? UiTokens::BgSelected : UiTokens::BgRowHover),
+                              EditorTheme::ShapeCornerSmall);
+        DrawParameterBadge(dl, ImVec2(rowMin.x + 8.0f, rowMin.y + std::floor((rowH - badge) * 0.5f)), badge, p.type);
+
+        if (renaming) {
+            ImGui::SetCursorScreenPos(ImVec2(nameX - 4.0f, rowMin.y + std::floor((rowH - btn) * 0.5f)));
+            ImGui::SetNextItemWidth(valueX - nameX);
+            if (focusRename) {
+                ImGui::SetKeyboardFocusHere();
+                focusRename = false;
+            }
+            const bool enter = ImGui::InputText("##rename", renameBuf, sizeof(renameBuf),
+                                                ImGuiInputTextFlags_EnterReturnsTrue |
+                                                ImGuiInputTextFlags_AutoSelectAll);
+            if (ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+                renamingParameter = -1;
+            } else if (enter || ImGui::IsItemDeactivated()) {
+                changed |= RenameAnimatorParameter(asset, i, renameBuf);
+                renamingParameter = -1;
+            }
+        } else {
+            const ImVec2 ts = ImGui::CalcTextSize(p.name.c_str());
+            ImGui::RenderTextEllipsis(dl, ImVec2(nameX, rowMin.y + std::floor((rowH - ts.y) * 0.5f)),
+                                      ImVec2(valueX - 6.0f, rowMax.y), valueX - 6.0f, p.name.c_str(), nullptr,
+                                      &ts);
+        }
+
+        // Default value, right-aligned.
+        ImGui::SetCursorScreenPos(ImVec2(valueX, rowMin.y + std::floor((rowH - btn) * 0.5f)));
         ImGui::SetNextItemWidth(valueWidth);
         bool valueChanged = false;
-        if (p.type == AnimatorParamType::Float)
+        ImGui::PushStyleColor(ImGuiCol_FrameBg, UiTokens::WithAlpha(UiTokens::Bg, 0.65f));
+        if (p.type == AnimatorParamType::Float) {
             valueChanged = ImGui::DragFloat("##DefaultValue", &p.defaultFloat, 0.01f, 0, 0, "%.3g");
-        else if (p.type == AnimatorParamType::Int)
+        } else if (p.type == AnimatorParamType::Int) {
             valueChanged = ImGui::DragInt("##DefaultValue", &p.defaultInt);
-        else if (p.type == AnimatorParamType::Bool)
+        } else if (p.type == AnimatorParamType::Bool) {
+            ImGui::SetCursorScreenPos(ImVec2(rowMax.x - btn - 2.0f, rowMin.y + std::floor((rowH - btn) * 0.5f)));
             valueChanged = EditorTheme::Checkbox("##DefaultValue", &p.defaultBool);
-        else {
-            ImGui::TextColored(EditorTheme::TextMuted, "Pulse");
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Trigger resets after it is consumed at runtime.");
+        } else {
+            const char* pulse = "Trigger";
+            const ImVec2 ts = ImGui::CalcTextSize(pulse);
+            dl->AddText(ImVec2(rowMax.x - ts.x - 10.0f, rowMin.y + std::floor((rowH - ts.y) * 0.5f)),
+                        U32(UiTokens::TextTertiary), pulse);
         }
+        ImGui::PopStyleColor();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal) && p.type != AnimatorParamType::Trigger)
+            ImGui::SetTooltip("Default value saved in this controller");
         changed |= valueChanged;
-        if (valueChanged || ImGui::IsItemActivated()) selectedParameter = static_cast<int>(i);
-        ImGui::SetCursorScreenPos(ImVec2(rowMin.x, rowMax.y + 4.0f));
-        ImGui::Dummy(ImVec2(0.0f, 0.0f));
-        ImGui::PopStyleVar();
+        if (valueChanged || ImGui::IsItemActivated())
+            selectedParameter = index;
+
+        ImGui::SetCursorScreenPos(ImVec2(rowMin.x, rowMax.y));
+        ImGui::Dummy(ImVec2(rowWidth, 0.0f));
         ImGui::PopID();
     }
+    ImGui::PopStyleVar();
 
-    if (asset.parameters.empty())
-        ImGui::TextColored(EditorTheme::TextMuted, "Use + to add a parameter.");
-
-    if (selectedParameter >= 0 && selectedParameter < static_cast<int>(asset.parameters.size())) {
-        ImGui::Dummy(ImVec2(0.0f, 8.0f));
-        ImGui::SeparatorText("Parameter");
-        ImGui::PushItemWidth(-1.0f);
-        auto& p = asset.parameters[static_cast<size_t>(selectedParameter)];
-        char nameBuf[96] = {};
-        std::strncpy(nameBuf, p.name.c_str(), sizeof(nameBuf) - 1);
-        ImGui::TextColored(EditorTheme::TextSecondary, "Name");
-        if (ImGui::InputText("##ParameterName", nameBuf, sizeof(nameBuf))) {
-            const std::string next = nameBuf;
-            const bool duplicate = std::any_of(asset.parameters.begin(), asset.parameters.end(),
-                [&](const AnimatorParameterDef& other) { return &other != &p && other.name == next; });
-            if (!next.empty() && next != p.name && !duplicate) {
-                const std::string old = p.name;
-                p.name = next;
-                for (auto& transition : asset.transitions)
-                    for (auto& condition : transition.conditions)
-                        if (condition.parameter == old)
-                            condition.parameter = next;
-                changed = true;
-            }
-        }
-        ImGui::TextColored(EditorTheme::TextSecondary, "Type");
-        int typeIdx = static_cast<int>(p.type);
-        if (EditorDropdown::Combo("##ParameterType", &typeIdx, "Float\0Bool\0Int\0Trigger\0")) {
-            p.type = static_cast<AnimatorParamType>(typeIdx);
-            for (auto& transition : asset.transitions)
-                for (auto& condition : transition.conditions)
-                    if (condition.parameter == p.name) {
-                        const bool flag = p.type == AnimatorParamType::Bool || p.type == AnimatorParamType::Trigger;
-                        condition.mode = flag ? AnimatorConditionMode::IfTrue : AnimatorConditionMode::Greater;
-                    }
-            changed = true;
-        }
+    if (asset.parameters.empty()) {
+        ImGui::Dummy(ImVec2(0.0f, 10.0f));
+        Hint("No parameters yet. Parameters drive transitions from Mips# scripts.");
         ImGui::Dummy(ImVec2(0.0f, 4.0f));
-        ImGui::PushStyleColor(ImGuiCol_Text, UiTokens::Hex(0xFF9A86));
-        if (ImGui::Button("Delete Parameter", ImVec2(-1.0f, 0.0f)))
-            paramRemove = selectedParameter;
-        ImGui::PopStyleColor();
-        ImGui::PopItemWidth();
+        if (ActionButton("##first_parameter", EditorIcon::Plus, "Add Parameter"))
+            ImGui::OpenPopup("##AddAnimatorParameter");
     }
 
+    // Delete / F2 when the rail has focus.
+    if (ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows) && !ImGui::GetIO().WantTextInput &&
+        selectedParameter >= 0 && renamingParameter < 0) {
+        if (ImGui::IsKeyPressed(ImGuiKey_Delete))
+            paramRemove = selectedParameter;
+        if (ImGui::IsKeyPressed(ImGuiKey_F2))
+            beginRename(selectedParameter);
+    }
+
+    if (paramDuplicate >= 0 && paramDuplicate < static_cast<int>(asset.parameters.size())) {
+        AnimatorParameterDef copy = asset.parameters[static_cast<size_t>(paramDuplicate)];
+        copy.name = UniqueAnimatorParameterName(asset, copy.name);
+        asset.parameters.insert(asset.parameters.begin() + paramDuplicate + 1, std::move(copy));
+        selectedParameter = paramDuplicate + 1;
+        changed = true;
+    }
     if (paramRemove >= 0 && paramRemove < static_cast<int>(asset.parameters.size())) {
         const std::string removedName = asset.parameters[static_cast<size_t>(paramRemove)].name;
         asset.parameters.erase(asset.parameters.begin() + paramRemove);
@@ -430,11 +532,10 @@ void DrawAnimatorParametersSidebar(AnimatorControllerAsset& asset, bool& changed
                                }),
                 transition.conditions.end());
         }
-        selectedParameter = std::min(paramRemove,
-                                     static_cast<int>(asset.parameters.size()) - 1);
+        selectedParameter = std::min(paramRemove, static_cast<int>(asset.parameters.size()) - 1);
+        renamingParameter = -1;
         changed = true;
     }
-    ImGui::PopStyleVar(2);
 }
 
 namespace {
@@ -672,6 +773,97 @@ bool CreateAndAssignControllerFromModel(EditorApp* editor, AnimatorComponent& an
     return true;
 }
 
+namespace {
+
+// Single header bar: parameter rail toggle, controller name, source model, help.
+void DrawAnimatorControllerHeader(const std::string& projectRelPath, const char* fileName,
+                                  const AnimatorControllerAsset& asset, bool& showParameters) {
+    using namespace AnimatorUi;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float btn = ImGui::GetFrameHeight();
+    const float barH = btn + 8.0f;
+    const float left = ImGui::GetWindowPos().x;
+    const float right = left + ImGui::GetWindowWidth();
+    const ImVec2 start = ImGui::GetCursorScreenPos();
+    const float top = start.y;
+    dl->AddRectFilled(ImVec2(left, top), ImVec2(right, top + barH), U32(UiTokens::BgSecondary));
+    dl->AddLine(ImVec2(left, top + barH - 0.5f), ImVec2(right, top + barH - 0.5f), U32(UiTokens::Border));
+    const float y = top + 4.0f;
+    float x = start.x;
+
+    ImGui::SetCursorScreenPos(ImVec2(x, y));
+    if (IconButton("##toggle_parameters", EditorIcon::Sidebar, ImVec2(btn, btn),
+                   showParameters ? "Hide parameters" : "Show parameters", nullptr, false, showParameters))
+        showParameters = !showParameters;
+    x += btn + 10.0f;
+
+    const float iconSize = IconSize();
+    DrawEditorIcon(dl, EditorIcon::Animator, ImVec2(x + iconSize * 0.5f, y + btn * 0.5f), iconSize,
+                   U32(UiTokens::Icon));
+    x += iconSize + 6.0f;
+    std::string title = fileName;
+    if (const size_t dot = title.rfind('.'); dot != std::string::npos) title.resize(dot);
+    ImGui::PushFont(EditorTheme::FontSemiBold());
+    const ImVec2 titleSize = ImGui::CalcTextSize(title.c_str());
+    dl->AddText(ImVec2(x, std::floor(y + (btn - titleSize.y) * 0.5f)), U32(UiTokens::Text), title.c_str());
+    ImGui::PopFont();
+    ImGui::SetCursorScreenPos(ImVec2(x, y));
+    ImGui::InvisibleButton("##controller_title", ImVec2(std::max(1.0f, titleSize.x), btn));
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
+        ImGui::SetTooltip("%s", projectRelPath.c_str());
+    x += titleSize.x + 12.0f;
+
+    // Source model chip.
+    const float helpX = right - ImGui::GetStyle().WindowPadding.x - btn;
+    std::string model = asset.sourceModelPath;
+    const bool hasModel = !model.empty();
+    if (hasModel) {
+        if (const size_t slash = model.find_last_of("/\\"); slash != std::string::npos) model.erase(0, slash + 1);
+    } else {
+        model = "No model";
+    }
+    const float chipRoom = helpX - 8.0f - x;
+    if (chipRoom > 60.0f) {
+        const float chipIcon = std::round(iconSize * 0.85f);
+        const ImVec2 ts = ImGui::CalcTextSize(model.c_str());
+        const float chipW = std::min(chipRoom, ts.x + chipIcon + 22.0f);
+        const ImVec2 cmin(x, y + 2.0f), cmax(x + chipW, y + btn - 2.0f);
+        dl->AddRectFilled(cmin, cmax, U32(UiTokens::BgTertiary), EditorTheme::ShapeCornerSmall);
+        DrawEditorIcon(dl, EditorIcon::Skinned, ImVec2(cmin.x + 7.0f + chipIcon * 0.5f, (cmin.y + cmax.y) * 0.5f),
+                       chipIcon, U32(UiTokens::IconSecondary));
+        const float tx = cmin.x + 12.0f + chipIcon;
+        ImGui::PushStyleColor(ImGuiCol_Text, hasModel ? UiTokens::TextSecondary : UiTokens::TextTertiary);
+        ImGui::RenderTextEllipsis(dl, ImVec2(tx, std::floor((cmin.y + cmax.y - ts.y) * 0.5f)),
+                                  ImVec2(cmax.x - 6.0f, cmax.y), cmax.x - 6.0f, model.c_str(), nullptr, &ts);
+        ImGui::PopStyleColor();
+        ImGui::SetCursorScreenPos(cmin);
+        ImGui::InvisibleButton("##model_chip", ImVec2(chipW, cmax.y - cmin.y));
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
+            if (hasModel)
+                ImGui::SetTooltip("Clip source: %s\nDrop another model on the graph to switch.",
+                                  asset.sourceModelPath.c_str());
+            else
+                ImGui::SetTooltip("Drop a model (FBX/GLB) on the graph to import its clips.");
+        }
+    }
+
+    ImGui::SetCursorScreenPos(ImVec2(helpX, y));
+    IconButton("##animator_help", EditorIcon::Help, ImVec2(btn, btn),
+               "Graph\n"
+               "  Drag from a state's edge: make a transition\n"
+               "  Middle mouse / Alt+drag: pan    Wheel: zoom\n"
+               "  A: frame all    F: frame selected\n"
+               "  Ctrl+D: duplicate    Delete: remove    Esc: cancel\n\n"
+               "Parameters\n"
+               "  Double-click or F2: rename\n"
+               "  Right-click: change type, duplicate, delete");
+
+    ImGui::SetCursorScreenPos(ImVec2(start.x, top + barH));
+    ImGui::Dummy(ImVec2(0.0f, 0.0f));
+}
+
+} // namespace
+
 void DrawAnimatorControllerEditor(EditorApp* editor, const std::string& projectRelPath) {
     if (editor && !editor->RecordAssetUndoSnapshot(AssetManager::Get().ToAbsolute(projectRelPath))) return;
     static uint64_t loadedRevision = UINT64_MAX;
@@ -707,17 +899,7 @@ void DrawAnimatorControllerEditor(EditorApp* editor, const std::string& projectR
         : projectRelPath.c_str() + slash + 1;
 
     static bool showParameters = true;
-    EditorToolbar toolbar;
-    toolbar.Text("State Graph", EditorTheme::TextSecondary);
-    const char* parameterToggle = showParameters ? "Hide Parameters" : "Show Parameters";
-    const float toggleWidth = ImGui::CalcTextSize(parameterToggle).x + 16.0f;
-    const float fileWidth = std::max(80.0f, toolbar.Width() - toolbar.CursorX() - toggleWidth);
-    toolbar.Text(fileName, EditorTheme::TextMuted, fileWidth);
-    if (toolbar.Button(parameterToggle))
-        showParameters = !showParameters;
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
-        ImGui::SetTooltip("%s", projectRelPath.c_str());
-    toolbar.End();
+    DrawAnimatorControllerHeader(projectRelPath, fileName, *asset, showParameters);
 
     SyncControllerStateClipStacks(*asset);
     bool userChanged = false;
@@ -727,14 +909,25 @@ void DrawAnimatorControllerEditor(EditorApp* editor, const std::string& projectR
     if (!asset->sourceModelPath.empty())
         sourceModel = AssetManager::Get().GetSkeletalModel(asset->sourceModelPath);
     const float bodyH = std::max(80.0f, ImGui::GetContentRegionAvail().y);
-    const float kParamSidebarW = std::clamp(ImGui::GetContentRegionAvail().x * 0.23f, 170.0f, 230.0f);
+    const float kParamSidebarW = std::clamp(ImGui::GetContentRegionAvail().x * 0.24f, 190.0f, 260.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 0));
     ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 0.0f);
 
     if (showParameters) {
-        ImGui::BeginChild("AnimatorParamRail", ImVec2(kParamSidebarW, bodyH), true);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f, 8.0f));
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, UiTokens::BgSecondary);
+        ImGui::BeginChild("AnimatorParamRail", ImVec2(kParamSidebarW, bodyH),
+                          ImGuiChildFlags_AlwaysUseWindowPadding);
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(6.0f, 4.0f));
         DrawAnimatorParametersSidebar(*asset, userChanged);
+        ImGui::PopStyleVar();
         ImGui::EndChild();
+        ImGui::PopStyleColor();
+        ImGui::PopStyleVar();
+        const ImVec2 railMax = ImGui::GetItemRectMax();
+        ImGui::GetWindowDrawList()->AddLine(ImVec2(railMax.x - 0.5f, ImGui::GetItemRectMin().y),
+                                            ImVec2(railMax.x - 0.5f, railMax.y),
+                                            AnimatorUi::U32(UiTokens::Border));
         ImGui::SameLine();
     }
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));

@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Clone, Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -61,8 +62,9 @@ pub fn list_installed(settings: &HubSettings) -> Result<Vec<InstalledEditor>, St
                     .file_name()
                     .and_then(|n| n.to_str())
                     .unwrap_or_default();
-                (!current_name.starts_with('v') && folder_name.starts_with('v'))
-                    || (current.engine_exe.is_none() && candidate.engine_exe.is_some())
+                (current.engine_exe.is_none() && candidate.engine_exe.is_some())
+                    || (current.engine_exe.is_some() == candidate.engine_exe.is_some()
+                        && !current_name.starts_with('v') && folder_name.starts_with('v'))
             })
             .unwrap_or(true);
         if replace {
@@ -150,27 +152,120 @@ pub fn install_from_url(
     version: &str,
     url: &str,
 ) -> Result<InstalledEditor, String> {
+    let version = canonical_editor_version(version).ok_or("invalid editor version")?;
+    if let Some(working) = list_installed(settings)?
+        .into_iter()
+        .find(|entry| entry.version == version && entry.engine_exe.is_some())
+    {
+        return Ok(working);
+    }
     let installs_root = settings.installs_root_dir();
     ensure_dir(&installs_root)?;
 
-    let dest_dir = installs_root.join(version);
-    if dest_dir.exists() {
-        fs::remove_dir_all(&dest_dir).map_err(|e| e.to_string())?;
+    let dest_dir = installs_root.join(&version);
+    let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|e| e.to_string())?;
+    let staging = installs_root.join(format!(".editor-install-{}-{}", std::process::id(), stamp.as_nanos()));
+    fs::create_dir(&staging).map_err(|e| e.to_string())?;
+    let unpacked = staging.join("editor");
+    let backup = staging.join("previous");
+
+    let result = (|| {
+        let zip = staging.join("editor.zip");
+        download_to_file(url, &zip)?;
+        ensure_dir(&unpacked)?;
+        extract_zip(&zip, &unpacked)?;
+        let exe = find_engine_exe_in(&unpacked).ok_or("Editor executable is missing from the archive")?;
+        let exe_path = dest_dir.join(exe.strip_prefix(&unpacked).map_err(|e| e.to_string())?);
+
+        if dest_dir.exists() {
+            if let Some(exe) = find_engine_exe_in(&dest_dir) {
+                return Ok(exe);
+            }
+            fs::rename(&dest_dir, &backup).map_err(|e| e.to_string())?;
+        }
+        if let Err(e) = fs::rename(&unpacked, &dest_dir) {
+            if backup.exists() {
+                fs::rename(&backup, &dest_dir).map_err(|restore| {
+                    format!("Could not install editor: {e}. Could not restore {}: {restore}", backup.display())
+                })?;
+            }
+            return Err(e.to_string());
+        }
+        Ok(exe_path)
+    })();
+
+    if result.is_ok() || !backup.exists() {
+        let _ = fs::remove_dir_all(&staging);
     }
-    ensure_dir(&dest_dir)?;
-
-    let tmp_zip = dest_dir.join("_download.zip");
-    download_to_file(url, &tmp_zip)?;
-
-    extract_zip(&tmp_zip, &dest_dir)?;
-    let _ = fs::remove_file(&tmp_zip);
-
-    let exe = find_engine_exe_in(&dest_dir);
+    let exe = result?;
     Ok(InstalledEditor {
-        version: version.to_string(),
+        version,
         root_dir: dest_dir.to_string_lossy().into_owned(),
-        engine_exe: exe.map(|p| p.to_string_lossy().into_owned()),
+        engine_exe: Some(exe.to_string_lossy().into_owned()),
     })
+}
+
+fn version_directories(settings: &HubSettings, version: &str) -> Result<Vec<PathBuf>, String> {
+    let root = settings.installs_root_dir();
+    if !root.is_dir() {
+        return Ok(Vec::new());
+    }
+    let mut dirs = Vec::new();
+    for entry in fs::read_dir(root).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        if !versions_equal(&entry.file_name().to_string_lossy(), version)
+            || !entry.file_type().map_err(|e| e.to_string())?.is_dir()
+        {
+            continue;
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+            if entry.metadata().map_err(|e| e.to_string())?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                continue;
+            }
+        }
+        dirs.push(entry.path());
+    }
+    Ok(dirs)
+}
+
+pub fn installed_version_bytes(settings: &HubSettings, version: &str) -> Result<u64, String> {
+    let mut bytes = 0u64;
+    for dir in version_directories(settings, version)? {
+        for entry in walkdir::WalkDir::new(dir) {
+            let entry = entry.map_err(|e| e.to_string())?;
+            if entry.file_type().is_file() {
+                bytes = bytes.saturating_add(entry.metadata().map_err(|e| e.to_string())?.len());
+            }
+        }
+    }
+    Ok(bytes)
+}
+
+pub fn uninstall_version(settings: &HubSettings, version: &str) -> Result<(), String> {
+    let dirs = version_directories(settings, version)?;
+    if dirs.is_empty() {
+        return Err(format!("No managed install directory found for {version}"));
+    }
+
+    #[cfg(windows)]
+    for dir in &dirs {
+        use std::os::windows::fs::OpenOptionsExt;
+        if let Some(exe) = find_engine_exe_in(dir) {
+            fs::OpenOptions::new()
+                .write(true)
+                .share_mode(0)
+                .open(exe)
+                .map_err(|e| format!("Close {version} before uninstalling, or check its file permissions: {e}"))?;
+        }
+    }
+
+    for dir in dirs {
+        fs::remove_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 fn download_to_file(url: &str, out_path: &Path) -> Result<(), String> {

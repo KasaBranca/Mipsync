@@ -38,11 +38,41 @@ void EnsureIconsLoaded() {
         g_SmallIcon = LoadEmbeddedIcon(GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON));
 }
 
+// The editor is a dark application; a white system caption above it reads as
+// unfinished. Ask DWM for a dark caption matching the canvas tone. Loaded at
+// runtime so no extra import library is needed; older Windows ignores it.
+void ApplyDarkCaption(HWND hwnd) {
+    using DwmSetWindowAttributeFn = HRESULT(WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
+    static DwmSetWindowAttributeFn setAttribute = [] {
+        HMODULE dwm = LoadLibraryW(L"dwmapi.dll");
+        return dwm ? reinterpret_cast<DwmSetWindowAttributeFn>(
+                         GetProcAddress(dwm, "DwmSetWindowAttribute"))
+                   : nullptr;
+    }();
+    if (!setAttribute)
+        return;
+    constexpr DWORD kUseImmersiveDarkMode = 20; // DWMWA_USE_IMMERSIVE_DARK_MODE
+    constexpr DWORD kBorderColor = 34;          // DWMWA_BORDER_COLOR (Windows 11)
+    constexpr DWORD kCaptionColor = 35;         // DWMWA_CAPTION_COLOR (Windows 11)
+    constexpr DWORD kTextColor = 36;            // DWMWA_TEXT_COLOR (Windows 11)
+    const BOOL dark = TRUE;
+    // One step darker than the editor chrome (UiTokens::Bg #1E1E1E) so the
+    // system caption reads as a separate band above the menu bar.
+    const COLORREF caption = RGB(0x14, 0x14, 0x14);
+    const COLORREF text = RGB(0xED, 0xED, 0xED);
+    setAttribute(hwnd, kUseImmersiveDarkMode, &dark, sizeof(dark));
+    setAttribute(hwnd, kCaptionColor, &caption, sizeof(caption));
+    setAttribute(hwnd, kBorderColor, &caption, sizeof(caption));
+    setAttribute(hwnd, kTextColor, &text, sizeof(text));
+}
+
 void ApplyToHwnd(HWND hwnd) {
     if (!hwnd)
         return;
     if (!g_IconAppliedHwnds.insert(hwnd).second)
         return;
+
+    ApplyDarkCaption(hwnd);
 
     EnsureIconsLoaded();
     if (g_BigIcon) {
@@ -76,9 +106,10 @@ void ApplyToImGuiViewports() {
 
     ImGuiPlatformIO& platformIo = ImGui::GetPlatformIO();
     for (ImGuiViewport* viewport : platformIo.Viewports) {
-        if (!viewport || !viewport->PlatformHandle)
+        // PlatformHandle is the GLFWwindow*; the HWND lives in PlatformHandleRaw.
+        if (!viewport || !viewport->PlatformHandleRaw)
             continue;
-        ApplyToHwnd(static_cast<HWND>(viewport->PlatformHandle));
+        ApplyToHwnd(static_cast<HWND>(viewport->PlatformHandleRaw));
     }
 }
 

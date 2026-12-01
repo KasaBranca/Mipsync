@@ -3,8 +3,10 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { canonicalEditorVersion, compareVersions } from "./version";
 import {
   addExistingProject,
+  cleanupEditorInstalls,
   createProject,
   getDefaults,
+  getEditorCleanupCandidates,
   getInstallsState,
   installEditorRelease,
   listProjects,
@@ -17,12 +19,15 @@ import {
   pickFile,
   updateHub,
   openProject,
+  revealProject,
   openKoFi,
   pickFolder,
   removeProject,
   setProjectEngineVersion,
   setActiveEditor,
+  setEditorKept,
   uninstallEditorRelease,
+  type EditorCleanupCandidate,
   type EditorRelease,
   type BiosState,
   type HubUpdateInfo,
@@ -33,6 +38,12 @@ import {
 
 type ModalKind = "new" | "add" | null;
 type Tab = "projects" | "installs";
+type MissingEditor = {
+  path: string;
+  projectName: string;
+  version: string;
+  localEditorAvailable: boolean;
+};
 
 function versionsEqual(a: string | null | undefined, b: string | null | undefined): boolean {
   if (!a || !b) return false;
@@ -46,6 +57,13 @@ function latestEditorReleaseFrom(releases: EditorRelease[]): EditorRelease | nul
   return candidates.reduce((latest, current) =>
     compareVersions(current.version, latest.version) > 0 ? current : latest
   );
+}
+
+function formatStorageSize(bytes: number): string {
+  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(2)} GiB`;
+  if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(1)} MiB`;
+  if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
+  return `${bytes} B`;
 }
 
 function formatRelative(ts: number): string {
@@ -195,6 +213,81 @@ function SmoothSelect({
   );
 }
 
+type ProjectMenuItem = {
+  label: string;
+  onSelect: () => void;
+  danger?: boolean;
+  disabled?: boolean;
+  separatorBefore?: boolean;
+};
+
+/** Kebab ("…") menu for a project row. Clicks never reach the row itself. */
+function ProjectMenu({ items, label }: { items: ProjectMenuItem[]; label: string }) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const closeOutside = (event: PointerEvent) => {
+      if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    window.addEventListener("pointerdown", closeOutside);
+    window.addEventListener("keydown", closeOnEscape);
+    return () => {
+      window.removeEventListener("pointerdown", closeOutside);
+      window.removeEventListener("keydown", closeOnEscape);
+    };
+  }, [open]);
+
+  return (
+    <div
+      ref={rootRef}
+      className={`project-menu ${open ? "open" : ""}`}
+      onClick={(event) => event.stopPropagation()}
+      onDoubleClick={(event) => event.stopPropagation()}
+      onKeyDown={(event) => event.stopPropagation()}
+    >
+      <button
+        type="button"
+        className="project-menu-trigger"
+        aria-label={label}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen((current) => !current)}
+      >
+        <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+          <circle cx="3" cy="8" r="1.4" />
+          <circle cx="8" cy="8" r="1.4" />
+          <circle cx="13" cy="8" r="1.4" />
+        </svg>
+      </button>
+      <div className="project-menu-list" role="menu" aria-hidden={!open}>
+        {items.map((item) => (
+          <div key={item.label} className="project-menu-group">
+            {item.separatorBefore && <div className="project-menu-separator" role="separator" />}
+            <button
+              type="button"
+              role="menuitem"
+              className={`project-menu-item ${item.danger ? "danger" : ""}`}
+              disabled={item.disabled}
+              tabIndex={open ? 0 : -1}
+              onClick={() => {
+                setOpen(false);
+                item.onSelect();
+              }}
+            >
+              {item.label}
+            </button>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export default function App() {
   const [projects, setProjects] = useState<ProjectEntry[]>([]);
   const [search, setSearch] = useState("");
@@ -211,31 +304,33 @@ export default function App() {
 
   const [releases, setReleases] = useState<EditorRelease[]>([]);
   const [installs, setInstalls] = useState<InstallsState | null>(null);
-  const [installing, setInstalling] = useState<string | null>(null);
+  const [editorAction, setEditorAction] = useState<{ installing?: string } | null>(null);
   const [hubUpdate, setHubUpdate] = useState<HubUpdateInfo | null>(null);
   const [updatingHub, setUpdatingHub] = useState(false);
-  const [hasEditorUpdate, setHasEditorUpdate] = useState(false);
-  const [hasHubUpdate, setHasHubUpdate] = useState(false);
   const [showUpdateToast, setShowUpdateToast] = useState(true);
   const [ps1Toolchain, setPs1Toolchain] = useState<Ps1ToolchainState | null>(null);
   const [installingPs1Toolchain, setInstallingPs1Toolchain] = useState(false);
   const [bios, setBios] = useState<BiosState | null>(null);
-  const [pendingUpdateProject, setPendingUpdateProject] = useState<ProjectEntry | null>(null);
+  const [missingEditor, setMissingEditor] = useState<MissingEditor | null>(null);
+  const [replacementVersion, setReplacementVersion] = useState("");
   const [openingProject, setOpeningProject] = useState(false);
+  const [cleanupCandidates, setCleanupCandidates] = useState<EditorCleanupCandidate[] | null>(null);
+  const [cleanupBusy, setCleanupBusy] = useState(false);
+  const [cleanupStatus, setCleanupStatus] = useState("");
 
   const latestEditorRelease = useMemo(
     () => latestEditorReleaseFrom(releases),
     [releases]
   );
+  const hasHubUpdate = !!hubUpdate?.isUpdateAvailable;
+  const editorUpdate = installs && latestEditorRelease &&
+    (!installs.activeVersion || compareVersions(latestEditorRelease.version, installs.activeVersion) > 0)
+    ? latestEditorRelease : null;
+  const hasEditorUpdate = !!editorUpdate;
+  const editorBusy = !!editorAction || cleanupBusy;
 
   const availableProjectVersions = useMemo(() => {
-    const set = new Set<string>();
-    const add = (v: string | null | undefined) => {
-      const canonical = canonicalEditorVersion(v);
-      if (canonical) set.add(canonical);
-    };
-    for (const v of installs?.installed ?? []) add(v.version);
-    return Array.from(set).sort((a, b) => compareVersions(b, a));
+    return (installs?.installed ?? []).filter((entry) => entry.engineExe).map((entry) => entry.version);
   }, [installs]);
 
   const refresh = useCallback(async () => {
@@ -248,6 +343,16 @@ export default function App() {
     return state;
   }, []);
 
+  const refreshInstallDetails = useCallback(async () => {
+    await Promise.all([
+      refreshInstalls(),
+      listEditorReleases().then(setReleases),
+      checkHubUpdate().then(setHubUpdate),
+      getPs1ToolchainState().then(setPs1Toolchain),
+      getBiosState().then(setBios),
+    ]);
+  }, [refreshInstalls]);
+
   useEffect(() => {
     (async () => {
       try {
@@ -255,50 +360,20 @@ export default function App() {
         setDefaultProjectsRoot(defaults.projectsRoot);
         setNewLocation(preferredNewProjectLocation(defaults.projectsRoot));
         await refresh();
-        await refreshInstalls();
-        const s = await getInstallsState();
-        setInstalls(s);
-        setNewEngineVersion(s.activeVersion ?? s.installed[0]?.version ?? "0.1.0");
-
-        // Background update checks for sidebar badges.
-        const [r, u, tc, bs] = await Promise.all([
-          listEditorReleases(),
-          checkHubUpdate(),
-          getPs1ToolchainState(),
-          getBiosState(),
-        ]);
-        setReleases(r);
-        setHubUpdate(u);
-        setHasHubUpdate(!!u.isUpdateAvailable);
-        setPs1Toolchain(tc);
-        setBios(bs);
-        const installedSet = new Set((s.installed ?? []).map((x) => x.version));
-        const latestRel = latestEditorReleaseFrom(r);
-        const missing = !!latestRel && !Array.from(installedSet).some((v) => versionsEqual(v, latestRel.version));
-        setHasEditorUpdate(missing);
+        void refreshInstallDetails().catch(() => {});
       } catch (e) {
         setError(String(e));
       } finally {
         setLoading(false);
       }
     })();
-  }, [refresh, refreshInstalls]);
+  }, [refresh, refreshInstallDetails]);
 
   useEffect(() => {
     if (tab !== "installs") return;
-    (async () => {
-      try {
-        setError("");
-        setReleases(await listEditorReleases());
-        await refreshInstalls();
-        setHubUpdate(await checkHubUpdate());
-        setPs1Toolchain(await getPs1ToolchainState());
-        setBios(await getBiosState());
-      } catch (e) {
-        setError(String(e));
-      }
-    })();
-  }, [tab, refreshInstalls]);
+    setError("");
+    void refreshInstallDetails().catch((e) => setError(String(e)));
+  }, [tab, refreshInstallDetails]);
 
   useEffect(() => {
     let disposed = false;
@@ -307,10 +382,12 @@ export default function App() {
       const win = getCurrentWindow();
       unlisten = await win.onFocusChanged(({ payload: focused }) => {
         if (focused && !disposed) {
-          void refreshInstalls();
-          void checkHubUpdate().then(setHubUpdate);
-          void getPs1ToolchainState().then(setPs1Toolchain);
-          void getBiosState().then(setBios);
+          void Promise.all([
+            refreshInstalls(),
+            checkHubUpdate().then(setHubUpdate),
+            getPs1ToolchainState().then(setPs1Toolchain),
+            getBiosState().then(setBios),
+          ]).catch(() => {});
         }
       });
     })();
@@ -319,6 +396,18 @@ export default function App() {
       unlisten?.();
     };
   }, [refreshInstalls]);
+
+  const handleHubUpdate = async () => {
+    setError("");
+    setUpdatingHub(true);
+    try {
+      await updateHub();
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setUpdatingHub(false);
+    }
+  };
 
   const updateToast =
     showUpdateToast && (hasEditorUpdate || hasHubUpdate) ? (
@@ -359,37 +448,7 @@ export default function App() {
               type="button"
               className="btn btn-primary"
               disabled={!hubUpdate?.downloadUrl || updatingHub}
-              onClick={async () => {
-                setError("");
-                setUpdatingHub(true);
-                try {
-                  await updateHub();
-                  // The Hub replaces itself and will usually restart.
-                  // Clear the badge/toast immediately so we do not show "update available"
-                  // forever when the embedded version is stale.
-                  setHasHubUpdate(false);
-                  setHubUpdate((prev) =>
-                    prev
-                      ? {
-                          ...prev,
-                          currentVersion: prev.latestVersion,
-                          isUpdateAvailable: false,
-                        }
-                      : {
-                          currentVersion: "—",
-                          latestVersion: "—",
-                          assetName: null,
-                          downloadUrl: null,
-                          isUpdateAvailable: false,
-                        }
-                  );
-                  setShowUpdateToast(false);
-                } catch (e) {
-                  setError(String(e));
-                } finally {
-                  setUpdatingHub(false);
-                }
-              }}
+              onClick={handleHubUpdate}
             >
               {updatingHub ? "Updating…" : "Update Hub"}
             </button>
@@ -410,59 +469,41 @@ export default function App() {
       .sort((a, b) => b.lastOpened - a.lastOpened);
   }, [projects, search]);
 
-  const ensureLatestEditorRelease = async (): Promise<EditorRelease | null> => {
-    if (latestEditorRelease) return latestEditorRelease;
-    const fetched = await listEditorReleases();
-    setReleases(fetched);
-    return latestEditorReleaseFrom(fetched);
+  const openProjectNow = async (path: string, projectName: string, useLocalEditor = false) => {
+    const result = await openProject(path, useLocalEditor);
+    if (result.status === "missingEditor") {
+      const { version, localEditorAvailable } = result;
+      setMissingEditor({ path, projectName, version, localEditorAvailable });
+      setReplacementVersion(installs?.activeVersion ?? availableProjectVersions[0] ?? "");
+    } else {
+      setMissingEditor(null);
+      await refresh();
+    }
   };
 
-  const openProjectNow = async (p: ProjectEntry) => {
-    await openProject(p.path);
-    await refresh();
-  };
-
-  const handleOpen = async (p: ProjectEntry, bypassUpdatePrompt = false) => {
+  const handleOpen = async (p: ProjectEntry) => {
     if (!p.valid) return;
     setError("");
     try {
-      if (!bypassUpdatePrompt) {
-        const latest = await ensureLatestEditorRelease();
-        if (latest && !versionsEqual(p.engineVersion, latest.version)) {
-          setPendingUpdateProject(p);
-          return;
-        }
-      }
-      await openProjectNow(p);
+      await openProjectNow(p.path, p.name);
     } catch (e) {
       setError(String(e));
     }
   };
 
-  const handleOpenWithLatestEditor = async () => {
-    if (!pendingUpdateProject) return;
+  const handleMissingEditor = async (action: "reinstall" | "replace" | "local") => {
+    if (!missingEditor) return;
+    const { path, projectName, version } = missingEditor;
     setError("");
     setOpeningProject(true);
     try {
-      const latest = await ensureLatestEditorRelease();
-      if (!latest) {
-        await openProjectNow(pendingUpdateProject);
-        setPendingUpdateProject(null);
-        return;
+      if (action === "reinstall") {
+        setInstalls(await installEditorRelease(version));
+      } else if (action === "replace") {
+        const updated = await setProjectEngineVersion(path, replacementVersion);
+        setProjects((prev) => prev.map((p) => (p.path === path ? updated : p)));
       }
-
-      const installed = installs?.installed?.some((e) => versionsEqual(e.version, latest.version)) ?? false;
-      let installState = installs;
-      if (!installed) {
-        installState = await installEditorRelease(latest.version);
-        setInstalls(installState);
-        setHasEditorUpdate(false);
-      }
-
-      const updated = await setProjectEngineVersion(pendingUpdateProject.path, latest.version);
-      setProjects((prev) => prev.map((p) => (p.path === updated.path ? updated : p)));
-      setPendingUpdateProject(null);
-      await openProjectNow(updated);
+      await openProjectNow(path, projectName, action === "local");
     } catch (e) {
       setError(String(e));
     } finally {
@@ -491,7 +532,7 @@ export default function App() {
       writeLastNewProjectLocation(newLocation);
       setModal(null);
       await refresh();
-      await openProjectNow(created);
+      await openProjectNow(created.path, created.name);
     } catch (e) {
       setError(String(e));
     }
@@ -509,8 +550,7 @@ export default function App() {
     }
   };
 
-  const handleRemove = async (path: string, e: React.MouseEvent) => {
-    e.stopPropagation();
+  const handleRemove = async (path: string) => {
     setError("");
     try {
       await removeProject(path);
@@ -519,6 +559,71 @@ export default function App() {
       setError(String(err));
     }
   };
+
+  const handleReveal = async (path: string, action: "explorer" | "terminal") => {
+    setError("");
+    try {
+      await revealProject(path, action);
+    } catch (err) {
+      setError(String(err));
+    }
+  };
+
+  const handleCopyPath = async (path: string) => {
+    setError("");
+    try {
+      await navigator.clipboard.writeText(path);
+    } catch (err) {
+      setError(`Could not copy the path: ${String(err)}`);
+    }
+  };
+
+  const runEditorAction = async (action: () => Promise<InstallsState>, installing?: string) => {
+    setError("");
+    setCleanupStatus("");
+    setEditorAction({ installing });
+    try {
+      setInstalls(await action());
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setEditorAction(null);
+    }
+  };
+
+  const reviewEditorCleanup = async () => {
+    setError("");
+    setCleanupStatus("");
+    setCleanupBusy(true);
+    try {
+      setCleanupCandidates(await getEditorCleanupCandidates());
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setCleanupBusy(false);
+    }
+  };
+
+  const confirmEditorCleanup = async () => {
+    if (!cleanupCandidates?.length) return;
+    setError("");
+    setCleanupBusy(true);
+    try {
+      const result = await cleanupEditorInstalls(cleanupCandidates.map((candidate) => candidate.version));
+      setInstalls(result.installs);
+      setCleanupCandidates(null);
+      if (result.removed.length) setCleanupStatus(`Uninstalled ${result.removed.join(", ")}.`);
+      if (result.failures.length) setError(result.failures.join("\n"));
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setCleanupBusy(false);
+    }
+  };
+
+  const missingVersion = canonicalEditorVersion(missingEditor?.version);
+  const canReinstall = missingVersion && !missingVersion.startsWith("v0.") &&
+    (!releases.length || releases.some((release) => release.downloadUrl && versionsEqual(release.version, missingVersion)));
 
   const isPs1ToolchainInstalled = Boolean(
     ps1Toolchain?.installed || installs?.psn00bsdkDir
@@ -615,6 +720,7 @@ export default function App() {
                   onClick={() => {
                     setError("");
                     setNewLocation(preferredNewProjectLocation(defaultProjectsRoot));
+                    setNewEngineVersion(installs?.activeVersion ?? availableProjectVersions[0] ?? "");
                     setModal("new");
                   }}
                 >
@@ -644,11 +750,19 @@ export default function App() {
                     <article
                       key={p.path}
                       className={`project-row ${p.valid ? "" : "invalid"}`}
-                      onDoubleClick={() => handleOpen(p)}
+                      onClick={() => {
+                        if (p.valid) handleOpen(p);
+                      }}
                       role="button"
                       tabIndex={0}
+                      aria-disabled={!p.valid}
+                      title={p.valid ? `Open ${p.name}` : "Project folder is missing"}
                       onKeyDown={(e) => {
-                        if (e.key === "Enter") handleOpen(p);
+                        if (e.target !== e.currentTarget) return;
+                        if ((e.key === "Enter" || e.key === " ") && p.valid) {
+                          e.preventDefault();
+                          handleOpen(p);
+                        }
                       }}
                     >
                       <div className="project-name">
@@ -680,24 +794,31 @@ export default function App() {
                         {formatRelative(p.lastOpened)}
                       </div>
                       <div className="project-actions">
-                        <button
-                          type="button"
-                          className="btn btn-primary"
-                          disabled={!p.valid}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleOpen(p);
-                          }}
-                        >
-                          Open
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-ghost"
-                          onClick={(e) => handleRemove(p.path, e)}
-                        >
-                          Remove
-                        </button>
+                        <ProjectMenu
+                          label={`More actions for ${p.name}`}
+                          items={[
+                            {
+                              label: "Show in Explorer",
+                              disabled: !p.valid,
+                              onSelect: () => handleReveal(p.path, "explorer"),
+                            },
+                            {
+                              label: "Open in Terminal",
+                              disabled: !p.valid,
+                              onSelect: () => handleReveal(p.path, "terminal"),
+                            },
+                            {
+                              label: "Copy Path",
+                              onSelect: () => handleCopyPath(p.path),
+                            },
+                            {
+                              label: "Remove from List",
+                              danger: true,
+                              separatorBefore: true,
+                              onSelect: () => handleRemove(p.path),
+                            },
+                          ]}
+                        />
                       </div>
                     </article>
                   ))}
@@ -718,11 +839,7 @@ export default function App() {
                   onClick={async () => {
                     setError("");
                     try {
-                      setReleases(await listEditorReleases());
-                      await refreshInstalls();
-                      setHubUpdate(await checkHubUpdate());
-                      setPs1Toolchain(await getPs1ToolchainState());
-                      setBios(await getBiosState());
+                      await refreshInstallDetails();
                     } catch (e) {
                       setError(String(e));
                     }
@@ -741,16 +858,16 @@ export default function App() {
                 <article className="install-row">
                   <div className="install-title">
                     <strong>Mipsync Hub</strong>
-                    {hubUpdate?.isUpdateAvailable ? (
+                    {hasHubUpdate ? (
                       <span className="badge-warn">update available</span>
-                    ) : (
+                    ) : hubUpdate ? (
                       <span className="muted">up to date</span>
-                    )}
+                    ) : null}
                   </div>
                   <div className="install-sub">
                     <div className="muted">
                       Installed:{" "}
-                      <span className="mono">{hubUpdate?.currentVersion ?? "—"}</span>
+                      <span className="mono">{hubUpdate?.currentVersion ?? installs?.hubVersion ?? "—"}</span>
                       {" · "}
                       Latest:{" "}
                       <span className="mono">{hubUpdate?.latestVersion ?? "—"}</span>
@@ -771,34 +888,7 @@ export default function App() {
                         updatingHub ||
                         !hubUpdate.downloadUrl
                       }
-                      onClick={async () => {
-                        setError("");
-                        setUpdatingHub(true);
-                        try {
-                          await updateHub();
-                        setHasHubUpdate(false);
-                        setHubUpdate((prev) =>
-                          prev
-                            ? {
-                                ...prev,
-                                currentVersion: prev.latestVersion,
-                                isUpdateAvailable: false,
-                              }
-                            : {
-                                currentVersion: "—",
-                                latestVersion: "—",
-                                assetName: null,
-                                downloadUrl: null,
-                                isUpdateAvailable: false,
-                              }
-                        );
-                        setShowUpdateToast(false);
-                        } catch (e) {
-                          setError(String(e));
-                        } finally {
-                          setUpdatingHub(false);
-                        }
-                      }}
+                      onClick={handleHubUpdate}
                     >
                       {updatingHub ? "Updating…" : "Update Hub"}
                     </button>
@@ -938,24 +1028,39 @@ export default function App() {
                   <div className="muted">Installs folder</div>
                   <div className="mono">{installs?.installsRoot ?? "—"}</div>
                 </div>
-                <div>
-                  <div className="muted">Active editor</div>
-                  <div className="mono">{installs?.activeVersion ?? "—"}</div>
-                  <div className="hint" style={{ marginTop: 4 }}>
-                    Hub updates do not change this. Install an editor release below.
+                <div className="editor-update">
+                  <div>
+                    <div className="muted">Active editor</div>
+                    <div className="mono">{installs?.activeVersion ?? "—"}</div>
+                    {editorUpdate && <div className="hint">Latest stable: {editorUpdate.version}</div>}
                   </div>
+                  {editorUpdate && (
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      disabled={editorBusy}
+                      onClick={() => runEditorAction(
+                        () => installEditorRelease(editorUpdate.version, true),
+                        editorUpdate.version,
+                      )}
+                    >
+                      {versionsEqual(editorAction?.installing, editorUpdate.version)
+                        ? "Updating…"
+                        : installs?.activeVersion ? "Update Editor" : "Install Editor"}
+                    </button>
+                  )}
                 </div>
               </div>
 
               <h2 className="section-title">Releases (GitHub)</h2>
               {releases.length ? (
-                <div className="install-grid">
+                <div className="install-grid install-versions">
                   {releases.map((r) => {
                     const canInstall = !!r.downloadUrl;
-                    const isInstalling = installing === r.version;
+                    const isInstalling = versionsEqual(editorAction?.installing, r.version);
                     const already =
-                       installs?.installed?.some((i) => i.version === r.version) ??
-                      false;
+                      installs?.installed.some((entry) => entry.engineExe && versionsEqual(entry.version, r.version));
+                    const active = versionsEqual(installs?.activeVersion, r.version);
                     return (
                       <article key={r.version} className="install-row">
                         <div className="install-title">
@@ -976,33 +1081,17 @@ export default function App() {
                             <button
                               type="button"
                               className="btn btn-secondary"
-                              onClick={async () => {
-                                setError("");
-                                try {
-                                  setInstalls(await setActiveEditor(r.version));
-                                } catch (err) {
-                                  setError(String(err));
-                                }
-                              }}
+                              disabled={editorBusy || active}
+                              onClick={() => runEditorAction(() => setActiveEditor(r.version))}
                             >
-                              Set active
+                              {active ? "Active" : "Set active"}
                             </button>
                           ) : (
                             <button
                               type="button"
                               className="btn btn-primary"
-                              disabled={!canInstall || isInstalling}
-                              onClick={async () => {
-                                setError("");
-                                setInstalling(r.version);
-                                try {
-                                  setInstalls(await installEditorRelease(r.version));
-                                } catch (e) {
-                                  setError(String(e));
-                                } finally {
-                                  setInstalling(null);
-                                }
-                              }}
+                              disabled={!canInstall || editorBusy}
+                              onClick={() => runEditorAction(() => installEditorRelease(r.version), r.version)}
                             >
                               {isInstalling ? "Installing…" : "Install"}
                             </button>
@@ -1022,56 +1111,81 @@ export default function App() {
                 </div>
               )}
 
-              <h2 className="section-title">Installed</h2>
+              <div className="install-section-header">
+                <h2 className="section-title">Installed</h2>
+                {!!installs?.installed.length && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    disabled={editorBusy}
+                    onClick={reviewEditorCleanup}
+                  >
+                    {cleanupBusy ? "Checking…" : "Clean up unused versions"}
+                  </button>
+                )}
+              </div>
+              {cleanupStatus && <p className="hint" role="status">{cleanupStatus}</p>}
+              {error && <p className="error install-error" role="alert">{error}</p>}
               {installs?.installed?.length ? (
-                <div className="install-grid">
-                  {installs.installed.map((e) => (
-                    <article key={e.version} className="install-row">
-                      <div className="install-title">
-                        <strong>{e.version}</strong>
-                        {installs.activeVersion === e.version && (
-                          <span className="badge-active">ACTIVE</span>
-                        )}
-                      </div>
-                      <div className="install-sub">
-                        <div className="mono ellipsis">
-                          {e.engineExe ? basename(e.engineExe) : "(missing exe)"}
+                <div className="install-grid install-versions">
+                  {installs.installed.map((e) => {
+                    const active = versionsEqual(installs.activeVersion, e.version);
+                    const rollback = versionsEqual(installs.rollbackVersion, e.version);
+                    const kept = installs.keptEditorVersions.some((version) => versionsEqual(version, e.version));
+                    const usedByProject = projects.some((project) => versionsEqual(project.engineVersion, e.version));
+                    const retention = [
+                      active && "This is the active editor.",
+                      rollback && "This version is kept for rollback.",
+                      kept && "You marked this version to keep.",
+                      usedByProject && "A registered project uses this version.",
+                    ].filter(Boolean).join("\n");
+                    return (
+                      <article key={e.version} className="install-row">
+                        <div className="install-title">
+                          <strong>{e.version}</strong>
+                          {active && <span className="badge-active">ACTIVE</span>}
+                          {rollback && <span className="muted">Rollback</span>}
+                          {kept && <span className="muted">Kept</span>}
                         </div>
-                        <div className="muted mono ellipsis">{e.rootDir}</div>
-                      </div>
-                      <div className="install-actions">
-                        <button
-                          type="button"
-                          className="btn btn-secondary"
-                          onClick={async () => {
-                            setError("");
-                            try {
-                              setInstalls(await setActiveEditor(e.version));
-                            } catch (err) {
-                              setError(String(err));
-                            }
-                          }}
-                        >
-                          Set active
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-ghost"
-                          onClick={async () => {
-                            if (!confirm(`Are you sure you want to uninstall ${e.version}?`)) return;
-                            setError("");
-                            try {
-                              setInstalls(await uninstallEditorRelease(e.version));
-                            } catch (err) {
-                              setError(String(err));
-                            }
-                          }}
-                        >
-                          Uninstall
-                        </button>
-                      </div>
-                    </article>
-                  ))}
+                        <div className="install-sub">
+                          <div className="mono ellipsis">
+                            {e.engineExe ? basename(e.engineExe) : "(missing exe)"}
+                          </div>
+                          <div className="muted mono ellipsis">{e.rootDir}</div>
+                        </div>
+                        <div className="install-actions">
+                          <button
+                            type="button"
+                            className="btn btn-secondary"
+                            disabled={editorBusy || active || !e.engineExe}
+                            onClick={() => runEditorAction(() => setActiveEditor(e.version))}
+                          >
+                            Set active
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-ghost"
+                            disabled={editorBusy}
+                            onClick={() => runEditorAction(() => setEditorKept(e.version, !kept))}
+                          >
+                            {kept ? "Stop keeping" : "Keep"}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-ghost"
+                            disabled={editorBusy}
+                            onClick={() => {
+                              const question = `Uninstall editor ${e.version}?`;
+                              if (!confirm(retention ? `${retention}\n\n${question}` : question)) return;
+                              void runEditorAction(() => uninstallEditorRelease(e.version));
+                            }}
+                          >
+                            Uninstall
+                          </button>
+                        </div>
+                      </article>
+                    );
+                  })}
                 </div>
               ) : (
                 <div className="empty">
@@ -1079,7 +1193,6 @@ export default function App() {
                   <p>Install a version from Releases above.</p>
                 </div>
               )}
-              {error && <p className="error">{error}</p>}
             </section>
           </>
         )}
@@ -1221,11 +1334,11 @@ export default function App() {
         </div>
       )}
 
-      {pendingUpdateProject && (
+      {missingEditor && (
         <div
           className="modal-backdrop"
           onClick={() => {
-            if (!openingProject) setPendingUpdateProject(null);
+            if (!openingProject) setMissingEditor(null);
           }}
           role="presentation"
         >
@@ -1233,46 +1346,137 @@ export default function App() {
             className="modal"
             onClick={(e) => e.stopPropagation()}
             role="dialog"
+            aria-modal="true"
+            aria-labelledby="missing-editor-title"
           >
-            <h2>Editor update recommended</h2>
+            <h2 id="missing-editor-title">Editor version missing</h2>
             <p>
-              This project is set to{" "}
-              <span className="mono">{pendingUpdateProject.engineVersion}</span>, but
-              the latest editor release is{" "}
-              <span className="mono">{latestEditorRelease?.version ?? "checking…"}</span>.
-              Update the project before opening?
+              {missingEditor.projectName} uses <span className="mono">{missingVersion ?? missingEditor.version}</span>.
+              Install that version or choose an installed editor for this project.
             </p>
-            {latestEditorRelease && !installs?.installed?.some((e) => versionsEqual(e.version, latestEditorRelease.version)) && (
-              <div className="hint">
-                The latest editor is not installed yet. Choosing update will install it first.
+            {availableProjectVersions.length > 0 && (
+              <div className="field">
+                <label htmlFor="replacement-version">Choose another version</label>
+                <SmoothSelect
+                  id="replacement-version"
+                  value={replacementVersion}
+                  onChange={setReplacementVersion}
+                  disabled={openingProject}
+                  options={availableProjectVersions.map((version) => ({ value: version, label: version }))}
+                />
               </div>
+            )}
+            {error && <p className="error">{error}</p>}
+            <div className="modal-actions wrapping-actions">
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={openingProject}
+                onClick={() => setMissingEditor(null)}
+              >
+                Cancel
+              </button>
+              {missingEditor.localEditorAvailable && (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={openingProject}
+                  onClick={() => handleMissingEditor("local")}
+                >
+                  Open with local editor
+                </button>
+              )}
+              {availableProjectVersions.length > 0 ? (
+                <button
+                  type="button"
+                  className={`btn ${canReinstall ? "btn-secondary" : "btn-primary"}`}
+                  disabled={openingProject || !availableProjectVersions.includes(replacementVersion)}
+                  onClick={() => handleMissingEditor("replace")}
+                >
+                  Use selected version
+                </button>
+              ) : !canReinstall && (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={openingProject}
+                  onClick={() => {
+                    setMissingEditor(null);
+                    setTab("installs");
+                  }}
+                >
+                  Open Installs
+                </button>
+              )}
+              {canReinstall && (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={openingProject}
+                  onClick={() => handleMissingEditor("reinstall")}
+                >
+                  {openingProject ? "Opening…" : "Reinstall and open"}
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {cleanupCandidates && (
+        <div
+          className="modal-backdrop"
+          onClick={() => {
+            if (!cleanupBusy) setCleanupCandidates(null);
+          }}
+          role="presentation"
+        >
+          <div
+            className="modal"
+            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="cleanup-title"
+          >
+            <h2 id="cleanup-title">Clean up unused versions</h2>
+            {cleanupCandidates.length ? (
+              <>
+                <p>
+                  Uninstall these editor versions to free about{" "}
+                  <strong>{formatStorageSize(cleanupCandidates.reduce((total, entry) => total + entry.bytes, 0))}</strong>.
+                </p>
+                <ul className="cleanup-list">
+                  {cleanupCandidates.map((entry) => (
+                    <li key={entry.version}>
+                      <span className="mono">{entry.version}</span>
+                      <span className="muted">{formatStorageSize(entry.bytes)}</span>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            ) : (
+              <p>All installed editor versions are being kept.</p>
             )}
             {error && <p className="error">{error}</p>}
             <div className="modal-actions">
               <button
                 type="button"
                 className="btn btn-secondary"
-                disabled={openingProject}
-                onClick={() => setPendingUpdateProject(null)}
+                disabled={cleanupBusy}
+                onClick={() => setCleanupCandidates(null)}
               >
-                Cancel
+                {cleanupCandidates.length ? "Cancel" : "Close"}
               </button>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                disabled={openingProject}
-                onClick={() => handleOpen(pendingUpdateProject, true)}
-              >
-                Open anyway
-              </button>
-              <button
-                type="button"
-                className="btn btn-primary"
-                disabled={openingProject}
-                onClick={handleOpenWithLatestEditor}
-              >
-                {openingProject ? "Updating…" : "Update and open"}
-              </button>
+              {!!cleanupCandidates.length && (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={cleanupBusy}
+                  onClick={confirmEditorCleanup}
+                >
+                  {cleanupBusy ? "Uninstalling…" : "Uninstall listed versions"}
+                </button>
+              )}
             </div>
           </div>
         </div>

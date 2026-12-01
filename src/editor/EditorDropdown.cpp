@@ -10,7 +10,7 @@ namespace MipsyncEngine::EditorDropdown {
 namespace {
 constexpr ImVec4 kMenuText = EditorMenu::Text;
 constexpr ImVec4 kMenuDisabled = EditorMenu::Disabled;
-constexpr float kVerticalPadding = 6.0f;
+constexpr float kVerticalPadding = EditorMenu::kRowInset;
 
 float RowHeight() { return ImGui::GetTextLineHeight() + 8.0f; }
 
@@ -29,7 +29,11 @@ bool BeginCombo(const char* label, const char* preview, ImGuiComboFlags flags) {
     // BeginCombo renders the closed field before beginning its popup. Keep
     // the editor's field border here; repaint only the opened popup below.
     EditorMenu::PushPopupStyle(false);
+    // Rows sit flush; the first and last highlight keep the same inset from
+    // the popup edge as the sides.
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f, kVerticalPadding));
     const bool open = ImGui::BeginCombo(label, preview, flags);
+    ImGui::PopStyleVar();
     EditorMenu::PopPopupStyle();
     if (!open) return false;
     ImGuiWindow* popup = ImGui::GetCurrentWindow();
@@ -65,11 +69,16 @@ bool Selectable(const char* label, bool selected, ImGuiSelectableFlags flags, co
     const bool navigationEnabled = (context.IO.ConfigFlags &
         (ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad)) != 0;
     const bool highlighted = !disabled && (hovered || (navigationEnabled && ImGui::IsItemFocused()));
-    if (highlighted && !hovered)
-        window->DrawList->AddRectFilled(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(),
-            ImGui::GetColorU32(UiTokens::Brand));
-    const ImU32 color = ImGui::GetColorU32(disabled ? kMenuDisabled :
-        highlighted ? UiTokens::TextOnBrand : kMenuText);
+    if (highlighted || ImGui::IsItemActive()) {
+        // Inset evenly from the popup's sides (scrollbar excluded).
+        const float left = window->Pos.x + EditorMenu::kRowInset;
+        const float right = window->Pos.x + window->Size.x - window->ScrollbarSizes.x - EditorMenu::kRowInset;
+        window->DrawList->AddRectFilled(ImVec2(left, ImGui::GetItemRectMin().y),
+            ImVec2(right, ImGui::GetItemRectMax().y),
+            ImGui::GetColorU32(ImGui::IsItemActive() ? EditorMenu::RowPressed : EditorMenu::RowHover),
+            EditorTheme::ShapeCornerSmall);
+    }
+    const ImU32 color = ImGui::GetColorU32(disabled ? kMenuDisabled : kMenuText);
     const ImVec2 textMin(start.x + gutter, start.y + (height - text.y) * 0.5f);
     const char* textEnd = ImGui::FindRenderedTextEnd(label);
     ImGui::PushStyleColor(ImGuiCol_Text, color);

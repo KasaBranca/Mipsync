@@ -1,0 +1,28 @@
+# Embed a directory of SVGs (resources/icons/ui, resources/icons/assets) into a generated header so the editor's icon
+# set never depends on loose files at runtime. The SVG files stay the editable
+# source of truth; editing one reconfigures and regenerates the header.
+function(embed_editor_icons source_dir output)
+    # Optional third argument: namespace suffix (default EditorIconSvg).
+    set(ns EditorIconSvg)
+    if(ARGC GREATER 2)
+        set(ns "${ARGV2}")
+    endif()
+    file(GLOB svg_files CONFIGURE_DEPENDS "${source_dir}/*.svg")
+    list(SORT svg_files)
+    if(NOT svg_files)
+        message(FATAL_ERROR "No editor icons found in ${source_dir}")
+    endif()
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${svg_files})
+    set(code "// Generated from ${source_dir}/*.svg; do not edit.\n#pragma once\n\nnamespace MipsyncEngine::${ns} {\n\nstruct Entry {\n    const char* name;\n    const char* svg;\n};\n\ninline constexpr Entry kEntries[] = {\n")
+    foreach(svg_file IN LISTS svg_files)
+        get_filename_component(name "${svg_file}" NAME_WE)
+        file(READ "${svg_file}" svg)
+        string(STRIP "${svg}" svg)
+        if(svg MATCHES "\\)svg\"")
+            message(FATAL_ERROR "${svg_file} contains the raw-string delimiter")
+        endif()
+        string(APPEND code "    { \"${name}\", R\"svg(${svg})svg\" },\n")
+    endforeach()
+    string(APPEND code "};\n\n} // namespace MipsyncEngine::${ns}\n")
+    file(CONFIGURE OUTPUT "${output}" CONTENT "${code}" @ONLY)
+endfunction()

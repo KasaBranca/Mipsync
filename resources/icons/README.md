@@ -54,8 +54,15 @@ Windows はピン留め用アイコンを別キャッシュします。
 
 `app_icon_source.png` が無く **`app_icon.svg`** がある場合は SVG から変換します（Figma 書き出し用）。
 
-## Project パネル用アイコン
+## エディタの SVG アイコン
 
-種別アイコン（フォルダー・スクリプト等）は別フォルダです:
+`ui/` に、ツールバー、Hierarchy、Inspector、Project パネルで使う SVG を置きます。
+アイコンは 24×24 の座標系、線幅 1.75、丸い線端と角を基本にします。
+色は `currentColor` で指定し、表示時にエディタのテーマから適用されます。
 
-→ [`project/README.md`](project/README.md)
+既存の SVG を編集すると、次のビルドでアイコンが更新されます。アイコンの種類を
+追加する場合は、`EditorIconSet.h` の列挙型と `EditorIconSet.cpp` のファイル名の
+対応表も更新してください。SVG はビルド時にエディタ本体に埋め込まれ、表示サイズに
+合わせて NanoSVG で描画されます。
+
+Project パネルのサムネイルについては [Project パネル用アイコン](project/README.md) を参照してください。

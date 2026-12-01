@@ -10,10 +10,14 @@
 #include "../core/Log.h"
 #include "../audio/AudioDecoder.h"
 #include "../audio/MidiFile.h"
+#include "../scene/Scene.h"
+#include "../scene/SceneIO.h"
 #include <stb_image_write.h>
 #include <glad/glad.h>
 #include <glm/gtc/matrix_transform.hpp>
 #include <nlohmann/json.hpp>
+#include "../core/AssetFiles.h"
+#include <sstream>
 #include <filesystem>
 #include <fstream>
 #include <algorithm>
@@ -33,7 +37,7 @@ namespace {
 using json = nlohmann::json;
 
 constexpr int kThumbSize = 128;
-constexpr int kThumbCacheVersion = 8;
+constexpr int kThumbCacheVersion = 9;
 
 const char* AudioThumbnailPrefix(const std::string& path) {
     return IsMidiPath(path) ? "midi" : "audio";
@@ -210,7 +214,11 @@ struct ThumbnailRenderScope {
         thumbPsx.colorDepthLimit = false;
         thumbPsx.ditheringEnabled = false;
         thumbPsx.fogColor = glm::vec3(0.22f, 0.22f, 0.24f);
+        // The live scene's fog range would fade large prefabs.
+        thumbPsx.fogEnabled = false;
         renderer.GetPS1Settings() = thumbPsx;
+        // The editor re-applies the sky from the post process volume every frame.
+        renderer.ClearSky();
         renderer.SetRenderMode(RenderMode::Shaded);
     }
 
@@ -266,34 +274,131 @@ bool IsModelAssetPath(const std::string& path) {
     return ext == ".fbx" || ext == ".nmodel" || ext == ".obj" || ext == ".gltf" || ext == ".glb";
 }
 
-std::string FindPrefabModelPath(const json& entity) {
-    if (!entity.is_object())
-        return {};
+// Every project file a prefab references (models, materials, textures, nested
+// prefabs) plus the textures of referenced materials: the thumbnail is stale
+// when any of them changes.
+void CollectReferencedFiles(const json& node, std::vector<std::string>& out) {
+    if (node.is_string()) {
+        const std::string& value = node.get_ref<const std::string&>();
+        if (value.empty() || value.size() > 512 || value.find('.') == std::string::npos)
+            return;
+        const std::string abs = AssetManager::Get().ToAbsolute(value);
+        std::error_code ec;
+        if (abs.empty() || !fs::is_regular_file(PathUtf8::FromString(abs), ec))
+            return;
+        if (std::find(out.begin(), out.end(), abs) != out.end())
+            return;
+        out.push_back(abs);
+        std::string ext = PathUtf8::ToString(PathUtf8::FromString(abs).extension());
+        std::transform(ext.begin(), ext.end(), ext.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (ext == ".nmat") {
+            Material mat;
+            std::string err;
+            if (Material::Load(abs, mat, err) && !mat.texturePath.empty()) {
+                const std::string tex = AssetManager::Get().ToAbsolute(mat.texturePath);
+                if (!tex.empty() && std::find(out.begin(), out.end(), tex) == out.end())
+                    out.push_back(tex);
+            }
+        }
+    } else if (node.is_object() || node.is_array()) {
+        for (const auto& child : node)
+            CollectReferencedFiles(child, out);
+    }
+}
 
-    if (entity.contains("skinnedMeshRenderer")) {
-        const json& skinned = entity["skinnedMeshRenderer"];
-        if (skinned.is_object()) {
-            const std::string model = skinned.value("model", std::string{});
-            if (IsModelAssetPath(model))
-                return model;
+bool SceneHasRenderableGeometry(Scene& scene) {
+    for (const auto& entity : scene.GetEntities()) {
+        if (!entity)
+            continue;
+        if (auto* mr = entity->GetComponent<MeshRendererComponent>(); mr && mr->enabled && mr->mesh &&
+                                                                     !mr->editorOnly)
+            return true;
+        if (auto* sk = entity->GetComponent<SkinnedMeshRendererComponent>(); sk && sk->enabled && sk->mesh)
+            return true;
+    }
+    return false;
+}
+
+void ExpandBounds(const glm::vec3& localMin, const glm::vec3& localMax, const glm::mat4& world,
+                  glm::vec3& outMin, glm::vec3& outMax, bool& has) {
+    for (int i = 0; i < 8; ++i) {
+        const glm::vec3 corner((i & 1) ? localMax.x : localMin.x, (i & 2) ? localMax.y : localMin.y,
+                               (i & 4) ? localMax.z : localMin.z);
+        const glm::vec3 p = glm::vec3(world * glm::vec4(corner, 1.0f));
+        outMin = has ? glm::min(outMin, p) : p;
+        outMax = has ? glm::max(outMax, p) : p;
+        has = true;
+    }
+}
+
+// World bounds of what Scene::Render draws for `entity` and its children,
+// including skinned meshes in the same bind pose the renderer uses.
+void ExpandRenderedBounds(Scene& scene, Entity& entity, glm::vec3& outMin, glm::vec3& outMax, bool& has) {
+    const glm::mat4 world = scene.GetWorldMatrix(entity);
+    if (auto* mr = entity.GetComponent<MeshRendererComponent>(); mr && mr->enabled && mr->mesh) {
+        glm::mat4 drawWorld = world;
+        if (mr->meshPrimitive == "File" && mr->meshSize != 1.0f)
+            drawWorld = drawWorld * glm::scale(glm::mat4(1.0f), glm::vec3(mr->meshSize));
+        ExpandBounds(mr->mesh->GetBoundsMin(), mr->mesh->GetBoundsMax(), drawWorld, outMin, outMax, has);
+    }
+    if (auto* sk = entity.GetComponent<SkinnedMeshRendererComponent>(); sk && sk->enabled && sk->mesh) {
+        if (auto model = AssetManager::Get().GetSkeletalModel(sk->modelPath)) {
+            glm::mat4 bones[kMaxBones];
+            for (auto& bone : bones)
+                bone = glm::mat4(1.0f);
+            model->EvaluateBoneMatrices({}, 0.0, bones);
+            model->UpdateCpuDisplayMesh(bones);
+            if (model->cpuDisplayMesh && model->cpuDisplayMesh->GetVertexCount() > 0)
+                ExpandBounds(model->cpuDisplayMesh->GetBoundsMin(), model->cpuDisplayMesh->GetBoundsMax(),
+                             world, outMin, outMax, has);
         }
     }
-    if (entity.contains("meshRenderer")) {
-        const json& mesh = entity["meshRenderer"];
-        if (mesh.is_object()) {
-            const std::string model = mesh.value("mesh", std::string{});
-            if (IsModelAssetPath(model))
-                return model;
-        }
+    for (uint32_t childId : entity.GetChildIDs())
+        if (Entity* child = scene.FindEntity(childId))
+            ExpandRenderedBounds(scene, *child, outMin, outMax, has);
+}
+
+bool ComputeRenderedBounds(Scene& scene, Entity& root, glm::vec3& outMin, glm::vec3& outMax) {
+    bool has = false;
+    ExpandRenderedBounds(scene, root, outMin, outMax, has);
+    return has;
+}
+
+// Renders `root` and its children the way the Scene View does (materials,
+// textures, ProModeler faces, skinned characters), framed to their bounds.
+bool RenderSceneThumbnail(Scene& scene, Entity& root, Renderer& renderer, const std::string& thumbAbs) {
+    // A neutral key light, independent of the scene being edited.
+    Entity* light = scene.CreateEntity("Thumbnail Light");
+    if (auto* transform = light->GetComponent<TransformComponent>())
+        transform->rotation = { -45.0f, 35.0f, 0.0f };
+    auto& sun = light->AddComponent<LightComponent>();
+    sun.type = LightType::Directional;
+    sun.color = { 1.0f, 0.97f, 0.92f };
+    sun.intensity = 1.1f;
+    sun.range = 0.0f;
+
+    glm::vec3 boundsMin, boundsMax;
+    if (!ComputeRenderedBounds(scene, root, boundsMin, boundsMax))
+        return false;
+    const glm::vec3 center = (boundsMin + boundsMax) * 0.5f;
+    const float radius = std::max(glm::length(boundsMax - boundsMin) * 0.5f, 0.01f);
+    constexpr float fov = 28.0f;
+    const float distance = radius / std::sin(glm::radians(fov * 0.5f)) * 1.02f;
+
+    Camera camera;
+    camera.SetPerspective(fov, 1.0f, std::max(0.01f, distance - radius * 1.5f),
+                          distance + radius * 2.0f + 1.0f);
+    camera.SetPosition(center + glm::normalize(glm::vec3(1.1f, 0.75f, 1.3f)) * distance);
+    camera.LookAt(center);
+
+    Framebuffer fbo(kThumbSize, kThumbSize);
+    {
+        ThumbnailRenderScope scope(renderer);
+        scene.Render(renderer, camera, &fbo);
     }
-    if (entity.contains("children") && entity["children"].is_array()) {
-        for (const json& child : entity["children"]) {
-            const std::string model = FindPrefabModelPath(child);
-            if (!model.empty())
-                return model;
-        }
-    }
-    return {};
+    Renderer::RestoreDefaultOpenGLState();
+    return CaptureFboToPng(fbo, thumbAbs);
 }
 
 } // namespace
@@ -431,35 +536,61 @@ std::shared_ptr<Texture> AssetThumbnail::GetAudioThumbnail(const std::string& pr
 std::shared_ptr<Texture> AssetThumbnail::GetPrefabThumbnail(
     const std::string& projectRelativePath, Renderer& renderer) {
     const std::string sourceAbs = AssetManager::Get().ToAbsolute(projectRelativePath);
+    const std::string thumbAbs = ThumbnailCachePath(projectRelativePath, "prefab");
     std::error_code ec;
     const auto writeTime = fs::last_write_time(PathUtf8::FromString(sourceAbs), ec);
-    if (ec)
+    if (ec || thumbAbs.empty())
         return nullptr;
     const long long stamp = static_cast<long long>(writeTime.time_since_epoch().count());
 
-    auto cached = m_PrefabModelCache.find(projectRelativePath);
-    if (cached == m_PrefabModelCache.end() || cached->second.sourceStamp != stamp) {
-        PrefabModelCacheEntry resolved;
-        resolved.sourceStamp = stamp;
+    // Re-read the referenced files only when the prefab itself changes.
+    PrefabCacheEntry& entry = m_PrefabCache[projectRelativePath];
+    if (entry.sourceStamp != stamp) {
+        entry = PrefabCacheEntry{};
+        entry.sourceStamp = stamp;
         try {
-            std::ifstream file(PathUtf8::FromString(sourceAbs));
+            std::istringstream text(AssetFiles::ReadText(PathUtf8::FromString(sourceAbs)));
             json root;
-            if (file.is_open()) {
-                file >> root;
-                if (root.contains("entity"))
-                    resolved.modelPath = FindPrefabModelPath(root["entity"]);
-                if (!resolved.modelPath.empty())
-                    resolved.modelPath = AssetManager::Get().ToProjectRelative(resolved.modelPath);
-            }
+            text >> root;
+            CollectReferencedFiles(root, entry.dependencies);
         } catch (const std::exception& ex) {
             MIPSYNC_WARN("Prefab thumbnail parse failed for {}: {}", projectRelativePath, ex.what());
+            entry.failed = true;
         }
-        cached = m_PrefabModelCache.insert_or_assign(projectRelativePath, std::move(resolved)).first;
+    }
+    const bool stale = IsThumbnailStale(sourceAbs, thumbAbs, entry.dependencies);
+    if (entry.texture && !stale)
+        return entry.texture;
+    if (entry.failed && !stale)
+        return nullptr;
+    entry.texture.reset();
+    entry.failed = false;
+
+    fs::create_directories(PathUtf8::FromString(thumbAbs).parent_path(), ec);
+    if (!stale) {
+        std::unordered_map<std::string, std::shared_ptr<Texture>> loaded;
+        if ((entry.texture = LoadThumbnailTexture(thumbAbs, loaded, projectRelativePath)))
+            return entry.texture;
     }
 
-    if (cached->second.modelPath.empty())
+    // Instantiate into a private scene and render every child that carries
+    // geometry: models, ProModeler meshes and skinned characters.
+    Scene scene;
+    std::string error;
+    Entity* root = SceneIO::InstantiateFromFile(scene, sourceAbs, error);
+    if (!root || !SceneHasRenderableGeometry(scene) ||
+        !RenderSceneThumbnail(scene, *root, renderer, thumbAbs)) {
+        if (!root)
+            MIPSYNC_WARN("Prefab thumbnail skipped for {}: {}", projectRelativePath, error);
+        // Model-less prefabs keep the file icon; retry when a dependency changes.
+        fs::remove(PathUtf8::FromString(thumbAbs), ec);
+        entry.failed = true;
         return nullptr;
-    return GetMeshThumbnail(cached->second.modelPath, renderer);
+    }
+    std::unordered_map<std::string, std::shared_ptr<Texture>> loaded;
+    entry.texture = LoadThumbnailTexture(thumbAbs, loaded, projectRelativePath);
+    entry.failed = !entry.texture;
+    return entry.texture;
 }
 
 std::shared_ptr<Texture> AssetThumbnail::LoadOrCreateAudio(const std::string& projectRelativePath) {
@@ -575,35 +706,29 @@ std::shared_ptr<Texture> AssetThumbnail::LoadOrCreateMesh(const std::string& pro
     const bool hasStaticMesh = mesh && mesh->GetVertexCount() > 0;
     const bool hasSkelMesh = skel && skel->mesh && !skel->bones.empty();
 
+    if (hasSkelMesh) {
+        // Skinned models carry imported materials and textures; render them
+        // through the scene path so the thumbnail matches the Scene View.
+        Scene scene;
+        std::string error;
+        Entity* root = SceneIO::SpawnModelFromAsset(scene, projectRelativePath, error);
+        if (!root || !RenderSceneThumbnail(scene, *root, renderer, thumbAbs)) {
+            MIPSYNC_WARN("Skeletal mesh thumbnail failed for {}: {}", projectRelativePath, error);
+            m_MeshThumbnailFailed.insert(projectRelativePath);
+            return nullptr;
+        }
+        MIPSYNC_INFO("Generated skeletal mesh thumbnail: {}", projectRelativePath);
+        if (auto tex = LoadThumbnailTexture(thumbAbs, m_MeshCache, projectRelativePath))
+            return tex;
+        m_MeshThumbnailFailed.insert(projectRelativePath);
+        return nullptr;
+    }
+
     Framebuffer fbo(kThumbSize, kThumbSize);
     ThumbnailRenderScope scope(renderer);
     Camera camera;
 
-    if (hasSkelMesh) {
-        // Skinned FBX: bake rest pose to CPU mesh, then use the standard mesh thumbnail path
-        // (GPU skinned draw in an offscreen FBO is unreliable on some drivers).
-        MIPSYNC_INFO("Generating skeletal mesh thumbnail: {}", projectRelativePath);
-
-        glm::mat4 bones[kMaxBones];
-        const int stackIndex =
-            !skel->animationStackIndices.empty() ? static_cast<int>(skel->animationStackIndices[0]) : 0;
-        skel->EvaluateBoneMatricesByStackIndex(stackIndex, 0.0, bones);
-        skel->UpdateCpuDisplayMesh(bones);
-
-        if (!skel->cpuDisplayMesh || skel->cpuDisplayMesh->GetVertexCount() == 0) {
-            MIPSYNC_WARN("Skeletal mesh thumbnail: no CPU display geometry for {}", projectRelativePath);
-            m_MeshThumbnailFailed.insert(projectRelativePath);
-            return nullptr;
-        }
-
-        mesh = skel->cpuDisplayMesh;
-        FrameCameraForMesh(*mesh, camera);
-
-        renderer.BeginScene(camera, &fbo);
-        renderer.DrawMesh(*mesh, ThumbnailModelMatrix(*mesh), &WhiteTexture(),
-                          glm::vec4(0.92f, 0.92f, 0.94f, 1.0f));
-        renderer.EndScene(&fbo);
-    } else if (hasStaticMesh) {
+    if (hasStaticMesh) {
         FrameCameraForMesh(*mesh, camera);
 
         renderer.BeginScene(camera, &fbo);
@@ -709,7 +834,12 @@ void AssetThumbnail::DropAudioThumbnail(const std::string& projectRelativePath) 
 }
 
 void AssetThumbnail::DropPrefabThumbnail(const std::string& projectRelativePath) {
-    m_PrefabModelCache.erase(projectRelativePath);
+    m_PrefabCache.erase(projectRelativePath);
+    const std::string thumbAbs = ThumbnailCachePath(projectRelativePath, "prefab");
+    if (!thumbAbs.empty()) {
+        std::error_code ec;
+        fs::remove(PathUtf8::FromString(thumbAbs), ec);
+    }
 }
 
 void AssetThumbnail::Clear() {
@@ -717,7 +847,7 @@ void AssetThumbnail::Clear() {
     m_MaterialCache.clear();
     m_AudioCache.clear();
     m_AudioThumbnailFailed.clear();
-    m_PrefabModelCache.clear();
+    m_PrefabCache.clear();
     m_MeshThumbnailFailed.clear();
     m_MeshThumbnailSkipped.clear();
 }

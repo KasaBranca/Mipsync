@@ -1,5 +1,6 @@
 #include "EditorAnimatorGraph.h"
 #include "EditorAnimatorControllerInspector.h"
+#include "EditorAnimatorUi.h"
 #include "EditorApp.h"
 #include "EditorTheme.h"
 #include "EditorMenu.h"
@@ -700,56 +701,69 @@ void RemoveAnimatorState(AnimatorControllerAsset& asset, int stateIndex, int& se
     selectedTransition = -1;
 }
 
-bool AnimatorControllerWindowFocused() {
-    ImGuiWindow* window = ImGui::FindWindowByName(kAnimatorControllerWindowTitle);
-    return window && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
-}
-
-bool GraphDeleteButton(const char* label) {
-    ImGui::PushStyleColor(ImGuiCol_Text, UiTokens::Hex(0xFF9A86));
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, UiTokens::WithAlpha(EditorTheme::Danger, 0.22f));
-    const bool pressed = ImGui::Button(label, ImVec2(-1.0f, EditorTheme::ButtonHeight));
-    ImGui::PopStyleColor(2);
-    return pressed;
-}
-
-void DetailsSection(const char* label) {
-    ImGui::Dummy(ImVec2(0.0f, 5.0f));
-    ImGui::SeparatorText(label);
-}
-
-void DetailsLabel(const char* label) {
-    ImGui::TextColored(EditorTheme::TextSecondary, "%s", label);
+// Inspector header: icon, title, optional chip, controller file underneath.
+void DrawSelectionHeader(EditorIcon icon, const std::string& title, const char* chip,
+                         const std::string& projectRelPath) {
+    using namespace AnimatorUi;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float rowH = ImGui::GetFrameHeight();
+    const float iconSize = std::round(ImGui::GetFontSize() * 1.25f);
+    const ImVec2 start = ImGui::GetCursorScreenPos();
+    const float width = ImGui::GetContentRegionAvail().x;
+    DrawEditorIcon(dl, icon, ImVec2(start.x + iconSize * 0.5f, start.y + rowH * 0.5f), iconSize,
+                   U32(UiTokens::Icon));
+    float chipW = 0.0f;
+    if (chip) chipW = ImGui::CalcTextSize(chip).x + 14.0f;
+    const float textX = start.x + iconSize + 8.0f;
+    const float textRight = start.x + width - (chip ? chipW + 6.0f : 0.0f);
+    ImGui::PushFont(EditorTheme::FontSemiBold());
+    const ImVec2 ts = ImGui::CalcTextSize(title.c_str());
+    ImGui::RenderTextEllipsis(dl, ImVec2(textX, std::floor(start.y + (rowH - ts.y) * 0.5f)),
+                              ImVec2(textRight, start.y + rowH), textRight, title.c_str(), nullptr, &ts);
+    ImGui::PopFont();
+    if (chip) {
+        const ImVec2 cmin(start.x + width - chipW, start.y + 3.0f), cmax(start.x + width, start.y + rowH - 3.0f);
+        dl->AddRectFilled(cmin, cmax, U32(UiTokens::WithAlpha(EditorTheme::Success, 0.18f)),
+                          EditorTheme::ShapeCornerSmall);
+        const ImVec2 cs = ImGui::CalcTextSize(chip);
+        dl->AddText(ImVec2(cmin.x + 7.0f, std::floor((cmin.y + cmax.y - cs.y) * 0.5f)),
+                    U32(UiTokens::Hex(0x5FD38D)), chip);
+    }
+    ImGui::Dummy(ImVec2(width, rowH));
+    const std::string filename = projectRelPath.substr(projectRelPath.find_last_of("/\\") + 1);
+    ImGui::SetCursorScreenPos(ImVec2(textX, ImGui::GetCursorScreenPos().y - 4.0f));
+    ImGui::TextColored(UiTokens::TextTertiary, "%s", filename.c_str());
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) ImGui::SetTooltip("%s", projectRelPath.c_str());
 }
 
 // A weight diagram derived from the runtime's linear crossfade, in seconds.
 void DrawBlendDiagram(const AnimatorTransitionDef& tr) {
+    using AnimatorUi::U32;
     const ImVec2 origin = ImGui::GetCursorScreenPos();
     const float width = ImGui::GetContentRegionAvail().x;
-    ImGui::InvisibleButton("##BlendDiagram", ImVec2(width, 90.0f));
+    const float height = 76.0f;
+    ImGui::InvisibleButton("##BlendDiagram", ImVec2(width, height));
     auto* draw = ImGui::GetWindowDrawList();
-    const auto color = [](const ImVec4& c) { return ImGui::ColorConvertFloat4ToU32(c); };
-    draw->AddRectFilled(origin, ImVec2(origin.x + width, origin.y + 90.0f),
-                         color(EditorTheme::WorkArea), 4.0f);
+    draw->AddRectFilled(origin, ImVec2(origin.x + width, origin.y + height), U32(UiTokens::Bg),
+                        EditorTheme::ShapeCornerMedium);
     const float left = origin.x + 10.0f, right = origin.x + width - 10.0f;
-    const float top = origin.y + 27.0f, bottom = origin.y + 64.0f;
+    const float top = origin.y + 12.0f, bottom = origin.y + height - 24.0f;
     const float range = std::max(0.5f, tr.duration * 1.5f);
     const float end = left + (right - left) * std::clamp(tr.duration / range, 0.0f, 1.0f);
     for (int i = 0; i <= 4; ++i) {
         const float x = left + (right - left) * i / 4.0f;
-        draw->AddLine(ImVec2(x, top), ImVec2(x, bottom), color(EditorTheme::Border));
+        draw->AddLine(ImVec2(x, top), ImVec2(x, bottom), U32(UiTokens::WithAlpha(UiTokens::Border, 0.7f)));
     }
-    draw->AddLine(ImVec2(left, bottom), ImVec2(right, bottom), color(EditorTheme::BorderStrong));
-    draw->AddText(ImVec2(left, origin.y + 7.0f), color(EditorTheme::TextMuted), "Blend weights");
-    draw->AddLine(ImVec2(left, top), ImVec2(end, bottom), color(EditorTheme::TextSecondary), 2.0f);
-    draw->AddLine(ImVec2(left, bottom), ImVec2(end, top), color(EditorTheme::AccentHover), 2.0f);
-    draw->AddLine(ImVec2(end, top), ImVec2(right, top), color(EditorTheme::AccentHover), 2.0f);
+    draw->AddLine(ImVec2(left, bottom), ImVec2(right, bottom), U32(UiTokens::BorderStrong));
+    draw->AddLine(ImVec2(left, top), ImVec2(end, bottom), U32(UiTokens::TextTertiary), 2.0f);
+    draw->AddLine(ImVec2(left, bottom), ImVec2(end, top), U32(UiTokens::Brand), 2.0f);
+    draw->AddLine(ImVec2(end, top), ImVec2(right, top), U32(UiTokens::Brand), 2.0f);
     char seconds[32];
     std::snprintf(seconds, sizeof(seconds), "%.2f s", tr.duration);
-    draw->AddText(ImVec2(left, bottom + 7.0f), color(EditorTheme::TextMuted), "0");
-    draw->AddText(ImVec2(std::clamp(end - ImGui::CalcTextSize(seconds).x * 0.5f,
-                                   left + 16.0f, right - ImGui::CalcTextSize(seconds).x), bottom + 7.0f),
-                  color(EditorTheme::TextSecondary), seconds);
+    const float sw = ImGui::CalcTextSize(seconds).x;
+    draw->AddText(ImVec2(left, bottom + 5.0f), U32(UiTokens::TextTertiary), "0");
+    draw->AddText(ImVec2(std::clamp(end - sw * 0.5f, left + 16.0f, right - sw), bottom + 5.0f),
+                  U32(UiTokens::TextSecondary), seconds);
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Source weight (gray) fades out as destination weight (blue) fades in.\n"
                           "Duration is in seconds; zero switches immediately.");
@@ -759,148 +773,204 @@ void DrawStateProperties(AnimatorControllerAsset& asset, int stateIndex,
                          const std::shared_ptr<SkeletalModelAsset>& model,
                          const std::vector<std::string>& availableClips, bool& changed,
                          bool& requestDelete) {
+    using namespace AnimatorUi;
     if (stateIndex < 0 || static_cast<size_t>(stateIndex) >= asset.states.size())
         return;
 
     auto& st = asset.states[static_cast<size_t>(stateIndex)];
-    ImGui::TextColored(EditorTheme::AccentHover, "STATE");
-    ImGui::TextWrapped("%s", st.name.c_str());
-    DetailsSection("Animation");
-    ImGui::PushItemWidth(-1.0f);
-    DetailsLabel("Name");
-    char nameBuf[128] = {};
-    std::strncpy(nameBuf, st.name.c_str(), sizeof(nameBuf) - 1);
-    if (ImGui::InputText("##StateName", nameBuf, sizeof(nameBuf))) {
+    const bool isDefault = asset.defaultState == st.name;
+
+    Section("State");
+    PropertyRow("Name", [&] {
+        char nameBuf[128] = {};
+        std::strncpy(nameBuf, st.name.c_str(), sizeof(nameBuf) - 1);
+        if (!ImGui::InputText("##StateName", nameBuf, sizeof(nameBuf)))
+            return false;
         const std::string oldName = st.name;
-        st.name = nameBuf;
-        if (oldName != st.name) {
-            for (auto& tr : asset.transitions) {
-                if (tr.fromState == oldName)
-                    tr.fromState = st.name;
-                if (tr.toState == oldName)
-                    tr.toState = st.name;
-            }
-            if (asset.defaultState == oldName)
-                asset.defaultState = st.name;
+        const std::string next = nameBuf;
+        const bool duplicate = std::any_of(asset.states.begin(), asset.states.end(),
+            [&](const AnimatorStateDef& other) { return &other != &st && other.name == next; });
+        if (next.empty() || duplicate || next == oldName)
+            return false;
+        st.name = next;
+        for (auto& tr : asset.transitions) {
+            if (tr.fromState == oldName) tr.fromState = st.name;
+            if (tr.toState == oldName) tr.toState = st.name;
         }
+        if (asset.defaultState == oldName)
+            asset.defaultState = st.name;
         changed = true;
-    }
-    DetailsLabel("Animation Clip");
-    DrawAnimatorClipField("##StateClip", st.clipName, st.clipStackIndex, &st.clipSourceModelPath,
-                          asset.sourceModelPath, model, availableClips, changed);
-    DetailsSection("Playback");
-    DetailsLabel("Playback Speed");
-    if (ImGui::DragFloat("##StateSpeed", &st.speed, 0.01f, 0.0f, 10.0f, "%.2fx"))
-        changed = true;
-    DetailsLabel("Start Position");
-    if (EditorTheme::SliderFloat("##StateOffset", &st.startOffset, 0.0f, 1.0f, "%.3f",
-                         ImGuiSliderFlags_AlwaysClamp))
-        changed = true;
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Normalized clip position used when this state begins (0 to 1).");
-    if (EditorTheme::Checkbox("Loop", &st.loop))
-        changed = true;
-    DetailsSection("State Actions");
-    ImGui::BeginDisabled(asset.defaultState == st.name);
-    if (ImGui::Button(asset.defaultState == st.name ? "Default State" : "Set as Default State",
-                      ImVec2(-1.0f, 0.0f))) {
+        return true;
+    });
+    PropertyRow("Clip", [&] {
+        return DrawAnimatorClipField("##StateClip", st.clipName, st.clipStackIndex, &st.clipSourceModelPath,
+                                     asset.sourceModelPath, model, availableClips, changed, false);
+    });
+
+    Section("Playback");
+    PropertyRow("Speed", [&] {
+        const bool c = ImGui::DragFloat("##StateSpeed", &st.speed, 0.01f, 0.0f, 10.0f, "%.2fx");
+        changed |= c;
+        return c;
+    });
+    PropertyRow("Start", [&] {
+        const bool c = EditorTheme::SliderFloat("##StateOffset", &st.startOffset, 0.0f, 1.0f, "%.3f",
+                                                ImGuiSliderFlags_AlwaysClamp);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Normalized clip position used when this state begins (0 to 1).");
+        changed |= c;
+        return c;
+    });
+    PropertyRow("Loop", [&] {
+        const bool c = EditorTheme::Checkbox("##StateLoop", &st.loop);
+        changed |= c;
+        return c;
+    });
+
+    Section("Actions");
+    const float gap = ImGui::GetStyle().ItemSpacing.x;
+    const float half = std::floor((ImGui::GetContentRegionAvail().x - gap) * 0.5f);
+    ImGui::BeginDisabled(isDefault);
+    if (ActionButton("##set_default", EditorIcon::Flag, isDefault ? "Default State" : "Set as Default", half)) {
         asset.defaultState = st.name;
         changed = true;
     }
     ImGui::EndDisabled();
-    if (GraphDeleteButton("Delete State")) {
+    ImGui::SameLine(0.0f, gap);
+    if (ActionButton("##delete_state", EditorIcon::Trash, "Delete", half, true))
         requestDelete = true;
-    }
-    ImGui::PopItemWidth();
 }
 
 void DrawTransitionProperties(AnimatorControllerAsset& asset, int trIndex, bool& changed,
                               bool& requestDelete) {
+    using namespace AnimatorUi;
     if (trIndex < 0 || static_cast<size_t>(trIndex) >= asset.transitions.size())
         return;
 
     auto& tr = asset.transitions[static_cast<size_t>(trIndex)];
-    ImGui::TextColored(EditorTheme::AccentHover, "TRANSITION");
-    ImGui::TextWrapped("%s  ->  %s", tr.fromState.c_str(), tr.toState.c_str());
-    DetailsSection("Route");
-    ImGui::PushItemWidth(-1.0f);
-    DetailsLabel("Source");
-    if (EditorDropdown::BeginCombo("##From", tr.fromState.c_str())) {
-        if (EditorDropdown::Selectable("Any State", tr.fromState == kAnimatorAnyStateName)) {
-            tr.fromState = kAnimatorAnyStateName;
-            changed = true;
-        }
-        for (const auto& st : asset.states) {
-            if (EditorDropdown::Selectable(st.name.c_str(), st.name == tr.fromState)) {
-                tr.fromState = st.name;
-                changed = true;
+    Section("Route");
+    PropertyRow("From", [&] {
+        bool c = false;
+        if (EditorDropdown::BeginCombo("##From", tr.fromState.c_str())) {
+            if (EditorDropdown::Selectable("Any State", tr.fromState == kAnimatorAnyStateName)) {
+                tr.fromState = kAnimatorAnyStateName;
+                c = true;
             }
+            for (const auto& st : asset.states)
+                if (EditorDropdown::Selectable(st.name.c_str(), st.name == tr.fromState)) {
+                    tr.fromState = st.name;
+                    c = true;
+                }
+            EditorDropdown::EndCombo();
         }
-        EditorDropdown::EndCombo();
-    }
-    DetailsLabel("Destination");
-    if (EditorDropdown::BeginCombo("##To", tr.toState.c_str())) {
-        for (const auto& st : asset.states) {
-            if (EditorDropdown::Selectable(st.name.c_str(), st.name == tr.toState)) {
-                tr.toState = st.name;
-                changed = true;
-            }
+        changed |= c;
+        return c;
+    });
+    PropertyRow("To", [&] {
+        bool c = false;
+        if (EditorDropdown::BeginCombo("##To", tr.toState.c_str())) {
+            for (const auto& st : asset.states)
+                if (EditorDropdown::Selectable(st.name.c_str(), st.name == tr.toState)) {
+                    tr.toState = st.name;
+                    c = true;
+                }
+            EditorDropdown::EndCombo();
         }
-        EditorDropdown::EndCombo();
-    }
-    DetailsSection("Timing");
+        changed |= c;
+        return c;
+    });
+
+    Section("Timing");
     DrawBlendDiagram(tr);
-    DetailsLabel("Blend Duration");
-    if (ImGui::DragFloat("##Duration", &tr.duration, 0.01f, 0.0f, 5.0f, "%.3f s",
-                         ImGuiSliderFlags_AlwaysClamp))
-        changed = true;
-    if (EditorTheme::Checkbox("Wait for Exit Time", &tr.hasExitTime))
-        changed = true;
-    if (tr.hasExitTime) {
-        DetailsLabel("Exit Position");
-        if (EditorTheme::SliderFloat("##ExitTime", &tr.exitTime, 0.0f, 1.0f, "%.3f",
-                               ImGuiSliderFlags_AlwaysClamp))
-            changed = true;
+    PropertyRow("Blend", [&] {
+        const bool c = ImGui::DragFloat("##Duration", &tr.duration, 0.01f, 0.0f, 5.0f, "%.2f s",
+                                        ImGuiSliderFlags_AlwaysClamp);
+        changed |= c;
+        return c;
+    });
+    PropertyRow("Exit Time", [&] {
+        const bool c = EditorTheme::Checkbox("##HasExitTime", &tr.hasExitTime);
         if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Normalized source clip position (0 = start, 1 = end).");
+            ImGui::SetTooltip("Wait until the source clip reaches Exit Position before transitioning.");
+        changed |= c;
+        return c;
+    });
+    if (tr.hasExitTime) {
+        PropertyRow("Exit Position", [&] {
+            const bool c = EditorTheme::SliderFloat("##ExitTime", &tr.exitTime, 0.0f, 1.0f, "%.3f",
+                                                    ImGuiSliderFlags_AlwaysClamp);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Normalized source clip position (0 = start, 1 = end).");
+            changed |= c;
+            return c;
+        });
     }
 
-    DetailsSection("Conditions");
+    Section("Conditions", tr.conditions.size() > 1 ? "All must pass" : nullptr);
     if (tr.conditions.empty())
-        ImGui::TextWrapped("No parameter conditions. Timing alone controls this transition.");
-    else
-        ImGui::TextColored(EditorTheme::TextMuted, "All conditions must pass");
+        Hint(tr.hasExitTime ? "No conditions: transitions at the exit position."
+                            : "No conditions: transitions immediately.");
 
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float btn = ImGui::GetFrameHeight();
+    const float gap = 4.0f;
     int condRemove = -1;
     for (size_t ci = 0; ci < tr.conditions.size(); ++ci) {
         auto& c = tr.conditions[ci];
         ImGui::PushID(static_cast<int>(ci));
-        const float rowWidth = ImGui::GetContentRegionAvail().x;
-        ImGui::SetNextItemWidth(rowWidth - 36.0f);
+        const AnimatorParameterDef* parameter = FindAnimatorParameter(asset, c.parameter);
+        const ImVec2 cardMin = ImGui::GetCursorScreenPos();
+        const float width = ImGui::GetContentRegionAvail().x;
+        const float inner = width - 12.0f;
+        const bool wide = inner >= 300.0f;
+        const float spacingY = ImGui::GetStyle().ItemSpacing.y;
+        const int rows = wide ? 1 : 2;
+        const float cardH = 12.0f + rows * btn + (rows - 1) * spacingY +
+                            (parameter ? 0.0f : ImGui::GetTextLineHeight() + spacingY);
+        const ImVec2 cardMax(cardMin.x + width, cardMin.y + cardH);
+        dl->AddRectFilled(cardMin, cardMax, AnimatorUi::U32(UiTokens::BgSecondary), EditorTheme::ShapeCornerMedium);
+        ImGui::SetCursorScreenPos(ImVec2(cardMin.x + 6.0f, cardMin.y + 6.0f));
+        ImGui::BeginGroup();
+        // Parameter (with type badge) + remove.
+        const float badge = std::round(ImGui::GetFontSize() * 1.05f);
+        const float paramW = wide ? std::floor(inner * 0.42f) : inner - btn - gap;
+        const ImVec2 pAt = ImGui::GetCursorScreenPos();
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
+                            ImVec2(badge + 12.0f, ImGui::GetStyle().FramePadding.y));
+        ImGui::SetNextItemWidth(paramW);
         const std::string previousParameter = c.parameter;
         DrawAnimatorParameterCombo(asset, c.parameter, changed);
-        ImGui::SameLine();
-        if (ImGui::Button("-##RemoveCondition", ImVec2(28.0f, ImGui::GetFrameHeight())))
-            condRemove = static_cast<int>(ci);
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Remove this condition");
-        const AnimatorParameterDef* parameter = FindAnimatorParameter(asset, c.parameter);
+        ImGui::PopStyleVar();
+        if (parameter)
+            DrawParameterBadge(dl, ImVec2(pAt.x + 5.0f, pAt.y + std::floor((btn - badge) * 0.5f)), badge,
+                               parameter->type);
+        parameter = FindAnimatorParameter(asset, c.parameter);
         if (c.parameter != previousParameter && parameter) {
-            c.mode = (parameter->type == AnimatorParamType::Bool ||
-                      parameter->type == AnimatorParamType::Trigger)
+            c.mode = (parameter->type == AnimatorParamType::Bool || parameter->type == AnimatorParamType::Trigger)
                          ? AnimatorConditionMode::IfTrue
                          : AnimatorConditionMode::Greater;
+        }
+        float rest = wide ? inner - paramW - gap - btn - gap : inner;
+        if (wide) ImGui::SameLine(0.0f, gap);
+
+        auto drawRemove = [&] {
+            if (IconButton("##RemoveCondition", EditorIcon::Trash, ImVec2(btn, btn), "Remove condition", nullptr,
+                           false, false, true))
+                condRemove = static_cast<int>(ci);
+        };
+        if (!wide) {
+            ImGui::SameLine(0.0f, gap);
+            drawRemove();
         }
 
         if (parameter && (parameter->type == AnimatorParamType::Bool ||
                           parameter->type == AnimatorParamType::Trigger)) {
-            bool positive = c.mode != AnimatorConditionMode::IfFalse;
-            const char* modes = parameter->type == AnimatorParamType::Trigger
-                ? "Triggered\0Not Triggered\0"
-                : "True\0False\0";
-            int boolMode = positive ? 0 : 1;
+            const char* modes = parameter->type == AnimatorParamType::Trigger ? "Triggered\0Not Triggered\0"
+                                                                              : "Is True\0Is False\0";
+            int boolMode = c.mode != AnimatorConditionMode::IfFalse ? 0 : 1;
+            ImGui::SetNextItemWidth(rest);
             if (EditorDropdown::Combo("##Condition", &boolMode, modes)) {
-                c.mode = boolMode == 0 ? AnimatorConditionMode::IfTrue
-                                       : AnimatorConditionMode::IfFalse;
+                c.mode = boolMode == 0 ? AnimatorConditionMode::IfTrue : AnimatorConditionMode::IfFalse;
                 changed = true;
             }
         } else {
@@ -909,11 +979,10 @@ void DrawTransitionProperties(AnimatorControllerAsset& asset, int trIndex, bool&
             else if (c.mode == AnimatorConditionMode::Equals) numericMode = 2;
             else if (c.mode == AnimatorConditionMode::NotEquals) numericMode = 3;
             const bool integer = parameter && parameter->type == AnimatorParamType::Int;
-            const char* modes = integer ? "Greater\0Less\0Equals\0Not Equal\0"
-                                        : "Greater\0Less\0";
-            if (!integer)
-                numericMode = std::min(numericMode, 1);
-            ImGui::SetNextItemWidth((rowWidth - 8.0f) * 0.55f);
+            const char* modes = integer ? ">\0<\0=\0\xE2\x89\xA0\0" : ">\0<\0";
+            if (!integer) numericMode = std::min(numericMode, 1);
+            const float modeW = std::round(ImGui::GetFrameHeight() * 1.9f);
+            ImGui::SetNextItemWidth(modeW);
             if (EditorDropdown::Combo("##Condition", &numericMode, modes)) {
                 static constexpr AnimatorConditionMode kModes[] = {
                     AnimatorConditionMode::Greater, AnimatorConditionMode::Less,
@@ -922,22 +991,30 @@ void DrawTransitionProperties(AnimatorControllerAsset& asset, int trIndex, bool&
                 c.mode = kModes[numericMode];
                 changed = true;
             }
-            ImGui::SameLine();
-            ImGui::SetNextItemWidth((rowWidth - 8.0f) * 0.45f);
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
+                ImGui::SetTooltip(integer ? "Greater \xC2\xB7 Less \xC2\xB7 Equals \xC2\xB7 Not Equal" : "Greater \xC2\xB7 Less");
+            ImGui::SameLine(0.0f, gap);
+            ImGui::SetNextItemWidth(std::max(40.0f, rest - modeW - gap));
             if (integer) {
                 int threshold = static_cast<int>(c.threshold);
                 if (ImGui::DragInt("##Threshold", &threshold)) {
                     c.threshold = static_cast<float>(threshold);
                     changed = true;
                 }
-            } else if (ImGui::DragFloat("##Threshold", &c.threshold, 0.01f)) {
+            } else if (ImGui::DragFloat("##Threshold", &c.threshold, 0.01f, 0.0f, 0.0f, "%.3g")) {
                 changed = true;
             }
         }
+        if (wide) {
+            ImGui::SameLine(0.0f, gap);
+            drawRemove();
+        }
         if (!parameter)
             ImGui::TextColored(EditorTheme::Danger, "Parameter no longer exists");
-        ImGui::Dummy(ImVec2(0.0f, 3.0f));
-        ImGui::Separator();
+        ImGui::EndGroup();
+        const float bottom = std::max(cardMax.y, ImGui::GetItemRectMax().y + 6.0f);
+        ImGui::SetCursorScreenPos(ImVec2(cardMin.x, bottom + 4.0f));
+        ImGui::Dummy(ImVec2(width, 0.0f));
         ImGui::PopID();
     }
     if (condRemove >= 0) {
@@ -945,20 +1022,18 @@ void DrawTransitionProperties(AnimatorControllerAsset& asset, int trIndex, bool&
         changed = true;
     }
     ImGui::BeginDisabled(asset.parameters.empty());
-    if (ImGui::Button("+ Add Condition", ImVec2(-1.0f, 0.0f))) {
+    if (ActionButton("##add_condition", EditorIcon::Plus, "Add Condition")) {
         const auto& p = asset.parameters.front();
         const bool flag = p.type == AnimatorParamType::Bool || p.type == AnimatorParamType::Trigger;
-        tr.conditions.push_back({p.name, flag ? AnimatorConditionMode::IfTrue
-                                             : AnimatorConditionMode::Greater, 0.0f});
+        tr.conditions.push_back({p.name, flag ? AnimatorConditionMode::IfTrue : AnimatorConditionMode::Greater, 0.0f});
         changed = true;
     }
     ImGui::EndDisabled();
-    if (asset.parameters.empty()) ImGui::TextWrapped("Add a parameter in the left panel first.");
-    DetailsSection("Transition Actions");
-    if (GraphDeleteButton("Delete Transition")) {
+    if (asset.parameters.empty()) Hint("Add a parameter in the Animator window first.");
+
+    Section("Actions");
+    if (ActionButton("##delete_transition", EditorIcon::Trash, "Delete Transition", -1.0f, true))
         requestDelete = true;
-    }
-    ImGui::PopItemWidth();
 }
 
 } // namespace
@@ -999,41 +1074,71 @@ bool DrawAnimatorGraphSelectionInspector(EditorApp* editor, const std::string& p
     ImGui::PushID(projectRelPath.c_str());
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8.0f, 7.0f));
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(7.0f, 5.0f));
-    const std::string filename = projectRelPath.substr(projectRelPath.find_last_of("/\\") + 1);
-    ImGui::TextColored(EditorTheme::TextMuted, "%s", filename.c_str());
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", projectRelPath.c_str());
-    ImGui::Dummy(ImVec2(0.0f, 4.0f));
     if (g_Graph.selectedState >= 0) {
+        const auto& selected = asset->states[static_cast<size_t>(g_Graph.selectedState)];
+        const std::string selectedName = selected.name;
+        DrawSelectionHeader(EditorIcon::Animator, selectedName,
+                            asset->defaultState == selectedName ? "Default" : nullptr, projectRelPath);
         DrawStateProperties(*asset, g_Graph.selectedState, sourceModel, availableClips, changed,
                             requestDeleteState);
-        ImGui::Dummy(ImVec2(0.0f, 5.0f));
-        ImGui::SeparatorText("Outgoing Transitions");
-        const std::string selectedName =
-            asset->states[static_cast<size_t>(g_Graph.selectedState)].name;
+
+        // Outgoing transitions: click to inspect, or start a new one.
+        const std::string currentName = g_Graph.selectedState < static_cast<int>(asset->states.size())
+            ? asset->states[static_cast<size_t>(g_Graph.selectedState)].name : selectedName;
+        AnimatorUi::Section("Transitions");
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        const float rowH = ImGui::GetFrameHeight();
+        const float iconSize = AnimatorUi::IconSize();
         bool hasOutgoing = false;
         for (size_t i = 0; i < asset->transitions.size(); ++i) {
             const auto& transition = asset->transitions[i];
-            if (transition.fromState != selectedName)
+            if (transition.fromState != currentName)
                 continue;
             hasOutgoing = true;
-            const std::string label = "-> " + transition.toState;
             ImGui::PushID(static_cast<int>(i));
-            if (EditorDropdown::Selectable(label.c_str(), false, 0, ImVec2(0.0f, 26.0f))) {
+            const ImVec2 rowMin = ImGui::GetCursorScreenPos();
+            const float width = ImGui::GetContentRegionAvail().x;
+            if (ImGui::InvisibleButton("##outgoing", ImVec2(width, rowH))) {
                 g_Graph.selectedTransition = static_cast<int>(i);
                 g_Graph.selectedState = -1;
+            }
+            if (ImGui::IsItemHovered())
+                dl->AddRectFilled(rowMin, ImVec2(rowMin.x + width, rowMin.y + rowH),
+                                  AnimatorUi::U32(UiTokens::BgRowHover), EditorTheme::ShapeCornerSmall);
+            DrawEditorIcon(dl, EditorIcon::ArrowRight, ImVec2(rowMin.x + 6.0f + iconSize * 0.5f, rowMin.y + rowH * 0.5f),
+                           iconSize, AnimatorUi::U32(UiTokens::IconSecondary));
+            const float tx = rowMin.x + 12.0f + iconSize;
+            const ImVec2 ts = ImGui::CalcTextSize(transition.toState.c_str());
+            dl->AddText(ImVec2(tx, std::floor(rowMin.y + (rowH - ts.y) * 0.5f)),
+                        AnimatorUi::U32(UiTokens::Text), transition.toState.c_str());
+            const std::string summary = SummarizeTransitionLabel(transition);
+            if (!summary.empty()) {
+                const float sx = tx + ts.x + 10.0f;
+                const float sRight = rowMin.x + width - 6.0f;
+                if (sRight - sx > 30.0f) {
+                    ImGui::PushStyleColor(ImGuiCol_Text, UiTokens::TextTertiary);
+                    ImGui::RenderTextEllipsis(dl, ImVec2(sx, std::floor(rowMin.y + (rowH - ts.y) * 0.5f)),
+                                              ImVec2(sRight, rowMin.y + rowH), sRight, summary.c_str(), nullptr,
+                                              nullptr);
+                    ImGui::PopStyleColor();
+                }
             }
             ImGui::PopID();
         }
         if (!hasOutgoing)
-            ImGui::TextColored(EditorTheme::TextMuted, "None");
-        if (ImGui::Button("Make Transition", ImVec2(-1.0f, 0.0f))) {
-            g_Graph.linkDragFrom = FindStateIndex(*asset, selectedName);
+            AnimatorUi::Hint("No outgoing transitions.");
+        if (AnimatorUi::ActionButton("##make_transition", EditorIcon::Link, "Make Transition")) {
+            g_Graph.linkDragFrom = FindStateIndex(*asset, currentName);
             g_Graph.linkingActive = true;
             g_Graph.linkClickMode = true;
         }
     } else if (g_Graph.selectedTransition >= 0) {
-        DrawTransitionProperties(*asset, g_Graph.selectedTransition, changed,
-                                 requestDeleteTransition);
+        const auto& transition = asset->transitions[static_cast<size_t>(g_Graph.selectedTransition)];
+        const std::string from = transition.fromState == kAnimatorAnyStateName ? std::string("Any State")
+                                                                                 : transition.fromState;
+        DrawSelectionHeader(EditorIcon::ArrowRight, from + "  \xE2\x86\x92  " + transition.toState, nullptr,
+                            projectRelPath);
+        DrawTransitionProperties(*asset, g_Graph.selectedTransition, changed, requestDeleteTransition);
     }
     ImGui::PopStyleVar(2);
     ImGui::PopID();
@@ -1090,75 +1195,51 @@ bool DrawAnimatorControllerGraphEditor(EditorApp* editor, const std::string& pro
         outChanged = true;
     }
 
-    EditorToolbar toolbar;
-
-    const std::string addClipPopupId = "AddClipGraph##" + projectRelPath;
-    if (!availableClips.empty()) {
-        if (toolbar.Button("+ Animation")) {
-            ImGui::OpenPopup(addClipPopupId.c_str());
+    // Add-state menu shared by the floating toolbar and the canvas context menu.
+    auto drawAddStateItems = [&](glm::vec2 spawn) {
+        if (EditorMenu::MenuItem("Empty State")) {
+            AnimatorStateDef st{};
+            st.name = MakeUniqueAnimatorStateName(*asset, "New State");
+            st.clipName = availableClips.empty()
+                ? (asset->states.empty() ? "Take 001" : asset->states[0].clipName)
+                : availableClips[0];
+            st.graphPosition = SnapGraphPosition(spawn);
+            asset->states.push_back(st);
+            if (asset->defaultState.empty())
+                asset->defaultState = st.name;
+            g_Graph.selectedState = static_cast<int>(asset->states.size()) - 1;
+            g_Graph.selectedTransition = -1;
+            outChanged = true;
         }
-    }
-    if (toolbar.Button("+ State")) {
-        AnimatorStateDef st{};
-        st.name = MakeUniqueAnimatorStateName(*asset, "New State");
-        st.clipName = availableClips.empty()
-            ? (asset->states.empty() ? "Take 001" : asset->states[0].clipName)
-            : availableClips[0];
-        st.graphPosition = glm::vec2(40.0f + static_cast<float>(asset->states.size()) * 40.0f,
-                                     40.0f + static_cast<float>(asset->states.size()) * 20.0f);
-        asset->states.push_back(st);
-        if (asset->defaultState.empty())
-            asset->defaultState = st.name;
-        g_Graph.selectedState = static_cast<int>(asset->states.size()) - 1;
-        outChanged = true;
-    }
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8.0f, 7.0f));
-    if (!availableClips.empty() && ImGui::BeginPopup(addClipPopupId.c_str())) {
+        ImGui::Separator();
         if (sourceModel && !sourceModel->animationNames.empty()) {
             for (size_t i = 0; i < sourceModel->animationNames.size(); ++i) {
                 const std::string& clip = sourceModel->animationNames[i];
                 const int stackIdx = static_cast<int>(sourceModel->animationStackIndices[i]);
                 const bool used = StateUsesAnimStack(*asset, asset->sourceModelPath, stackIdx);
-                const std::string row = clip + "  [stack " + std::to_string(stackIdx) + "]";
-                if (used)
-                    ImGui::BeginDisabled();
-                if (EditorDropdown::Selectable(row.c_str(), false) && !used) {
-                    AddAnimatorStateForClip(*asset, clip, glm::vec2{ -1.0f, -1.0f }, stackIdx);
+                ImGui::PushID(static_cast<int>(i));
+                if (EditorMenu::MenuItem(clip.c_str(), used ? "in use" : nullptr, false, !used)) {
+                    AddAnimatorStateForClip(*asset, clip, SnapGraphPosition(spawn), stackIdx);
                     g_Graph.selectedState = static_cast<int>(asset->states.size()) - 1;
+                    g_Graph.selectedTransition = -1;
                     outChanged = true;
-                    ImGui::CloseCurrentPopup();
                 }
-                if (used)
-                    ImGui::EndDisabled();
+                ImGui::PopID();
             }
-        } else {
+        } else if (!availableClips.empty()) {
             for (const std::string& clip : availableClips) {
                 const bool used = AnimatorStateUsesClip(*asset, clip);
-                if (used)
-                    ImGui::BeginDisabled();
-                if (EditorDropdown::Selectable(clip.c_str(), false) && !used) {
-                    AddAnimatorStateForClip(*asset, clip);
+                if (EditorMenu::MenuItem(clip.c_str(), used ? "in use" : nullptr, false, !used)) {
+                    AddAnimatorStateForClip(*asset, clip, SnapGraphPosition(spawn));
                     g_Graph.selectedState = static_cast<int>(asset->states.size()) - 1;
+                    g_Graph.selectedTransition = -1;
                     outChanged = true;
-                    ImGui::CloseCurrentPopup();
                 }
-                if (used)
-                    ImGui::EndDisabled();
             }
+        } else {
+            EditorMenu::MenuItem("Drop a model on the graph to add its clips", nullptr, false, false);
         }
-        EditorMenu::EndPopup();
-    }
-    ImGui::PopStyleVar();
-    if (toolbar.Button("Arrange")) {
-        AutoLayoutAnimatorStates(*asset);
-        g_Graph.didInitialFrame = false;
-        outChanged = true;
-    }
-    if (toolbar.Button("Frame All")) {
-        g_Graph.didInitialFrame = false;
-    }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Fit all states in view (A)");
-    toolbar.End();
+    };
     int pendingStateRemove = -1;
     int pendingTransitionRemove = -1;
 
@@ -1172,8 +1253,7 @@ bool DrawAnimatorControllerGraphEditor(EditorApp* editor, const std::string& pro
                       ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     const ImVec2 canvasMin = ImGui::GetCursorScreenPos();
     ImVec2 canvasSize = ImGui::GetContentRegionAvail();
-    const float footerHeight = ImGui::GetTextLineHeight() + 12.0f;
-    canvasSize.y = std::max(1.0f, canvasSize.y - footerHeight);
+    canvasSize.y = std::max(1.0f, canvasSize.y);
     const ImVec2 canvasMax(canvasMin.x + canvasSize.x, canvasMin.y + canvasSize.y);
     ImDrawList* dl = ImGui::GetWindowDrawList();
     dl->PushClipRect(canvasMin, canvasMax, true);
@@ -1186,9 +1266,27 @@ bool DrawAnimatorControllerGraphEditor(EditorApp* editor, const std::string& pro
     dl->AddRectFilled(canvasMin, canvasMax, ImGui::ColorConvertFloat4ToU32(EditorTheme::WorkArea));
     DrawGrid(dl, canvasMin, canvasMax, g_Graph.pan, g_Graph.zoom);
 
+    // Floating overlay geometry (drawn after the graph); the canvas ignores
+    // clicks that land on it.
+    const float obtn = ImGui::GetFrameHeight();
+    const float opad = 4.0f;
+    const float stateBtnW = AnimatorUi::LabelButtonWidth("State");
+    const ImVec2 toolMin(canvasMin.x + 10.0f, canvasMin.y + 10.0f);
+    const ImVec2 toolMax(toolMin.x + opad + stateBtnW + 9.0f + obtn * 2.0f + 2.0f + opad,
+                         toolMin.y + obtn + opad * 2.0f);
+    const float zoomLabelW = std::round(ImGui::CalcTextSize("000%").x + 14.0f);
+    const ImVec2 zoomMax(canvasMax.x - 10.0f, canvasMax.y - 10.0f);
+    const ImVec2 zoomMin(zoomMax.x - (opad * 2.0f + obtn * 2.0f + zoomLabelW), zoomMax.y - (obtn + opad * 2.0f));
+    const ImVec2 mousePos = ImGui::GetIO().MousePos;
+    const bool overlayHovered = ImRect(toolMin, toolMax).Contains(mousePos) ||
+                                ImRect(zoomMin, zoomMax).Contains(mousePos);
+
     ImGui::SetCursorScreenPos(canvasMin);
+    ImGui::SetNextItemAllowOverlap();
     ImGui::InvisibleButton("##graph_bg", canvasSize, ImGuiButtonFlags_MouseButtonMiddle);
-    const bool canvasHovered = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByPopup);
+    const bool canvasHovered = !overlayHovered &&
+                               ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByPopup |
+                                                    ImGuiHoveredFlags_AllowWhenOverlappedByItem);
     const ImVec2 mouse = ImGui::GetIO().MousePos;
     const int hoveredLinkStart =
         HitTestLinkStart(*asset, g_Graph, canvasMin, g_Graph.pan, g_Graph.zoom, mouse);
@@ -1500,7 +1598,7 @@ bool DrawAnimatorControllerGraphEditor(EditorApp* editor, const std::string& pro
                                      nodeScreen.y + 12.0f * g_Graph.zoom),
                            38.0f * g_Graph.zoom, "START", EditorTheme::AccentHover, g_Graph.zoom, 0.7f);
         if (nodeHovered && canvasHovered && !g_Graph.linkingActive)
-            ImGui::SetTooltip("%s\n%s\n%s · %.2fx", st.name.c_str(),
+            ImGui::SetTooltip("%s\n%s\n%s \xC2\xB7 %.2fx", st.name.c_str(),
                               st.clipName.empty() ? "No animation clip" : st.clipName.c_str(),
                               st.loop ? "Loop" : "Once", st.speed);
 
@@ -1521,30 +1619,102 @@ bool DrawAnimatorControllerGraphEditor(EditorApp* editor, const std::string& pro
     }
 
     if (asset->states.empty()) {
-        const char* hint = "Drop a model or animation clip to create states";
-        const ImVec2 textSize = ImGui::CalcTextSize(hint);
-        const ImVec2 hintPos((canvasMin.x + canvasMax.x - textSize.x) * 0.5f,
-                             (canvasMin.y + canvasMax.y - textSize.y) * 0.5f);
-        dl->AddText(hintPos, ImGui::ColorConvertFloat4ToU32(EditorTheme::TextMuted), hint);
+        const char* line1 = "Drop a model or animation clip here";
+        const char* line2 = "or use  State  to add one";
+        const ImVec2 s1 = ImGui::CalcTextSize(line1), s2 = ImGui::CalcTextSize(line2);
+        const float cy = (canvasMin.y + canvasMax.y) * 0.5f;
+        dl->AddText(ImVec2(std::floor((canvasMin.x + canvasMax.x - s1.x) * 0.5f), cy - s1.y - 2.0f),
+                    AnimatorUi::U32(UiTokens::TextSecondary), line1);
+        dl->AddText(ImVec2(std::floor((canvasMin.x + canvasMax.x - s2.x) * 0.5f), cy + 2.0f),
+                    AnimatorUi::U32(UiTokens::TextTertiary), line2);
+    }
+
+    // ── Floating overlays ─────────────────────────────────────────────────
+    {
+        using namespace AnimatorUi;
+        auto zoomAround = [&](ImVec2 anchor, float next) {
+            const float zOld = g_Graph.zoom;
+            g_Graph.zoom = std::clamp(next, 0.35f, 2.5f);
+            const ImVec2 rel(anchor.x - canvasMin.x, anchor.y - canvasMin.y);
+            g_Graph.pan.x = rel.x - (rel.x - g_Graph.pan.x) * (g_Graph.zoom / zOld);
+            g_Graph.pan.y = rel.y - (rel.y - g_Graph.pan.y) * (g_Graph.zoom / zOld);
+        };
+        const ImVec2 canvasCenter((canvasMin.x + canvasMax.x) * 0.5f, (canvasMin.y + canvasMax.y) * 0.5f);
+
+        // Top-left: add state, arrange, frame.
+        DrawOverlayPill(dl, toolMin, toolMax);
+        float ox = toolMin.x + opad;
+        const float oy = toolMin.y + opad;
+        ImGui::SetCursorScreenPos(ImVec2(ox, oy));
+        if (IconButton("##add_state", EditorIcon::Plus, ImVec2(stateBtnW, obtn), "Add a state", "State")) {
+            g_Graph.contextSpawn = ScreenToGraph(canvasMin, g_Graph.pan, g_Graph.zoom, canvasCenter) -
+                                   glm::vec2(kNodeSize.x * 0.5f, kNodeSize.y * 0.5f);
+            ImGui::OpenPopup("##AddStateMenu");
+        }
+        ox += stateBtnW + 4.0f;
+        dl->AddLine(ImVec2(ox + 0.5f, oy + 5.0f), ImVec2(ox + 0.5f, oy + obtn - 5.0f), U32(UiTokens::Border));
+        ox += 5.0f;
+        ImGui::SetCursorScreenPos(ImVec2(ox, oy));
+        if (IconButton("##arrange", EditorIcon::Arrange, ImVec2(obtn, obtn), "Arrange states in a grid")) {
+            AutoLayoutAnimatorStates(*asset);
+            g_Graph.didInitialFrame = false;
+            outChanged = true;
+            if (editor)
+                editor->RecordUndoSnapshot();
+        }
+        ox += obtn + 2.0f;
+        ImGui::SetCursorScreenPos(ImVec2(ox, oy));
+        if (IconButton("##frame_all", EditorIcon::Frame, ImVec2(obtn, obtn), "Frame all (A)"))
+            g_Graph.didInitialFrame = false;
+
+        // Bottom-right: zoom.
+        DrawOverlayPill(dl, zoomMin, zoomMax);
+        float zx = zoomMin.x + opad;
+        const float zy = zoomMin.y + opad;
+        ImGui::SetCursorScreenPos(ImVec2(zx, zy));
+        if (IconButton("##zoom_out", EditorIcon::Minus, ImVec2(obtn, obtn), "Zoom out"))
+            zoomAround(canvasCenter, g_Graph.zoom / 1.2f);
+        zx += obtn;
+        char zoomText[16];
+        std::snprintf(zoomText, sizeof(zoomText), "%d%%", static_cast<int>(std::round(g_Graph.zoom * 100.0f)));
+        ImGui::SetCursorScreenPos(ImVec2(zx, zy));
+        if (IconButton("##zoom_reset", EditorIcon::Count, ImVec2(zoomLabelW, obtn), "Reset to 100%", zoomText))
+            zoomAround(canvasCenter, 1.0f);
+        zx += zoomLabelW;
+        ImGui::SetCursorScreenPos(ImVec2(zx, zy));
+        if (IconButton("##zoom_in", EditorIcon::Plus, ImVec2(obtn, obtn), "Zoom in"))
+            zoomAround(canvasCenter, g_Graph.zoom * 1.2f);
+
+        // Bottom-left: counts.
+        char counts[64];
+        std::snprintf(counts, sizeof(counts), "%d states  \xC2\xB7  %d transitions",
+                      static_cast<int>(asset->states.size()), static_cast<int>(asset->transitions.size()));
+        const ImVec2 cs = ImGui::CalcTextSize(counts);
+        dl->AddText(ImVec2(canvasMin.x + 12.0f, std::floor((zoomMin.y + zoomMax.y - cs.y) * 0.5f)),
+                    U32(UiTokens::TextTertiary), counts);
+
+        // Top-center: link mode banner.
+        if (g_Graph.linkingActive) {
+            const char* banner = g_Graph.linkClickMode ? "Click a state to connect  \xC2\xB7  Esc to cancel"
+                                                       : "Release over a state to connect";
+            const ImVec2 bs = ImGui::CalcTextSize(banner);
+            const ImVec2 bmin(std::floor(canvasCenter.x - bs.x * 0.5f - 12.0f), canvasMin.y + 10.0f);
+            const ImVec2 bmax(bmin.x + bs.x + 24.0f, bmin.y + obtn + opad * 2.0f);
+            dl->AddRectFilled(bmin, bmax, U32(UiTokens::WithAlpha(UiTokens::Brand, 0.92f)),
+                              EditorTheme::ShapeCornerMedium);
+            dl->AddText(ImVec2(bmin.x + 12.0f, std::floor((bmin.y + bmax.y - bs.y) * 0.5f)),
+                        U32(UiTokens::TextOnBrand), banner);
+        }
+
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(6.0f, 6.0f));
+        if (EditorMenu::BeginPopup("##AddStateMenu")) {
+            drawAddStateItems(g_Graph.contextSpawn);
+            EditorMenu::EndPopup();
+        }
+        ImGui::PopStyleVar();
     }
 
     dl->PopClipRect();
-    const ImVec2 footerMax(canvasMax.x, canvasMax.y + footerHeight);
-    dl->PushClipRect(ImVec2(canvasMin.x, canvasMax.y), footerMax, true);
-    dl->AddRectFilled(ImVec2(canvasMin.x, canvasMax.y), footerMax,
-                      ImGui::ColorConvertFloat4ToU32(EditorTheme::PanelFace));
-    dl->AddLine(ImVec2(canvasMin.x, canvasMax.y + 0.5f), ImVec2(canvasMax.x, canvasMax.y + 0.5f),
-                ImGui::ColorConvertFloat4ToU32(EditorTheme::Border));
-    const std::string stats = std::to_string(asset->states.size()) + " states   /   " +
-                              std::to_string(asset->transitions.size()) + " transitions";
-    dl->AddText(ImVec2(canvasMin.x + 10.0f, canvasMax.y + 6.0f),
-                ImGui::ColorConvertFloat4ToU32(EditorTheme::TextMuted), stats.c_str());
-    const std::string zoomLabel = std::to_string(static_cast<int>(std::round(g_Graph.zoom * 100))) + "%";
-    dl->AddText(ImVec2(canvasMax.x - ImGui::CalcTextSize(zoomLabel.c_str()).x - 10.0f, canvasMax.y + 6.0f),
-                ImGui::ColorConvertFloat4ToU32(EditorTheme::TextSecondary), zoomLabel.c_str());
-    dl->PopClipRect();
-    if (ImGui::IsMouseHoveringRect(ImVec2(canvasMin.x, canvasMax.y), footerMax))
-        ImGui::SetTooltip("Middle mouse / Alt+drag: pan\nWheel: zoom\nA: frame all · F: frame selected\nDelete: remove · Ctrl+D: duplicate");
 
     if (ImGui::GetDragDropPayload() != nullptr) {
         const ImRect canvasRect(canvasMin, canvasMax);
@@ -1595,28 +1765,7 @@ bool DrawAnimatorControllerGraphEditor(EditorApp* editor, const std::string& pro
     if (EditorMenu::BeginPopup("AnimatorCanvasContext")) {
         const glm::vec2 spawn = g_Graph.contextSpawn;
         if (EditorMenu::BeginMenu("Create State")) {
-            if (EditorMenu::MenuItem("Empty")) {
-                AnimatorStateDef st{};
-                st.name = MakeUniqueAnimatorStateName(*asset, "New State");
-                st.graphPosition = SnapGraphPosition(spawn);
-                asset->states.push_back(st);
-                if (asset->defaultState.empty())
-                    asset->defaultState = st.name;
-                g_Graph.selectedState = static_cast<int>(asset->states.size()) - 1;
-                outChanged = true;
-            }
-            if (!availableClips.empty() && EditorMenu::BeginMenu("From Animation Clip")) {
-                for (const std::string& clip : availableClips) {
-                    if (AnimatorStateUsesClip(*asset, clip))
-                        continue;
-                    if (EditorMenu::MenuItem(clip.c_str())) {
-                        AddAnimatorStateForClip(*asset, clip, SnapGraphPosition(spawn));
-                        g_Graph.selectedState = static_cast<int>(asset->states.size()) - 1;
-                        outChanged = true;
-                    }
-                }
-                EditorMenu::EndMenu();
-            }
+            drawAddStateItems(spawn);
             EditorMenu::EndMenu();
         }
         ImGui::Separator();
@@ -1681,11 +1830,12 @@ bool DrawAnimatorControllerGraphEditor(EditorApp* editor, const std::string& pro
     }
     ImGui::PopStyleVar(2);
 
+    const bool graphFocused = ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows);
     ImGui::EndChild();
     ImGui::PopStyleVar(2);
     ImGui::PopStyleColor();
 
-    if (AnimatorControllerWindowFocused() && !ImGui::GetIO().WantTextInput) {
+    if (graphFocused && !ImGui::GetIO().WantTextInput) {
         if (ImGui::IsKeyPressed(ImGuiKey_Escape) && g_Graph.linkingActive) {
             g_Graph.linkingActive = false;
             g_Graph.linkClickMode = false;

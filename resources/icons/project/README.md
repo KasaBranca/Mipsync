@@ -1,66 +1,14 @@
-# Project panel icons (custom artwork)
+# Project panel thumbnails and icons
 
-Place **PNG** files in this folder. They are copied next to the editor executable on build
-(`resources/icons/project/` beside `MipsyncEngine.exe`).
+Asset-type icons use the full-color SVG set in [`../assets/`](../assets/)
+(64×64 grid, one colored page per file type, white glyph). Unlike the line
+icons in [`../ui/`](../ui/), these keep their authored colors and are only
+used by the Project window. They are embedded into the editor at build time.
 
-## Format
+The Project panel displays the asset itself or a generated thumbnail when
+available. This includes images, materials, supported 3D models, and audio
+waveforms. Folders have a filled tile in the grid and an SVG glyph in the
+folder tree.
 
-| Property | Recommendation |
-|----------|----------------|
-| File format | **PNG** (RGBA, transparent background) |
-| Size | **64×64** or **128×128** px (square; scaled to fit each grid cell) |
-| Color space | sRGB |
-| Naming | Exact filenames below (lowercase, underscores) |
-
-The Project browser loads PNGs at runtime. `script.svg` is the vector source of
-the existing `script.png` artwork. CMake compiles its paths and rectangles into
-ImDrawList commands for the Mips# Inspector icon, using a softer blue background
-and dark lettering. The Inspector draws vectors directly at the current UI scale.
-Its supported SVG geometry is convex M/L/C/Z paths and rectangles with
-`data-role="background"` or `data-role="foreground"` palette assignments.
-
-## Filenames ↔ asset type
-
-| File | Used for |
-|------|----------|
-| `folder.png` | Folders |
-| `script.png` | `.mips` scripts |
-| `scene.png` | `.nscene` scenes |
-| `prefab.png` | `.nprefab` prefabs |
-| `animator_controller.png` | `.ncontroller` animator controllers |
-| `animation_clip.png` | Animation clips (children under FBX models) |
-| `texture.png` | **Fallback only** when the image file cannot be previewed |
-| `material.png` | **Fallback only** when material thumbnail generation failed |
-| `model.png` | **Fallback only** when 3D mesh thumbnail is unavailable (e.g. skinned FBX) |
-| `other.png` | Unknown / other file types |
-
-## Not replaced by these icons
-
-These types keep **live previews** when possible (unchanged):
-
-- **3D models** (`.fbx`, `.obj`) — rendered mesh thumbnail (static meshes only)
-- **Materials** (`.nmat`) — sphere + albedo preview
-- **Textures** (`.png`, `.jpg`, …) — the image itself
-
-Custom icons above are used for kinds that never had a preview, or as fallback when preview generation fails.
-
-## Optional files
-
-Any missing PNG falls back to the built-in vector icon (folder/script) or a short text label (SCN, AC, …).
-
-## Example layout
-
-```
-resources/icons/project/
-  README.md
-  folder.png
-  script.png
-  scene.png
-  prefab.png
-  animator_controller.png
-  animation_clip.png
-  texture.png          # optional fallback
-  material.png         # optional fallback
-  model.png            # optional fallback
-  other.png
-```
+`object_reference.png` is used by the editor's object-reference picker.
+This directory is copied beside the editor under `resources/icons/project/`.

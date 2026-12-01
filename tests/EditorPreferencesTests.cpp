@@ -159,44 +159,32 @@ static void CheckWindow(float scale) {
         Require(window.Category() == category && root->Active, "category activation failed");
     }
     window.Open("Game View"); frame(); frame();
-    ImGuiWindow* properties = nullptr;
-    for (auto* candidate : ImGui::GetCurrentContext()->Windows)
-        if (candidate->Active && std::string(candidate->Name).find("Preferences/Settings") == 0) properties = candidate;
-    Require(properties != nullptr, "properties pane missing");
-    // The first control is Show gizmos. Read the actual table column and row geometry.
-    ImGuiTable* table = nullptr;
     auto* context = ImGui::GetCurrentContext();
-    for (int i = 0; i < context->Tables.GetMapSize(); ++i) {
-        auto* candidate = context->Tables.GetByIndex(i);
-        if (candidate && candidate->OuterWindow == properties) table = candidate;
-    }
-    Require(table != nullptr, "property table missing");
-    const ImVec2 checkbox(table->Columns[1].WorkMinX + 6,
-        properties->Pos.y + properties->WindowPadding.y + properties->FontRefSize + ImGui::GetStyle().ItemSpacing.y * 2 + (properties->FontRefSize + ImGui::GetStyle().FramePadding.y * 2) * .5f);
-    click(checkbox);
+    // Toggle switches sit at the right edge of their control column.
+    const ImRect gizmoToggle = window.ItemRect("control:gameViewGizmos");
+    Require(gizmoToggle.GetWidth() > 0, "Game View toggle missing");
+    click({gizmoToggle.Max.x - 8, gizmoToggle.GetCenter().y});
     Require(settings.Enabled("gameViewGizmos") && edited, "Game View toggle click failed");
+    Require(settings.IsModified("gameViewGizmos"), "changed toggle not reported as modified");
     EditorPreferences reopened; reopened.Load(settings.Save(), 13);
     Require(reopened.Enabled("gameViewGizmos"), "UI choice not persisted");
     // Search finds settings in every category.
-    click({root->Pos.x + 90, root->Pos.y + root->TitleBarHeight + root->WindowPadding.y + (root->FontRefSize + ImGui::GetStyle().FramePadding.y * 2) * .5f});
+    click(window.ItemRect("search").GetCenter());
     io.AddInputCharactersUTF8("fly"); frame(); frame();
     Require(context->InputTextState.TextA.Size > 0, "search field not editable");
-    Require(table->CurrentRow == 0, "search did not filter to Fly speed across categories");
+    Require(window.ItemRect("control:flySpeed").GetWidth() > 0 && window.ItemRect("control:gameViewGizmos").GetWidth() == 0,
+        "search did not filter to Fly speed across categories");
     // Test the production slider in a different category and its category-only reset.
     window.Open("Scene View"); frame(); frame();
-    const float rowHeight = properties->FontRefSize + ImGui::GetStyle().FramePadding.y * 2 + 5;
-    const float firstRowY = properties->Pos.y + properties->WindowPadding.y + properties->FontRefSize +
-        ImGui::GetStyle().ItemSpacing.y * 2;
-    click({(table->Columns[1].WorkMinX + table->Columns[1].WorkMaxX) * .5f, firstRowY + rowHeight * .5f});
+    const ImRect orbit = window.ItemRect("control:orbitSensitivity");
+    click({orbit.Min.x + orbit.GetWidth() * .3f, orbit.GetCenter().y});
     Require(settings.Get("orbitSensitivity") != .3, "camera sensitivity slider did not accept input");
-    click({root->Pos.x + 65, root->Pos.y + root->Size.y - root->WindowPadding.y - (root->FontRefSize + ImGui::GetStyle().FramePadding.y * 2) * .5f});
+    frame();
+    click(window.ItemRect("reset").GetCenter());
     Require(settings.Get("orbitSensitivity") == .3 && settings.Enabled("gameViewGizmos"), "reset category changed an unrelated preference");
     window.Open("PS1 Controller"); frame(); frame();
-    const float bindingRowHeight=properties->FontRefSize+ImGui::GetStyle().FramePadding.y*2+5;
-    const float bindingStart=properties->Pos.y+properties->WindowPadding.y+properties->FontRefSize+
-        ImGui::GetStyle().ItemSpacing.y*2;
-    // Four stick settings precede Cross. Use the production binding dropdown.
-    click({(table->Columns[1].WorkMinX+table->Columns[1].WorkMaxX)*.5f,bindingStart+bindingRowHeight*4.5f});
+    // Use the production binding dropdown for Cross.
+    click(window.ItemRect("control:padCross").GetCenter());
     frame(); frame();
     ImGuiWindow* bindingPopup=nullptr;
     for(auto* candidate : context->Windows)

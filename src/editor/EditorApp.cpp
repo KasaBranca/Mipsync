@@ -18,6 +18,7 @@
 #include "EditorToolbar.h"
 #include "EditorGameView.h"
 #include "EditorIcons.h"
+#include "EditorIconSet.h"
 #include "EditorAssetIcons.h"
 #include "EditorComponentClipboard.h"
 #include "Raycast.h"
@@ -780,12 +781,9 @@ bool BeginInspectableComponent(const char* title, Component& comp, bool& removeR
     const ImVec2 rowMax(std::max(rowMin.x + 1.0f, visibleMaxX),
                         rowMin.y + rowHeight);
     ImDrawList* drawList = ImGui::GetWindowDrawList();
-    EditorSurface::DrawRaisedFace(drawList, rowMin, rowMax,
-        ImGui::GetColorU32(EditorTheme::SurfaceContainerHigh), EditorTheme::ShapeCornerSmall,
-        ImGui::GetColorU32(EditorTheme::Border), 1.0f);
 
     constexpr float checkboxSidePadding = 5.0f;
-    const float iconSide = ImGui::GetFontSize() + 2.0f;
+    const float iconSide = std::round(ImGui::GetFontSize() * 1.25f);
     DrawComponentIcon(comp, drawList,
         ImVec2(rowMin.x + checkboxSidePadding + iconSide * 0.5f,
                rowMin.y + rowHeight * 0.5f), iconSide);
@@ -828,30 +826,24 @@ bool BeginInspectableComponent(const char* title, Component& comp, bool& removeR
         ImGui::SetTooltip("%s component", title);
 
     if (headerHovered || headerHeld) {
-        EditorSurface::DrawRaisedFace(drawList, headerHitMin, headerHitMax,
-            ImGui::GetColorU32(headerHeld ? EditorTheme::BtnDarkShadow : EditorTheme::SurfaceHover),
-            0.0f, 0, 0, headerHeld);
+        drawList->AddRectFilled(headerHitMin, headerHitMax,
+            ImGui::GetColorU32(headerHeld ? UiTokens::BgPressed : UiTokens::BgRowHover),
+            EditorTheme::ShapeCornerSmall);
     }
 
     const float arrowLeft = checkboxMaxX + checkboxSidePadding;
     const ImVec2 arrowCenter(arrowLeft + 4.0f, rowMin.y + rowHeight * 0.5f);
     const ImU32 headerTextColor = ImGui::GetColorU32(EditorTheme::TextPrimary);
-    if (open) {
-        drawList->AddTriangleFilled(ImVec2(arrowCenter.x - 4.0f, arrowCenter.y - 2.0f),
-                                    ImVec2(arrowCenter.x + 4.0f, arrowCenter.y - 2.0f),
-                                    ImVec2(arrowCenter.x, arrowCenter.y + 3.0f),
-                                    headerTextColor);
-    } else {
-        drawList->AddTriangleFilled(ImVec2(arrowCenter.x - 2.0f, arrowCenter.y - 4.0f),
-                                    ImVec2(arrowCenter.x - 2.0f, arrowCenter.y + 4.0f),
-                                    ImVec2(arrowCenter.x + 3.0f, arrowCenter.y),
-                                    headerTextColor);
-    }
-    const ImVec2 titleSize = ImGui::CalcTextSize(title);
-    const ImVec2 titlePos(arrowLeft + 12.0f,
+    EditorTheme::DrawChevron(drawList, arrowCenter, 9.0f,
+                             ImGui::GetColorU32(EditorTheme::TextMuted), open);
+    // Section titles are the only SemiBold text in the Inspector.
+    ImFont* titleFont = EditorTheme::FontSemiBold();
+    const float titleFontSize = ImGui::GetFontSize();
+    const ImVec2 titleSize = titleFont->CalcTextSizeA(titleFontSize, FLT_MAX, 0.0f, title);
+    const ImVec2 titlePos(arrowLeft + 13.0f,
                           rowMin.y + std::floor((rowHeight - titleSize.y) * 0.5f));
     drawList->PushClipRect(titlePos, ImVec2(menuMin.x - 3.0f, rowMax.y), true);
-    drawList->AddText(titlePos, headerTextColor, title);
+    drawList->AddText(titleFont, titleFontSize, titlePos, headerTextColor, title);
     drawList->PopClipRect();
 
     ImGui::SetCursorScreenPos(menuMin);
@@ -868,7 +860,8 @@ bool BeginInspectableComponent(const char* title, Component& comp, bool& removeR
     }
     const ImVec2 menuCenter(menuMin.x + menuSize.x * 0.5f,
                             menuMin.y + menuSize.y * 0.5f);
-    const ImU32 dotColor = ImGui::GetColorU32(EditorTheme::TextSecondary);
+    const ImU32 dotColor = ImGui::GetColorU32(menuHovered ? EditorTheme::TextPrimary
+                                                          : EditorTheme::TextMuted);
     for (int dot = -1; dot <= 1; ++dot)
         drawList->AddCircleFilled(ImVec2(menuCenter.x + dot * 3.2f, menuCenter.y),
                                   1.0f, dotColor, 8);
@@ -918,7 +911,7 @@ bool BeginInspectableComponent(const char* title, Component& comp, bool& removeR
         // Constrain every inspector field to the same inset as the header
         // controls. Negative-width text/combo fields now resolve against this
         // child work rect instead of extending to the parent window edge.
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(6.0f, 8.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 6.0f));
         ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 0.0f);
         ImGui::PushStyleColor(ImGuiCol_ChildBg, EditorTheme::PanelFace);
         ImGui::BeginChild("##component_body",
@@ -960,12 +953,7 @@ void EndInspectableComponent(const Component& comp, bool open,
     if (!s_InspectorComponentCards.empty()) {
         const InspectorComponentCard card = s_InspectorComponentCards.back();
         s_InspectorComponentCards.pop_back();
-        const float maxY = open ? std::max(card.headerMaxY, bodyMax.y)
-                                : card.headerMaxY;
-        ImGui::GetWindowDrawList()->AddRect(
-            card.min, ImVec2(card.maxX, maxY),
-            ImGui::GetColorU32(EditorTheme::BorderLight),
-            EditorTheme::ShapeCornerSmall, 0, 1.0f);
+        (void)card;
     }
     ImGui::PopID();
     DrawInspectorDivider();
@@ -1303,6 +1291,7 @@ void EditorApp::Shutdown() {
     if (ImGui::GetCurrentContext() != nullptr) {
         if (const char* iniPath = ImGui::GetIO().IniFilename)
             ImGui::SaveIniSettingsToDisk(iniPath);
+        ReleaseEditorIconTextures();
         ImGui_ImplOpenGL3_Shutdown();
         ImGui_ImplGlfw_Shutdown();
         ImGui::DestroyContext();
@@ -1524,6 +1513,21 @@ void EditorApp::DrawPlayLoading() {
         ImGui::EndPopup();
     }
     ImGui::PopStyleVar();
+}
+
+// Regenerates a parametric ProModeler mesh from its current shape preset.
+void ApplyProModelerShapePreset(ProModelerComponent& pm) {
+    using Shape = ProModelerComponent::Shape;
+    switch (pm.shape) {
+    case Shape::Plane: pm.ResetPlane(); break;
+    case Shape::Ramp: pm.ResetRamp(); break;
+    case Shape::Stairs: pm.ResetStairs(); break;
+    case Shape::Cylinder: pm.ResetCylinder(); break;
+    case Shape::Cone: pm.ResetCone(); break;
+    case Shape::Pyramid: pm.ResetCone(true); break;
+    case Shape::Custom: break;
+    default: pm.ResetBox(); break;
+    }
 }
 
 void AddUniqueEdge(std::vector<std::pair<uint32_t, uint32_t>>& edges,
@@ -1851,21 +1855,6 @@ InspectorAssetPickerState s_InspectorAssetPicker;
 char s_InspectorObjectSearch[128]{};
 uint32_t s_InspectorObjectCandidate = 0;
 
-const char* InspectorAssetKindLabel(AssetKind kind) {
-    switch (kind) {
-    case AssetKind::Scene: return "Scene";
-    case AssetKind::Script: return "Mips#";
-    case AssetKind::Texture: return "Texture";
-    case AssetKind::Material: return "Material";
-    case AssetKind::AnimatorController: return "Controller";
-    case AssetKind::Prefab: return "Prefab";
-    case AssetKind::Model: return "Model";
-    case AssetKind::AnimationClip: return "Clip";
-    case AssetKind::Audio: return "Audio";
-    default: return "Asset";
-    }
-}
-
 void RefreshInspectorAssetPicker(AssetKind kind, const std::string& selected) {
     namespace fs = std::filesystem;
     InspectorAssetPickerState& state = s_InspectorAssetPicker;
@@ -1950,32 +1939,8 @@ void DrawInspectorThumbnailImage(ImDrawList* drawList, const Texture& texture,
 
 void DrawInspectorAssetKindIcon(ImDrawList* drawList, const AssetEntry& entry,
                                 const ImVec2& min, const ImVec2& max) {
-    ImVec2 iconMin = min;
-    ImVec2 iconMax = max;
-    const bool compact =
-        entry.kind == AssetKind::AnimationClip ||
-        entry.kind == AssetKind::AnimatorController ||
-        entry.kind == AssetKind::Scene ||
-        entry.kind == AssetKind::Script;
-    if (compact) {
-        constexpr float kIconScale = 0.65f;
-        const float width = max.x - min.x;
-        const float height = max.y - min.y;
-        const float insetX = width * (1.0f - kIconScale) * 0.5f;
-        const float insetY = height * (1.0f - kIconScale) * 0.5f;
-        iconMin = ImVec2(min.x + insetX, min.y + insetY);
-        iconMax = ImVec2(max.x - insetX, max.y - insetY);
-    }
-
-    if (TryDrawProjectAssetIcon(drawList, entry.kind, iconMin, iconMax,
-                                entry.projectRelPath))
-        return;
-    if (entry.kind == AssetKind::Script) {
-        DrawScriptIcon(drawList, iconMin, iconMax);
-        return;
-    }
-    const char* label = InspectorAssetKindLabel(entry.kind);
-    ImGui::RenderTextClipped(min, max, label, nullptr, nullptr, ImVec2(0.5f, 0.5f));
+    // Same type glyphs as the Project window.
+    DrawAssetKindIcon(drawList, entry.kind, min, max);
 }
 
 bool DrawInspectorAssetPickerPopup(EditorApp* editor, std::string& selectedPath) {
@@ -2480,7 +2445,7 @@ void EditorApp::OnImGuiRender() {
 void EditorApp::SetupDockspace() {
     static bool opt_fullscreen = true;
     static bool opt_padding = false;
-    static ImGuiDockNodeFlags dockspace_flags = ImGuiDockNodeFlags_None;
+    static ImGuiDockNodeFlags dockspace_flags = ImGuiDockNodeFlags_NoWindowMenuButton;
 
     ImGuiWindowFlags window_flags = ImGuiWindowFlags_MenuBar | ImGuiWindowFlags_NoDocking;
     if (opt_fullscreen) {
@@ -2495,7 +2460,7 @@ void EditorApp::SetupDockspace() {
     }
 
     if (!opt_padding)
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(4.0f, 0.0f));
 
     ImGui::Begin("MipsyncDockspace", nullptr, window_flags);
 
@@ -2511,15 +2476,20 @@ void EditorApp::SetupDockspace() {
         EditorTheme::DrawCanvasBackground(ImGui::GetWindowDrawList(), p0, p1);
     }
 
-    if (ImGui::BeginMenuBar()) {
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8.0f, 6.0f));
+    const bool menuBarOpen = ImGui::BeginMenuBar();
+    ImGui::PopStyleVar();
+    if (menuBarOpen) {
         ImGuiWindow* menuWindow = ImGui::GetCurrentWindow();
         const ImRect menuRect = menuWindow->MenuBarRect();
-        std::vector<float> menuDividers;
-        ImGui::PushStyleVar(ImGuiStyleVar_MenuItemRounding, 0.0f);
+        // Hairline under the system caption: marks where the OS title bar
+        // ends and the editor begins.
+        menuWindow->DrawList->AddLine(ImVec2(menuRect.Min.x, menuRect.Min.y + 0.5f),
+                                      ImVec2(menuRect.Max.x, menuRect.Min.y + 0.5f),
+                                      ImGui::GetColorU32(UiTokens::Hex(0x333333)));
+        ImGui::PushStyleVar(ImGuiStyleVar_MenuItemRounding, EditorTheme::ShapeCornerSmall);
+        ImGui::PushStyleColor(ImGuiCol_Text, EditorTheme::TextSecondary);
         auto beginBarMenu = [&](const char* label) {
-            const float spacing = ImGui::GetStyle().ItemSpacing.x;
-            menuDividers.push_back(ImGui::GetCursorScreenPos().x +
-                                   ImGui::CalcTextSize(label).x + spacing * 1.5f);
             return std::strcmp(label, "Preferences") == 0
                 ? EditorMenu::BeginHoverMenu(label) : EditorMenu::BeginMenu(label);
         };
@@ -2586,12 +2556,8 @@ void EditorApp::SetupDockspace() {
             EditorMenu::EndMenu();
         }
 
-        for (float x : menuDividers) {
-            x = std::floor(x) + 0.5f;
-            menuWindow->DrawList->AddLine(ImVec2(x, menuRect.Min.y),
-                                         ImVec2(x, menuRect.Max.y),
-                                         ImGui::ColorConvertFloat4ToU32(EditorTheme::Border));
-        }
+        (void)menuRect;
+        ImGui::PopStyleColor();
         ImGui::PopStyleVar();
         ImGui::EndMenuBar();
     }
@@ -2604,7 +2570,7 @@ void EditorApp::SetupDockspace() {
     ImGuiIO& io = ImGui::GetIO();
     if (io.ConfigFlags & ImGuiConfigFlags_DockingEnable) {
         ImGuiID dockspace_id = ImGui::GetID("MyDockSpace");
-        ImGui::DockSpace(dockspace_id, ImVec2(0.0f, 0.0f), dockspace_flags);
+        ImGui::DockSpace(dockspace_id, ImVec2(0.0f, -4.0f), dockspace_flags);
 
         if (m_PendingDockLayoutApply) {
             ApplyDockLayout(m_DockLayoutPreset, dockspace_id);
@@ -3831,14 +3797,14 @@ void EditorApp::DrawPreferencesWindow() {
 }
 
 void EditorApp::DrawMenuBarPlayButton() {
-    constexpr float toolbarHeight = 32.0f;
-    constexpr float buttonWidth = 42.0f;
+    constexpr float toolbarHeight = 36.0f;
+    constexpr float buttonWidth = 36.0f;
 
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, EditorTheme::PanelFace);
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, EditorTheme::WorkArea);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
     ImGui::BeginChild("##MainPlayToolbar", ImVec2(0.0f, toolbarHeight), false,
                       ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
-    EditorToolbar toolbar(toolbarHeight);
+    EditorToolbar toolbar(toolbarHeight, EditorTheme::WorkArea);
 
     std::string sceneLabel = PathUtf8::ToString(
         PathUtf8::FromString(m_SceneFilePath).filename());
@@ -3847,7 +3813,7 @@ void EditorApp::DrawMenuBarPlayButton() {
     if (m_SceneDirty)
         sceneLabel += " *";
     std::string pendingScenePath;
-    if (toolbar.BeginCombo("##ToolbarScene", sceneLabel.c_str(), 180.0f)) {
+    if (toolbar.BeginCombo("##ToolbarScene", sceneLabel.c_str(), 200.0f)) {
         std::vector<std::filesystem::path> sceneFiles;
         const std::filesystem::path scenesDir =
             PathUtf8::FromString(m_Engine->GetProjectPath()) / "scenes";
@@ -3880,48 +3846,27 @@ void EditorApp::DrawMenuBarPlayButton() {
     auto transportButton = [&](const char* id, TransportIcon icon, bool enabled,
                                bool active) {
         const ImVec2 pos = ImGui::GetCursorScreenPos();
-        ImGui::InvisibleButton(id, ImVec2(buttonWidth, toolbar.Height()));
+        ImGui::InvisibleButton(id, ImVec2(buttonWidth, toolbar.ItemHeight()));
         const bool hovered = enabled && ImGui::IsItemHovered();
         const bool held = enabled && ImGui::IsItemActive();
         const bool pressed = enabled && ImGui::IsItemClicked();
         ImDrawList* draw = ImGui::GetWindowDrawList();
         const ImVec2 visualMin = pos;
-        const ImVec2 max(pos.x + buttonWidth, pos.y + toolbar.Height());
-        ImVec4 face = active ? UiTokens::Success : UiTokens::BgTertiary;
-        if (icon == TransportIcon::PlayStop && m_IsPlaying)
-            face = UiTokens::Danger;
-        if (!enabled)
-            face = UiTokens::BgPressed;
-        else if (held)
-            face = UiTokens::BgPressed;
-        else if (hovered && !active)
-            face = UiTokens::BgHover;
-        toolbar.CapsuleFace(face, static_cast<int>(icon), 3);
+        const ImVec2 max(pos.x + buttonWidth, pos.y + toolbar.ItemHeight());
+        ImVec4 face = active ? UiTokens::Brand : UiTokens::BgSecondary;
+        if (held)
+            face = active ? UiTokens::BrandPressed : UiTokens::BgPressed;
+        else if (hovered)
+            face = active ? UiTokens::BrandHover : UiTokens::BgTertiary;
+        toolbar.CapsuleFace(face, static_cast<int>(icon), 3, 0.0f);
         const ImU32 iconColor = ImGui::ColorConvertFloat4ToU32(
-            enabled ? UiTokens::Icon : UiTokens::IconSecondary);
+            active ? UiTokens::TextOnBrand : enabled ? UiTokens::Icon : UiTokens::IconTertiary);
         const ImVec2 center((visualMin.x + max.x) * 0.5f,
                             (visualMin.y + max.y) * 0.5f);
-        if (icon == TransportIcon::PlayStop) {
-            if (m_IsPlaying) {
-                draw->AddRectFilled(ImVec2(center.x - 3.0f, center.y - 3.0f),
-                                    ImVec2(center.x + 3.0f, center.y + 3.0f), iconColor);
-            } else {
-                draw->AddTriangleFilled(ImVec2(center.x - 3.5f, center.y - 5.0f),
-                                        ImVec2(center.x - 3.5f, center.y + 5.0f),
-                                        ImVec2(center.x + 4.5f, center.y), iconColor);
-            }
-        } else if (icon == TransportIcon::Pause) {
-            draw->AddRectFilled(ImVec2(center.x - 4.0f, center.y - 5.0f),
-                                ImVec2(center.x - 2.0f, center.y + 5.0f), iconColor);
-            draw->AddRectFilled(ImVec2(center.x + 2.0f, center.y - 5.0f),
-                                ImVec2(center.x + 4.0f, center.y + 5.0f), iconColor);
-        } else {
-            draw->AddTriangleFilled(ImVec2(center.x - 5.0f, center.y - 4.0f),
-                                    ImVec2(center.x - 5.0f, center.y + 4.0f),
-                                    ImVec2(center.x + 1.0f, center.y), iconColor);
-            draw->AddRectFilled(ImVec2(center.x + 3.0f, center.y - 5.0f),
-                                ImVec2(center.x + 5.0f, center.y + 5.0f), iconColor);
-        }
+        const EditorIcon glyph = icon == TransportIcon::PlayStop
+            ? (m_IsPlaying ? EditorIcon::Stop : EditorIcon::Play)
+            : icon == TransportIcon::Pause ? EditorIcon::Pause : EditorIcon::Step;
+        DrawEditorIcon(draw, glyph, center, 16.0f, iconColor);
         toolbar.Item(false);
         return pressed;
     };
@@ -3950,7 +3895,7 @@ void EditorApp::DrawMenuBarPlayButton() {
         ImGui::SetTooltip("Step one frame  (Ctrl+Alt+P)");
 
     constexpr float layoutWidth = 150.0f;
-    toolbar.SetX(toolbar.Width() - layoutWidth);
+    toolbar.SetX(toolbar.Width() - layoutWidth - 6.0f);
     const bool sceneTopLayout = m_DockLayoutPreset == DockLayoutPreset::SceneTopGameBottom;
     const char* layoutLabel = sceneTopLayout ? "Scene / Game" : "Classic Editor";
     if (toolbar.BeginCombo("##ToolbarLayout", layoutLabel, layoutWidth)) {
@@ -5017,22 +4962,173 @@ void EditorApp::DrawProModelerWindow() {
         m_SceneDirty = true;
     }
 
-    ImGui::SetNextWindowSize(ImVec2(360.0f, 0.0f), ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowPos(ImVec2(24.0f, 118.0f), ImGuiCond_FirstUseEver);
+    // A Scene View overlay (Unity/Figma style): it appears pinned to the
+    // viewport's top-left corner and can be dragged anywhere afterwards.
+    constexpr float kPanelWidth = 300.0f;
+    if (m_SceneViewImageValid) {
+        ImGui::SetNextWindowPos(ImVec2(m_SceneViewImageMin.x + 10.0f, m_SceneViewImageMin.y + 10.0f),
+                                ImGuiCond_Appearing);
+    } else {
+        ImGui::SetNextWindowPos(ImVec2(24.0f, 118.0f), ImGuiCond_FirstUseEver);
+    }
+    ImGui::SetNextWindowSize(ImVec2(kPanelWidth, 0.0f), ImGuiCond_Always);
+    // Never taller than the Scene View; overflow scrolls inside the panel.
+    const float maxPanelHeight = m_SceneViewImageValid
+        ? std::max(120.0f, m_SceneViewImageSize.y - 20.0f) : FLT_MAX;
+    ImGui::SetNextWindowSizeConstraints(ImVec2(kPanelWidth, 0.0f), ImVec2(kPanelWidth, maxPanelHeight));
     const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_AlwaysAutoResize |
-                                   ImGuiWindowFlags_NoCollapse;
-    if (!ImGui::Begin("ProModeler", nullptr, flags)) {
+                                   ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoTitleBar |
+                                   ImGuiWindowFlags_NoSavedSettings;
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12.0f, 10.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, EditorTheme::ShapeCornerLarge);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, UiTokens::Rgba(0x252525, 0xF5));
+    ImGui::PushStyleColor(ImGuiCol_Border, UiTokens::Border);
+    const bool panelOpen = ImGui::Begin("ProModeler###ProModelerOverlay", nullptr, flags);
+    ImGui::PopStyleColor(2);
+    ImGui::PopStyleVar(3);
+    // Keep the overlay inside the Scene View when it is dragged or the dock resizes.
+    if (m_SceneViewImageValid) {
+        const ImVec2 size = ImGui::GetWindowSize();
+        const ImVec2 lo(m_SceneViewImageMin.x + 4.0f, m_SceneViewImageMin.y + 4.0f);
+        const ImVec2 hi(m_SceneViewImageMin.x + m_SceneViewImageSize.x - size.x - 4.0f,
+                        m_SceneViewImageMin.y + m_SceneViewImageSize.y - size.y - 4.0f);
+        const ImVec2 pos = ImGui::GetWindowPos();
+        const ImVec2 clamped(std::max(lo.x, std::min(pos.x, hi.x)), std::max(lo.y, std::min(pos.y, hi.y)));
+        if (clamped.x != pos.x || clamped.y != pos.y) ImGui::SetWindowPos(clamped);
+    }
+    if (!panelOpen) {
         ImGui::End();
         return;
     }
 
-    const auto* tagComp = selectedEntity->GetComponent<TagComponent>();
-    ImGui::TextDisabled("Selected: %s", tagComp ? tagComp->tag.c_str() : "Entity");
-    if (ImGui::SmallButton("Remove ProModeler Component")) {
-        RecordUndoSnapshot();
-        selectedEntity->RemoveComponent<ProModelerComponent>();
-        m_ProModelerEditMode = 0;
-        ClearProModelerSelection();
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    const float fontSize = ImGui::GetFontSize();
+    const float iconSize = std::round(fontSize * 1.25f);
+    auto u32 = [](const ImVec4& c) { return ImGui::ColorConvertFloat4ToU32(c); };
+    const float contentRight = ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x;
+
+    // Flat tile button: rounded plate, SVG glyph and/or label. `active`
+    // paints the selection plate with white content. Returns true when clicked.
+    auto tileButton = [&](const char* id, EditorIcon icon, const char* label, ImVec2 size, bool active,
+                          bool enabled, const char* tooltip, bool vertical = false,
+                          ImU32 labelColor = 0) -> bool {
+        ImGui::BeginDisabled(!enabled);
+        const bool clicked = ImGui::InvisibleButton(id, size);
+        const bool hovered = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled);
+        const bool held = ImGui::IsItemActive();
+        ImGui::EndDisabled();
+        const ImVec2 min = ImGui::GetItemRectMin(), max = ImGui::GetItemRectMax();
+        ImVec4 face = UiTokens::BgTertiary;
+        if (active) face = UiTokens::BgSelected;
+        else if (held && enabled) face = UiTokens::BgPressed;
+        else if (hovered && enabled) face = UiTokens::BgHover;
+        if (!enabled) face = UiTokens::Rgba(0x383838, 0x80);
+        draw->AddRectFilled(min, max, u32(face), EditorTheme::ShapeCornerMedium);
+        const ImU32 fg = !enabled ? u32(UiTokens::TextDisabled)
+                        : active  ? u32(UiTokens::TextOnBrand)
+                                  : u32(UiTokens::Icon);
+        const ImU32 text = !enabled ? u32(UiTokens::TextDisabled)
+                          : labelColor ? labelColor
+                          : active ? u32(UiTokens::TextOnBrand)
+                                   : u32(UiTokens::TextSecondary);
+        const ImVec2 labelSize = label ? ImGui::CalcTextSize(label) : ImVec2(0.0f, 0.0f);
+        const bool hasIcon = icon != EditorIcon::Count;
+        if (vertical && label && hasIcon) {
+            const float glyph = std::round(fontSize * 1.5f);
+            const float total = glyph + 3.0f + labelSize.y;
+            const float top = std::floor(min.y + (size.y - total) * 0.5f);
+            DrawEditorIcon(draw, icon, ImVec2((min.x + max.x) * 0.5f, top + glyph * 0.5f), glyph, fg);
+            draw->AddText(ImVec2(std::floor((min.x + max.x - labelSize.x) * 0.5f), top + glyph + 3.0f),
+                          text, label);
+        } else if (label && hasIcon) {
+            const float total = iconSize + 6.0f + labelSize.x;
+            const float left = std::floor((min.x + max.x - total) * 0.5f);
+            const float cy = (min.y + max.y) * 0.5f;
+            DrawEditorIcon(draw, icon, ImVec2(left + iconSize * 0.5f, cy), iconSize, fg);
+            draw->AddText(ImVec2(left + iconSize + 6.0f, std::floor(cy - labelSize.y * 0.5f)), text, label);
+        } else if (label) {
+            draw->AddText(ImVec2(std::floor((min.x + max.x - labelSize.x) * 0.5f),
+                                 std::floor((min.y + max.y - labelSize.y) * 0.5f)), text, label);
+        } else if (hasIcon) {
+            DrawEditorIcon(draw, icon, ImVec2((min.x + max.x) * 0.5f, (min.y + max.y) * 0.5f), iconSize, fg);
+        }
+        if (hovered && tooltip && tooltip[0])
+            ImGui::SetTooltip("%s", tooltip);
+        return clicked && enabled;
+    };
+
+    // Hairline plus a small muted caption, like Figma's property panels.
+    auto section = [&](const char* title) {
+        ImGui::Dummy(ImVec2(0.0f, 2.0f));
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        draw->AddLine(ImVec2(p.x - 12.0f, p.y), ImVec2(contentRight + 12.0f, p.y), u32(UiTokens::Border));
+        ImGui::Dummy(ImVec2(0.0f, 4.0f));
+        if (title && title[0]) {
+            ImGui::PushFont(EditorTheme::FontMedium());
+            ImGui::TextColored(UiTokens::TextTertiary, "%s", title);
+            ImGui::PopFont();
+        }
+    };
+    auto hint = [&](const char* text) {
+        ImGui::PushStyleColor(ImGuiCol_Text, UiTokens::TextTertiary);
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::TextUnformatted(text);
+        ImGui::PopTextWrapPos();
+        ImGui::PopStyleColor();
+    };
+    const float gap = 4.0f;
+    auto columnWidth = [&](int columns) {
+        return std::floor((ImGui::GetContentRegionAvail().x - gap * (columns - 1)) / columns);
+    };
+    auto rowGap = [&] { ImGui::Dummy(ImVec2(0.0f, gap - ImGui::GetStyle().ItemSpacing.y * 2.0f)); };
+
+    // ── Header: title, object name, overflow menu ──────────────────────────
+    bool removed = false;
+    {
+        const auto* tagComp = selectedEntity->GetComponent<TagComponent>();
+        const ImVec2 start = ImGui::GetCursorScreenPos();
+        const float rowH = ImGui::GetFrameHeight();
+        DrawEditorIcon(draw, EditorIcon::Mesh, ImVec2(start.x + iconSize * 0.5f, start.y + rowH * 0.5f),
+                       iconSize, u32(UiTokens::Icon));
+        ImGui::SetCursorScreenPos(ImVec2(start.x + iconSize + 8.0f, start.y));
+        ImGui::AlignTextToFramePadding();
+        ImGui::PushFont(EditorTheme::FontSemiBold());
+        ImGui::TextUnformatted("ProModeler");
+        ImGui::PopFont();
+        ImGui::SameLine(0.0f, 8.0f);
+        const ImVec2 namePos = ImGui::GetCursorScreenPos();
+        const float nameRoom = std::max(1.0f, contentRight - rowH - 6.0f - namePos.x);
+        ImGui::Dummy(ImVec2(nameRoom, rowH));
+        ImGui::PushStyleColor(ImGuiCol_Text, UiTokens::TextTertiary);
+        ImGui::RenderTextEllipsis(draw, ImVec2(namePos.x, namePos.y + ImGui::GetStyle().FramePadding.y),
+                                  ImVec2(namePos.x + nameRoom, namePos.y + rowH), namePos.x + nameRoom,
+                                  tagComp ? tagComp->tag.c_str() : "Entity", nullptr, nullptr);
+        ImGui::PopStyleColor();
+        ImGui::SameLine(0.0f, 0.0f);
+        ImGui::SetCursorScreenPos(ImVec2(contentRight - rowH, start.y));
+        const ImVec2 moreMin = ImGui::GetCursorScreenPos();
+        if (ImGui::InvisibleButton("##pm_more", ImVec2(rowH, rowH)))
+            ImGui::OpenPopup("##pm_more_menu");
+        if (ImGui::IsItemHovered()) {
+            draw->AddRectFilled(moreMin, ImVec2(moreMin.x + rowH, moreMin.y + rowH), u32(UiTokens::BgHover),
+                                EditorTheme::ShapeCornerSmall);
+            ImGui::SetTooltip("More");
+        }
+        DrawEditorIcon(draw, EditorIcon::More, ImVec2(moreMin.x + rowH * 0.5f, moreMin.y + rowH * 0.5f),
+                       iconSize, u32(UiTokens::IconSecondary));
+        if (EditorMenu::BeginPopup("##pm_more_menu")) {
+            if (EditorMenu::MenuItem("Remove ProModeler Component")) {
+                RecordUndoSnapshot();
+                selectedEntity->RemoveComponent<ProModelerComponent>();
+                m_ProModelerEditMode = 0;
+                ClearProModelerSelection();
+                removed = true;
+            }
+            EditorMenu::EndPopup();
+        }
+    }
+    if (removed) {
         ImGui::End();
         return;
     }
@@ -5040,107 +5136,105 @@ void EditorApp::DrawProModelerWindow() {
     bool changed = false;
     bool rebuild = false;
 
-    // 笏笏 helper: 40ﾃ・0 icon button with active-highlight and tooltip 笏笏笏笏笏笏笏笏笏笏
-    auto drawIconButton = [](const char* id, int iconIndex, int currentSel, int btnType, const char* tooltip) -> bool {
-        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 0.0f));
-        const float sz = 40.0f;
-        const bool active = (currentSel == iconIndex);
-        if (active) {
-            ImGui::PushStyleColor(ImGuiCol_Button,        EditorTheme::Accent);
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, UiTokens::BrandHover);
-            ImGui::PushStyleColor(ImGuiCol_ButtonActive,  UiTokens::BrandPressed);
-        }
-        bool clicked = ImGui::Button(id, ImVec2(sz, sz));
-        if (active) ImGui::PopStyleColor(3);
-
-        ImDrawList* dl  = ImGui::GetWindowDrawList();
-        ImVec2 bMin     = ImGui::GetItemRectMin();
-        ImVec2 bMax     = ImGui::GetItemRectMax();
-        if      (btnType == 0) DrawEditModeIcon   (dl, bMin, bMax, iconIndex);
-        else if (btnType == 1) DrawShapePresetIcon(dl, bMin, bMax, iconIndex);
-        else if (btnType == 2) DrawExtrudeIcon    (dl, bMin, bMax, iconIndex);
-
-        ImGui::PopStyleVar();
-        if (ImGui::IsItemHovered() && tooltip && tooltip[0])
-            ImGui::SetTooltip("%s", tooltip);
-        return clicked;
-    };
-
-    ImGui::SeparatorText("Edit Mode");
-    const char* editTooltips[] = { "Object Mode", "Vertex Mode", "Edge Mode", "Face Mode" };
-    for (int i = 0; i < 4; ++i) {
-        if (i > 0) ImGui::SameLine();
-        char id[32]; std::snprintf(id, sizeof(id), "##mode_%d", i);
-        if (drawIconButton(id, i, m_ProModelerEditMode, 0, editTooltips[i])) {
-            m_ProModelerEditMode = i;
-            ClearProModelerSelection();
+    // ── Mode: four tiles, one per selection level ──────────────────────────
+    ImGui::Dummy(ImVec2(0.0f, 2.0f));
+    {
+        struct ModeInfo { EditorIcon icon; const char* label; const char* tooltip; };
+        static const ModeInfo modes[] = {
+            { EditorIcon::PmObject, "Object", "Object mode: edit the shape as a whole" },
+            { EditorIcon::PmVertex, "Vertex", "Vertex mode: select and move vertices" },
+            { EditorIcon::PmEdge,   "Edge",   "Edge mode: bevel and add edge loops" },
+            { EditorIcon::PmFace,   "Face",   "Face mode: extrude, flip, delete and paint faces" },
+        };
+        const float w = columnWidth(4);
+        const float h = std::round(fontSize * 3.4f);
+        for (int i = 0; i < 4; ++i) {
+            if (i > 0) ImGui::SameLine(0.0f, gap);
+            char id[24]; std::snprintf(id, sizeof(id), "##mode_%d", i);
+            if (tileButton(id, modes[i].icon, modes[i].label, ImVec2(w, h), m_ProModelerEditMode == i, true,
+                           modes[i].tooltip, true)) {
+                m_ProModelerEditMode = i;
+                ClearProModelerSelection();
+            }
         }
     }
     if (m_ProModelerEditMode > 0) {
-        ImGui::TextDisabled("Scene View: click parts. Ctrl/Shift adds. Ctrl+A selects all.");
-        if (m_ProModelerEditMode == 3)
-            ImGui::TextDisabled("Face: drop a Material onto selection. SHIFT+Drag extrudes.");
-        if (ImGui::Button("Clear Selection", ImVec2(-1, 0)))
-            ClearProModelerSelection();
-    }
-
-    ImGui::SeparatorText("Shape Preset");
-    const char* shapeNames[] = { "Box", "Plane", "Ramp", "Stairs", "Custom", "Cylinder", "Cone", "Pyramid" };
-    int shape = static_cast<int>(proModelerComp->shape);
-    if (EditorDropdown::Combo("Preset##combo", &shape, shapeNames, IM_ARRAYSIZE(shapeNames))) {
-        RecordUndoSnapshot();
-        proModelerComp->shape = static_cast<ProModelerComponent::Shape>(std::clamp(shape, 0, 7));
-        if      (proModelerComp->shape == ProModelerComponent::Shape::Plane)  proModelerComp->ResetPlane();
-        else if (proModelerComp->shape == ProModelerComponent::Shape::Ramp)   proModelerComp->ResetRamp();
-        else if (proModelerComp->shape == ProModelerComponent::Shape::Stairs) proModelerComp->ResetStairs();
-        else if (proModelerComp->shape == ProModelerComponent::Shape::Cylinder) proModelerComp->ResetCylinder();
-        else if (proModelerComp->shape == ProModelerComponent::Shape::Box)    proModelerComp->ResetBox();
-        else if (proModelerComp->shape == ProModelerComponent::Shape::Cone) proModelerComp->ResetCone();
-        else if (proModelerComp->shape == ProModelerComponent::Shape::Pyramid) proModelerComp->ResetCone(true);
-        rebuild = true;
-    }
-
-    if (ImGui::DragFloat3("Size", glm::value_ptr(proModelerComp->size), 0.05f, 0.01f, 256.0f))
-        changed = true;
-    if (ImGui::IsItemActivated()) RecordUndoSnapshot();
-    if (proModelerComp->shape == ProModelerComponent::Shape::Stairs) {
-        if (EditorTheme::SliderInt("Steps", &proModelerComp->steps, 1, 32)) changed = true;
-        if (ImGui::IsItemActivated()) RecordUndoSnapshot();
-    }
-    if (proModelerComp->shape == ProModelerComponent::Shape::Cylinder || proModelerComp->shape == ProModelerComponent::Shape::Cone) {
-        if (EditorTheme::SliderInt("Sides", &proModelerComp->sides, 3, 64)) changed = true;
-        if (ImGui::IsItemActivated()) RecordUndoSnapshot();
-    }
-
-    // Shape preset icon buttons
-    const char* shapeTooltips[] = { "Box", "Plane", "Ramp", "Stairs", "Cylinder" };
-    const ProModelerComponent::Shape shapeButtons[] = {
-        ProModelerComponent::Shape::Box,
-        ProModelerComponent::Shape::Plane,
-        ProModelerComponent::Shape::Ramp,
-        ProModelerComponent::Shape::Stairs,
-        ProModelerComponent::Shape::Cylinder,
-    };
-    int activeShapeButton = -1;
-    for (int i = 0; i < IM_ARRAYSIZE(shapeButtons); ++i)
-        if (proModelerComp->shape == shapeButtons[i]) activeShapeButton = i;
-    for (int i = 0; i < IM_ARRAYSIZE(shapeButtons); ++i) {
-        if (i > 0) ImGui::SameLine();
-        char id[32]; std::snprintf(id, sizeof(id), "##shape_%d", i);
-        if (drawIconButton(id, i, activeShapeButton, 1, shapeTooltips[i])) {
-            RecordUndoSnapshot();
-            proModelerComp->shape = shapeButtons[i];
-            if      (i == 0) proModelerComp->ResetBox();
-            else if (i == 1) proModelerComp->ResetPlane();
-            else if (i == 2) proModelerComp->ResetRamp();
-            else if (i == 3) proModelerComp->ResetStairs();
-            else if (i == 4) proModelerComp->ResetCylinder();
-            rebuild = true;
+        const size_t count = m_ProModelerEditMode == 1 ? m_ProModelerSelectedVertices.size()
+                           : m_ProModelerEditMode == 2 ? m_ProModelerSelectedEdges.size()
+                                                       : m_ProModelerSelectedFaceTriangles.size();
+        const char* unit = m_ProModelerEditMode == 1 ? (count == 1 ? "vertex" : "vertices")
+                         : m_ProModelerEditMode == 2 ? (count == 1 ? "edge" : "edges")
+                                                     : (count == 1 ? "triangle" : "triangles");
+        if (count == 0) {
+            hint(m_ProModelerEditMode == 3
+                ? "Click faces in the Scene View. Shift/Ctrl adds, Ctrl+A selects all. "
+                  "Shift+drag extrudes; drop a Material to paint."
+                : "Click in the Scene View to select. Shift/Ctrl adds, Ctrl+A selects all.");
+        } else {
+            const float clearW = ImGui::CalcTextSize("Clear").x + 20.0f;
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextColored(UiTokens::TextSecondary, "%zu %s selected", count, unit);
+            ImGui::SameLine();
+            ImGui::SetCursorScreenPos(ImVec2(contentRight - clearW, ImGui::GetCursorScreenPos().y));
+            if (tileButton("##pm_clear", EditorIcon::Count, "Clear", ImVec2(clearW, ImGui::GetFrameHeight()),
+                           false, true, "Clear the selection"))
+                ClearProModelerSelection();
         }
     }
 
-    ImGui::SeparatorText("Face Tools");
-    ImGui::DragFloat("Extrude Amount", &proModelerComp->extrudeAmount, 0.01f, 0.01f, 64.0f);
+    // ── Shape presets ──────────────────────────────────────────────────────
+    section("Shape");
+    {
+        struct ShapeInfo { ProModelerComponent::Shape shape; EditorIcon icon; const char* label; };
+        static const ShapeInfo shapes[] = {
+            { ProModelerComponent::Shape::Box,      EditorIcon::ShapeBox,      "Box" },
+            { ProModelerComponent::Shape::Plane,    EditorIcon::ShapePlane,    "Plane" },
+            { ProModelerComponent::Shape::Ramp,     EditorIcon::ShapeRamp,     "Ramp" },
+            { ProModelerComponent::Shape::Stairs,   EditorIcon::ShapeStairs,   "Stairs" },
+            { ProModelerComponent::Shape::Cylinder, EditorIcon::ShapeCylinder, "Cylinder" },
+            { ProModelerComponent::Shape::Cone,     EditorIcon::ShapeCone,     "Cone" },
+            { ProModelerComponent::Shape::Pyramid,  EditorIcon::ShapePyramid,  "Pyramid" },
+            { ProModelerComponent::Shape::Custom,   EditorIcon::ShapeCustom,   "Custom" },
+        };
+        const bool isCustom = proModelerComp->shape == ProModelerComponent::Shape::Custom;
+        const float w = columnWidth(4);
+        const float h = std::round(fontSize * 3.4f);
+        for (int i = 0; i < IM_ARRAYSIZE(shapes); ++i) {
+            if (i % 4 != 0) ImGui::SameLine(0.0f, gap);
+            else if (i > 0) rowGap();
+            const bool custom = shapes[i].shape == ProModelerComponent::Shape::Custom;
+            const bool active = proModelerComp->shape == shapes[i].shape;
+            char id[24]; std::snprintf(id, sizeof(id), "##shape_%d", i);
+            char tooltip[160];
+            if (custom)
+                std::snprintf(tooltip, sizeof(tooltip), "Custom: the mesh has been edited by hand.");
+            else if (isCustom)
+                std::snprintf(tooltip, sizeof(tooltip), "%s\nReplaces the hand-edited mesh (Undo restores it).",
+                              shapes[i].label);
+            else
+                std::snprintf(tooltip, sizeof(tooltip), "%s", shapes[i].label);
+            if (tileButton(id, shapes[i].icon, shapes[i].label, ImVec2(w, h), active, !custom || active,
+                           tooltip, true) && !custom && !active) {
+                RecordUndoSnapshot();
+                proModelerComp->shape = shapes[i].shape;
+                ApplyProModelerShapePreset(*proModelerComp);
+                rebuild = true;
+            }
+        }
+    }
+    ImGui::Dummy(ImVec2(0.0f, 2.0f));
+    if (InspectorDragFloat3("Size", glm::value_ptr(proModelerComp->size), 0.05f, 0.01f, 256.0f))
+        changed = true;
+    if (ImGui::IsItemActivated()) RecordUndoSnapshot();
+    if (proModelerComp->shape == ProModelerComponent::Shape::Stairs) {
+        if (InspectorSliderInt("Steps", &proModelerComp->steps, 1, 32)) changed = true;
+        if (ImGui::IsItemActivated()) RecordUndoSnapshot();
+    }
+    if (proModelerComp->shape == ProModelerComponent::Shape::Cylinder ||
+        proModelerComp->shape == ProModelerComponent::Shape::Cone) {
+        if (InspectorSliderInt("Sides", &proModelerComp->sides, 3, 64)) changed = true;
+        if (ImGui::IsItemActivated()) RecordUndoSnapshot();
+    }
 
     auto extrudeSelected = [&](const glm::vec3& direction) {
         if (m_ProModelerSelectedFaceTriangles.empty())
@@ -5157,11 +5251,43 @@ void EditorApp::DrawProModelerWindow() {
         return true;
     };
 
-    ImGui::BeginDisabled(m_ProModelerSelectedFaceTriangles.empty());
-    if (ImGui::Button("Extrude Selected", ImVec2(-1.0f, 0.0f))) {
-        RecordUndoSnapshot();
-        glm::vec3 normal(0.0f, 1.0f, 0.0f);
-        if (!m_ProModelerSelectedFaceTriangles.empty()) {
+    // +X / +Y / +Z buttons labelled in the move gizmo's axis colors.
+    auto axisButtons = [&](const char* idPrefix, bool enabled, const char* verb) {
+        static const char* labels[] = { "+X", "+Y", "+Z" };
+        static const ImVec4 colors[] = { UiTokens::Hex(0xF2545B), UiTokens::Hex(0x5FD068),
+                                         UiTokens::Hex(0x4C9DFF) };
+        static const glm::vec3 dirs[] = { { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 } };
+        const float w = columnWidth(3);
+        for (int i = 0; i < 3; ++i) {
+            if (i > 0) ImGui::SameLine(0.0f, gap);
+            char id[32]; std::snprintf(id, sizeof(id), "##%s_%d", idPrefix, i);
+            char tooltip[96]; std::snprintf(tooltip, sizeof(tooltip), "%s along %s by Amount", verb, labels[i]);
+            if (tileButton(id, EditorIcon::Count, labels[i], ImVec2(w, ImGui::GetFrameHeight()), false, enabled,
+                           tooltip, false, enabled ? u32(colors[i]) : 0)) {
+                RecordUndoSnapshot();
+                if (!extrudeSelected(dirs[i]))
+                    proModelerComp->MoveFaceVertices(dirs[i], proModelerComp->extrudeAmount);
+                rebuild = true;
+            }
+        }
+    };
+
+    // ── Tools for the current mode ─────────────────────────────────────────
+    if (m_ProModelerEditMode == 0) {
+        section("Push Side");
+        InspectorDragFloat("Amount", &proModelerComp->extrudeAmount, 0.01f, 0.01f, 64.0f);
+        axisButtons("push", true, "Push the outermost side");
+    } else if (m_ProModelerEditMode == 3) {
+        section("Face");
+        const bool hasFaces = !m_ProModelerSelectedFaceTriangles.empty();
+        InspectorDragFloat("Amount", &proModelerComp->extrudeAmount, 0.01f, 0.01f, 64.0f);
+        const float rowH = ImGui::GetFrameHeight();
+        const float small = rowH + 10.0f;
+        const float wide = ImGui::GetContentRegionAvail().x - (small + gap) * 2.0f;
+        if (tileButton("##pm_extrude", EditorIcon::Extrude, "Extrude", ImVec2(wide, rowH), false, hasFaces,
+                       "Extrude the selected faces along their normal")) {
+            RecordUndoSnapshot();
+            glm::vec3 normal(0.0f, 1.0f, 0.0f);
             const size_t ti = m_ProModelerSelectedFaceTriangles.front();
             if (ti + 2 < proModelerComp->indices.size()) {
                 const glm::vec3 a = proModelerComp->vertices[proModelerComp->indices[ti + 0]].position;
@@ -5169,83 +5295,62 @@ void EditorApp::DrawProModelerWindow() {
                 const glm::vec3 c = proModelerComp->vertices[proModelerComp->indices[ti + 2]].position;
                 normal = glm::normalize(glm::cross(b - a, c - a));
             }
+            if (extrudeSelected(normal)) rebuild = true;
         }
-        if (extrudeSelected(normal)) rebuild = true;
-    }
-    if (ImGui::Button("Flip Face Normal", ImVec2(-1.0f, 0.0f))) {
-        RecordUndoSnapshot();
-        proModelerComp->FlipFaces(m_ProModelerSelectedFaceTriangles);
-        rebuild = true;
-    }
-    if (ImGui::Button("Delete Selected Faces", ImVec2(-1.0f, 0.0f))) {
-        DeleteSelectedProModelerFaces();
-    }
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Delete selected polygon faces (Delete)");
-    ImGui::EndDisabled();
-
-    const char* extrudeTooltips[] = { "Extrude Up (+Y)", "Extrude Right (+X)", "Extrude Forward (+Z)" };
-    for (int i = 0; i < 3; ++i) {
-        if (i > 0) ImGui::SameLine();
-        char id[32]; std::snprintf(id, sizeof(id), "##extrude_%d", i);
-        if (drawIconButton(id, i, -1, 2, extrudeTooltips[i])) {
+        ImGui::SameLine(0.0f, gap);
+        if (tileButton("##pm_flip", EditorIcon::Flip, nullptr, ImVec2(small, rowH), false, hasFaces,
+                       "Flip face normals")) {
             RecordUndoSnapshot();
-            const glm::vec3 dirs[] = {{ 0,1,0 }, { 1,0,0 }, { 0,0,1 }};
-            if (!extrudeSelected(dirs[i]))
-                proModelerComp->MoveFaceVertices(dirs[i], proModelerComp->extrudeAmount);
+            proModelerComp->FlipFaces(m_ProModelerSelectedFaceTriangles);
             rebuild = true;
         }
-    }
-
-    ImGui::SeparatorText("Edge Tools");
-    ImGui::DragFloat("Bevel Amount", &proModelerComp->bevelAmount,
-                     0.01f, 0.001f, 64.0f, "%.3f");
-    ImGui::TextDisabled("Select one edge for a simple one-segment bevel.");
-    ImGui::BeginDisabled(m_ProModelerSelectedEdges.size() != 1);
-    if (ImGui::Button("Bevel Selected Edge", ImVec2(-1.0f, 0.0f))) {
-        RecordUndoSnapshot();
-        std::vector<std::pair<uint32_t, uint32_t>> beveledEdges;
-        if (proModelerComp->BevelEdge(m_ProModelerSelectedEdges.front(),
-                                      proModelerComp->bevelAmount,
-                                      m_ProModelerSelectedVertices,
-                                      beveledEdges)) {
-            m_ProModelerSelectedEdges = std::move(beveledEdges);
-            m_ProModelerSelectedFaceTriangles.clear();
-            m_ProModelerSelectionIsExtrudedCap = false;
-            rebuild = true;
+        ImGui::SameLine(0.0f, gap);
+        if (tileButton("##pm_delete", EditorIcon::Trash, nullptr, ImVec2(small, rowH), false, hasFaces,
+                       "Delete selected faces (Delete)"))
+            DeleteSelectedProModelerFaces();
+        rowGap();
+        axisButtons("extrude", hasFaces, "Extrude");
+    } else if (m_ProModelerEditMode == 2) {
+        section("Edge");
+        InspectorDragFloat("Bevel", &proModelerComp->bevelAmount, 0.01f, 0.001f, 64.0f, "%.3f");
+        const float rowH = ImGui::GetFrameHeight();
+        const float w = columnWidth(2);
+        if (tileButton("##pm_bevel", EditorIcon::Bevel, "Bevel", ImVec2(w, rowH), false,
+                       m_ProModelerSelectedEdges.size() == 1,
+                       "Bevel the selected edge (select exactly one edge)")) {
+            RecordUndoSnapshot();
+            std::vector<std::pair<uint32_t, uint32_t>> beveledEdges;
+            if (proModelerComp->BevelEdge(m_ProModelerSelectedEdges.front(), proModelerComp->bevelAmount,
+                                          m_ProModelerSelectedVertices, beveledEdges)) {
+                m_ProModelerSelectedEdges = std::move(beveledEdges);
+                m_ProModelerSelectedFaceTriangles.clear();
+                m_ProModelerSelectionIsExtrudedCap = false;
+                rebuild = true;
+            }
+        }
+        ImGui::SameLine(0.0f, gap);
+        if (tileButton("##pm_loop", EditorIcon::Loop, "Add Loop", ImVec2(w, rowH), false,
+                       m_ProModelerSelectedEdges.size() >= 2,
+                       "Connect two opposite edges with a new edge loop (select two edges)")) {
+            RecordUndoSnapshot();
+            const size_t firstEdge = m_ProModelerSelectedEdges.size() - 2u;
+            const size_t secondEdge = m_ProModelerSelectedEdges.size() - 1u;
+            if (proModelerComp->ConnectOppositeEdges(m_ProModelerSelectedEdges[firstEdge],
+                                                      m_ProModelerSelectedEdges[secondEdge],
+                                                      m_ProModelerSelectedVertices)) {
+                m_ProModelerSelectedEdges.clear();
+                if (m_ProModelerSelectedVertices.size() == 2)
+                    AddUniqueEdge(m_ProModelerSelectedEdges, m_ProModelerSelectedVertices[0],
+                                  m_ProModelerSelectedVertices[1]);
+                m_ProModelerSelectedFaceTriangles.clear();
+                m_ProModelerSelectionIsExtrudedCap = false;
+                rebuild = true;
+            }
         }
     }
-    ImGui::EndDisabled();
-
-    ImGui::TextDisabled("Select two opposite edges with Ctrl/Shift-click for a loop.");
-    ImGui::BeginDisabled(m_ProModelerSelectedEdges.size() < 2);
-    if (ImGui::Button("Connect Edges / Add Loop", ImVec2(-1.0f, 0.0f))) {
-        RecordUndoSnapshot();
-        const size_t firstEdge = m_ProModelerSelectedEdges.size() - 2u;
-        const size_t secondEdge = m_ProModelerSelectedEdges.size() - 1u;
-        if (proModelerComp->ConnectOppositeEdges(m_ProModelerSelectedEdges[firstEdge],
-                                                  m_ProModelerSelectedEdges[secondEdge],
-                                                  m_ProModelerSelectedVertices)) {
-            m_ProModelerSelectedEdges.clear();
-            if (m_ProModelerSelectedVertices.size() == 2)
-                AddUniqueEdge(m_ProModelerSelectedEdges,
-                              m_ProModelerSelectedVertices[0],
-                              m_ProModelerSelectedVertices[1]);
-            m_ProModelerSelectedFaceTriangles.clear();
-            m_ProModelerSelectionIsExtrudedCap = false;
-            rebuild = true;
-        }
-    }
-    ImGui::EndDisabled();
 
     if (changed && proModelerComp->shape != ProModelerComponent::Shape::Custom) {
-        if      (proModelerComp->shape == ProModelerComponent::Shape::Plane)  proModelerComp->ResetPlane();
-        else if (proModelerComp->shape == ProModelerComponent::Shape::Ramp)   proModelerComp->ResetRamp();
-        else if (proModelerComp->shape == ProModelerComponent::Shape::Stairs) proModelerComp->ResetStairs();
-        else if (proModelerComp->shape == ProModelerComponent::Shape::Cylinder) proModelerComp->ResetCylinder();
-        else if (proModelerComp->shape == ProModelerComponent::Shape::Cone) proModelerComp->ResetCone();
-        else if (proModelerComp->shape == ProModelerComponent::Shape::Pyramid) proModelerComp->ResetCone(true);
-        else                                                                   proModelerComp->ResetBox();
+        ApplyProModelerShapePreset(*proModelerComp);
         rebuild = true;
     }
 
@@ -5260,7 +5365,9 @@ void EditorApp::DrawProModelerWindow() {
         m_SceneDirty = true;
     }
 
-    ImGui::TextDisabled("%d vertices, %d tris",
+    // ── Footer: mesh statistics ────────────────────────────────────────────
+    section(nullptr);
+    ImGui::TextColored(UiTokens::TextTertiary, "%d vertices \xC2\xB7 %d triangles",
         static_cast<int>(proModelerComp->vertices.size()),
         static_cast<int>(proModelerComp->indices.size() / 3));
     ImGui::End();
@@ -5299,6 +5406,9 @@ void EditorApp::DrawSceneViewPanel() {
         ImVec2 imageMin = ImGui::GetCursorScreenPos();
         ImVec2 imageMax = ImVec2(imageMin.x + viewportPanelSize.x, imageMin.y + viewportPanelSize.y);
         ImVec2 imageSize = viewportPanelSize;
+        m_SceneViewImageMin = imageMin;
+        m_SceneViewImageSize = imageSize;
+        m_SceneViewImageValid = true;
         ImDrawList* sceneDrawList = ImGui::GetWindowDrawList();
         sceneDrawList->AddImage(
             (ImTextureID)(intptr_t)textureID,
@@ -6110,8 +6220,10 @@ void EditorApp::DrawHierarchyEntityNode(Entity& entity) {
     std::string name = tagComp ? tagComp->tag : "Unknown";
 
     const bool hasChildren = !entity.GetChildIDs().empty();
+    // FramePadding gives layer rows the same height as controls (Figma's
+    // layer list rhythm); the label is drawn below with an object glyph.
     ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanAvailWidth |
-                              ImGuiTreeNodeFlags_DrawLinesNone;
+                              ImGuiTreeNodeFlags_DrawLinesNone | ImGuiTreeNodeFlags_FramePadding;
     if (!hasChildren) {
         flags |= ImGuiTreeNodeFlags_Leaf;
         // Match the Project tree: a leaf has no branch to communicate, so do
@@ -6125,15 +6237,31 @@ void EditorApp::DrawHierarchyEntityNode(Entity& entity) {
         ImGui::SetNextItemOpen(true, ImGuiCond_Always);
 
     const bool activeInHierarchy = scene.IsActiveInHierarchy(entity);
-    if (!activeInHierarchy)
-        ImGui::PushStyleColor(ImGuiCol_Text, EditorTheme::TextMuted);
-    bool opened = ImGui::TreeNodeEx((void*)(uint64_t)entity.GetID(), flags, "%s", name.c_str());
+    bool opened = ImGui::TreeNodeEx((void*)(uint64_t)entity.GetID(), flags, "%s", "");
+    {
+        const ImVec2 rowMin = ImGui::GetItemRectMin();
+        const ImVec2 rowMax = ImGui::GetItemRectMax();
+        const float iconSize = std::round(ImGui::GetFontSize() * 1.25f);
+        const float labelX = rowMin.x + ImGui::GetTreeNodeToLabelSpacing();
+        const float centerY = (rowMin.y + rowMax.y) * 0.5f;
+        const bool selected = IsEntitySelected(entity.GetID());
+        ImDrawList* rowDraw = ImGui::GetWindowDrawList();
+        const ImVec4 iconTone = !activeInHierarchy ? UiTokens::IconTertiary
+                              : selected ? UiTokens::Icon : UiTokens::IconSecondary;
+        DrawEntityIcon(entity, rowDraw, ImVec2(labelX + iconSize * 0.5f, centerY), iconSize,
+                       ImGui::GetColorU32(iconTone));
+        const ImVec2 textSize = ImGui::CalcTextSize(name.c_str());
+        const ImVec2 textPos(labelX + iconSize + 6.0f, std::floor(centerY - textSize.y * 0.5f));
+        rowDraw->PushClipRect(ImVec2(textPos.x, rowMin.y), rowMax, true);
+        rowDraw->AddText(textPos, ImGui::GetColorU32(activeInHierarchy ? EditorTheme::TextPrimary
+                                                                       : EditorTheme::TextMuted),
+                         name.c_str());
+        rowDraw->PopClipRect();
+    }
     if (m_PendingHierarchyRevealEntityID == entity.GetID()) {
         ImGui::SetScrollHereY(0.5f);
         m_PendingHierarchyRevealEntityID = 0;
     }
-    if (!activeInHierarchy)
-        ImGui::PopStyleColor();
 
     if (ImGui::IsItemClicked(ImGuiMouseButton_Left) && !ImGui::IsItemToggledOpen()) {
         ClearAnimatorGraphSelection();
@@ -6311,10 +6439,16 @@ void EditorApp::DrawHierarchyPanel() {
     m_PendingReparentAfterSibling = false;
 
     // Context-menu creation can grow/reorder the entity vector during drawing.
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ImGui::GetStyle().ItemSpacing.x, 0.0f));
     for (uint32_t id : rootIds) {
         if (Entity* entity = scene.FindEntity(id))
             DrawHierarchyEntityNode(*entity);
     }
+    ImGui::PopStyleVar();
+    if (rootIds.empty())
+        EditorTheme::DrawEmptyState("Empty scene",
+                                    "Right-click here to create an object, or drag a model "
+                                    "or prefab in from Project.");
     m_PendingHierarchyExpansionIDs.clear();
 
     // Empty area: left-click deselect, right-click create menu, drag here to unparent.
@@ -6823,13 +6957,19 @@ void EditorApp::DrawInspectorPanel() {
             }
             const bool multiSelection = inspectorEntities.size() > 1;
 
-            ImGui::BeginChild("##unity_object_header", ImVec2(-1.0f, 82.0f),
-                              ImGuiChildFlags_Borders);
+            ImGui::BeginChild("##unity_object_header", ImVec2(-1.0f, 82.0f));
             const ImVec2 iconMin = ImGui::GetCursorScreenPos();
             ImGui::Dummy(ImVec2(36.0f, 36.0f));
-            DrawInspectorCubeIcon(ImGui::GetWindowDrawList(),
-                                  ImVec2(iconMin.x + 18.0f, iconMin.y + 18.0f), 24.0f,
-                                  ImGui::GetColorU32(EditorTheme::TextSecondary));
+            {
+                // Object glyph on a rounded tile, matching Hierarchy icons.
+                ImDrawList* headerDraw = ImGui::GetWindowDrawList();
+                headerDraw->AddRectFilled(iconMin, ImVec2(iconMin.x + 30.0f, iconMin.y + 30.0f),
+                                          ImGui::GetColorU32(EditorTheme::SurfaceContainerHigh),
+                                          EditorTheme::ShapeCornerMedium);
+                DrawEntityIcon(*selectedEntity, headerDraw,
+                               ImVec2(iconMin.x + 15.0f, iconMin.y + 15.0f), 18.0f,
+                               ImGui::GetColorU32(UiTokens::Icon));
+            }
             ImGui::SameLine();
             bool active = selectedEntity->IsActive();
             const bool activeMixed = std::any_of(
@@ -6887,7 +7027,8 @@ void EditorApp::DrawInspectorPanel() {
                 ImGui::PopItemFlag();
 
             ImGui::SetCursorPosY(47.0f);
-            ImGui::TextDisabled("Tag"); ImGui::SameLine(42.0f);
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextColored(EditorTheme::TextMuted, "Tag"); ImGui::SameLine(42.0f);
             ImGui::SetNextItemWidth(118.0f);
             const char* tags[] = { "Untagged", "Player", "MainCamera", "EditorOnly" };
             int tagIndex = 0;
@@ -6909,7 +7050,7 @@ void EditorApp::DrawInspectorPanel() {
                 }
                 EditorDropdown::EndCombo();
             }
-            ImGui::SameLine(); ImGui::TextDisabled("Layer"); ImGui::SameLine();
+            ImGui::SameLine(); ImGui::TextColored(EditorTheme::TextMuted, "Layer"); ImGui::SameLine();
             ImGui::SetNextItemWidth(-1.0f);
             const char* layers[] = { "Default", "TransparentFX", "Ignore Raycast", "UI" };
             int layerIndex = 0;
@@ -9015,6 +9156,11 @@ void EditorApp::DrawInspectorPanel() {
             }
         }
     }
+
+    if (m_SelectedEntityID == 0 || !GetSelectedEntity())
+        EditorTheme::DrawEmptyState("No selection",
+                            "Select an object in the Scene or Hierarchy, or an asset in "
+                            "Project, to edit its properties here.");
 
     ImGui::End();
 }

@@ -14,6 +14,12 @@
             <file name="SYSTEM.CNF" type="data" source="${PROJECT_SOURCE_DIR}/system.cnf" />
             <file name="PSX.EXE"    type="data" source="mipsync.exe" />
             <dummy sectors="1024"/>
+            <!-- Real-hardware padding: tiny CD-R images (a few MB) leave the
+                 pickup working right next to the lead-out. Commercial discs and
+                 the mkpsxiso example pad the data area; 1024 + 15360 sectors
+                 = 32 MiB. The line above is the file-insertion marker used by
+                 Ps1Build.cpp and PS1SceneExport.cpp; keep files before it. -->
+            <dummy sectors="15360"/>
         </directory_tree>
     </track>
 </iso_project>

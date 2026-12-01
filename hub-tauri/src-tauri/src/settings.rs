@@ -15,7 +15,9 @@ pub struct HubSettings {
     #[serde(default)]
     pub openbios_path: Option<String>,
     #[serde(default)]
-    pub installed_hub_version: Option<String>,
+    pub kept_editor_versions: Vec<String>,
+    #[serde(default)]
+    legacy_storage_migrated: bool,
 }
 
 impl HubSettings {
@@ -24,11 +26,16 @@ impl HubSettings {
     }
 
     pub fn load() -> HubSettings {
-        let path = Self::path();
-        let Ok(text) = fs::read_to_string(path) else {
-            return HubSettings::default();
-        };
-        serde_json::from_str(&text).unwrap_or_default()
+        Self::try_load().unwrap_or_default()
+    }
+
+    pub fn try_load() -> Result<HubSettings, String> {
+        match fs::read_to_string(Self::path()) {
+            Ok(text) => serde_json::from_str(&text)
+                .map_err(|e| format!("Could not read Hub settings: {e}")),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(e) => Err(e.to_string()),
+        }
     }
 
     pub fn save(&self) -> Result<(), String> {
@@ -59,6 +66,9 @@ pub fn default_installs_root() -> PathBuf {
 /// Older builds stored settings under %LOCALAPPDATA% while installs used the same tree.
 /// Newer builds use %APPDATA%\\MipsyncEngine for both.
 pub fn migrate_legacy_storage(settings: &mut HubSettings) -> Result<(), String> {
+    if settings.legacy_storage_migrated {
+        return Ok(());
+    }
     let config_dir = Registry::config_dir();
     let _ = ensure_dir(&config_dir);
 
@@ -90,13 +100,13 @@ pub fn migrate_legacy_storage(settings: &mut HubSettings) -> Result<(), String> 
                             Some(canonical_installs.to_string_lossy().into_owned());
                     }
                     merge_install_dirs(&legacy_installs, &canonical_installs)?;
-                    settings.save()?;
                 }
             }
         }
     }
 
-    Ok(())
+    settings.legacy_storage_migrated = true;
+    settings.save()
 }
 
 fn merge_install_dirs(from: &Path, to: &Path) -> Result<(), String> {

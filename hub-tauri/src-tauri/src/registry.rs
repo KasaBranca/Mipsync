@@ -37,21 +37,31 @@ impl Registry {
     }
 
     pub fn load() -> Result<Vec<ProjectInfo>, String> {
+        let (projects, before) = Self::read(false)?;
+        if projects.len() != before {
+            let _ = Self::save(&projects);
+        }
+        Ok(projects)
+    }
+
+    pub fn load_for_cleanup() -> Result<Vec<ProjectInfo>, String> {
+        Self::read(true).map(|(projects, _)| projects)
+    }
+
+    fn read(require_valid_registry: bool) -> Result<(Vec<ProjectInfo>, usize), String> {
         let path = Self::path();
-        if !path.is_file() {
-            return Ok(Vec::new());
-        }
-        let text = fs::read_to_string(&path).map_err(|e| e.to_string())?;
-        let file: HubFile = serde_json::from_str(&text).unwrap_or(HubFile {
-            version: 1,
-            projects: Vec::new(),
-        });
+        let text = match fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((Vec::new(), 0)),
+            Err(e) => return Err(e.to_string()),
+        };
+        let file: HubFile = match serde_json::from_str(&text) {
+            Ok(file) => file,
+            Err(e) if require_valid_registry => return Err(format!("Could not read the project list: {e}")),
+            Err(_) => return Ok((Vec::new(), 0)),
+        };
         let before = file.projects.len();
-        let deduped = dedupe_projects(file.projects);
-        if deduped.len() != before {
-            let _ = Self::save(&deduped);
-        }
-        Ok(deduped)
+        Ok((dedupe_projects(file.projects), before))
     }
 
     pub fn save(projects: &[ProjectInfo]) -> Result<(), String> {

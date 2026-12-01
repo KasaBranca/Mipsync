@@ -11,6 +11,7 @@ mod version;
 use project::ProjectInfo;
 use registry::Registry;
 use serde::Serialize;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -142,6 +143,8 @@ struct InstallsState {
     installs_root: String,
     active_version: Option<String>,
     installed: Vec<installer::InstalledEditor>,
+    kept_editor_versions: Vec<String>,
+    rollback_version: Option<String>,
     psn00bsdk_dir: Option<String>,
     openbios_path: Option<String>,
 }
@@ -150,45 +153,45 @@ fn semver_is_less(current: &str, latest: &str) -> bool {
     version::is_less(current, latest)
 }
 
-fn reconcile_active_editor(settings: &mut settings::HubSettings) -> Result<(), String> {
-    let installed = installer::list_installed(settings)?;
-    if installed.is_empty() {
-        return Ok(());
+fn load_editor_installs() -> Result<(settings::HubSettings, Vec<installer::InstalledEditor>), String> {
+    let mut settings = settings::HubSettings::try_load()?;
+    settings::migrate_legacy_storage(&mut settings)?;
+    let installed = installer::list_installed(&settings)?;
+    let active = settings.active_version.as_deref()
+        .and_then(installer::canonical_editor_version)
+        .filter(|active| installed.iter().any(|e| e.version == *active && e.engine_exe.is_some()))
+        .or_else(|| {
+            installed.iter().find(|e| e.engine_exe.is_some()).map(|e| e.version.clone())
+        });
+    if settings.active_version != active {
+        settings.active_version = active;
+        settings.save()?;
     }
+    Ok((settings, installed))
+}
 
-    let active_ok = settings
-        .active_version
-        .as_ref()
-        .is_some_and(|active| installed.iter().any(|e| installer::versions_equal(&e.version, active)));
-
-    if active_ok {
-        if let Some(active) = settings.active_version.clone() {
-            settings.active_version = installer::canonical_editor_version(&active);
-            settings.save()?;
-        }
-        return Ok(());
-    }
-
-    let mut best = &installed[0];
-    for entry in &installed[1..] {
-        if semver_is_less(&best.version, &entry.version) {
-            best = entry;
-        }
-    }
-    settings.active_version = Some(best.version.clone());
-    settings.save()
+fn rollback_editor<'a>(
+    active: Option<&str>,
+    installed: &'a [installer::InstalledEditor],
+) -> Option<&'a str> {
+    let active = active?;
+    installed.iter().find(|e| {
+        e.engine_exe.is_some()
+            && !version::is_prerelease(&e.version)
+            && semver_is_less(&e.version, active)
+    }).map(|e| e.version.as_str())
 }
 
 fn load_installs_state() -> Result<InstallsState, String> {
-    let mut settings = settings::HubSettings::load();
-    settings::migrate_legacy_storage(&mut settings)?;
-    reconcile_active_editor(&mut settings)?;
-    let installed = installer::list_installed(&settings)?;
+    let (settings, installed) = load_editor_installs()?;
+    let rollback_version = rollback_editor(settings.active_version.as_deref(), &installed).map(str::to_owned);
     Ok(InstallsState {
         hub_version: format!("v{}", env!("MIPSYNC_RELEASE_VERSION")),
         installs_root: settings.installs_root_dir().to_string_lossy().into_owned(),
         active_version: settings.active_version,
         installed,
+        kept_editor_versions: settings.kept_editor_versions,
+        rollback_version,
         psn00bsdk_dir: settings.psn00bsdk_dir.clone(),
         openbios_path: settings.openbios_path.clone(),
     })
@@ -279,24 +282,6 @@ fn find_active_engine_exe(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     find_engine_exe(app)
 }
 
-fn find_engine_for_project(app: &tauri::AppHandle, info: &ProjectInfo) -> Result<PathBuf, String> {
-    let settings = settings::HubSettings::load();
-    let installed = installer::list_installed(&settings)?;
-    if let Some(p) = installed
-        .iter()
-        .find(|e| installer::versions_equal(&e.version, &info.engine_version))
-        .and_then(|e| e.engine_exe.as_ref())
-    {
-        let exe = PathBuf::from(p);
-        if exe.is_file() {
-            return Ok(exe);
-        }
-    }
-
-    // Fallback: active editor (if any), then dev/sibling engine.
-    find_active_engine_exe(app)
-}
-
 fn find_hub_updater_exe(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     if let Ok(exe) = std::env::current_exe() {
         let dir = exe.parent().unwrap_or(Path::new("."));
@@ -371,9 +356,36 @@ fn set_project_engine_version(path: String, engine_version: String) -> Result<Pr
     Ok(to_entry(&info))
 }
 
+#[derive(Serialize)]
+#[serde(tag = "status", rename_all = "camelCase", rename_all_fields = "camelCase")]
+enum OpenProjectResult {
+    Opened,
+    MissingEditor { version: String, local_editor_available: bool },
+}
+
 #[tauri::command]
-fn open_project(app: tauri::AppHandle, path: String) -> Result<(), String> {
+fn open_project(
+    app: tauri::AppHandle,
+    path: String,
+    use_local_editor: bool,
+) -> Result<OpenProjectResult, String> {
     let mut info = project::load_from_dir(&path)?;
+    let (hub_settings, installed) = load_editor_installs()?;
+    let engine = if use_local_editor {
+        find_engine_exe(&app)?
+    } else if let Some(engine) = installed.into_iter()
+        .find(|e| installer::versions_equal(&e.version, &info.engine_version))
+        .and_then(|e| e.engine_exe)
+        .map(PathBuf::from)
+        .filter(|p| p.is_file())
+    {
+        engine
+    } else {
+        return Ok(OpenProjectResult::MissingEditor {
+            version: info.engine_version,
+            local_editor_available: find_engine_exe(&app).is_ok(),
+        });
+    };
     info.last_opened = now_unix();
     project::save_to_dir(&info)?;
 
@@ -381,10 +393,8 @@ fn open_project(app: tauri::AppHandle, path: String) -> Result<(), String> {
     registry::add_or_update(&mut list, &info);
     Registry::save(&list)?;
 
-    let engine = find_engine_for_project(&app, &info)?;
     let mut cmd = Command::new(&engine);
     // If Hub-managed PSn00bSDK is installed, pass it to the editor build pipeline.
-    let hub_settings = settings::HubSettings::load();
     if let Some(sdk) = hub_settings.psn00bsdk_dir {
         cmd.env("PSN00BSDK", sdk);
     }
@@ -398,7 +408,69 @@ fn open_project(app: tauri::AppHandle, path: String) -> Result<(), String> {
         .map_err(|e| format!("Failed to start engine: {e}"))?;
 
     drop(status);
-    Ok(())
+    Ok(OpenProjectResult::Opened)
+}
+
+/// Opens a registered project's folder outside the Hub.
+/// `action`: "explorer" (file manager) or "terminal" (shell in the folder).
+#[tauri::command]
+fn reveal_project(path: String, action: String) -> Result<(), String> {
+    let dir = PathBuf::from(&path);
+    if !dir.is_dir() {
+        return Err(format!("Project folder not found: {path}"));
+    }
+    match action.as_str() {
+        "explorer" => {
+            #[cfg(windows)]
+            {
+                // explorer.exe exits with 1 even on success; only spawn errors matter.
+                Command::new("explorer")
+                    .arg(&dir)
+                    .spawn()
+                    .map(|_| ())
+                    .map_err(|e| format!("Could not open Explorer: {e}"))
+            }
+            #[cfg(target_os = "macos")]
+            {
+                Command::new("open").arg(&dir).spawn().map(|_| ())
+                    .map_err(|e| format!("Could not open Finder: {e}"))
+            }
+            #[cfg(all(unix, not(target_os = "macos")))]
+            {
+                Command::new("xdg-open").arg(&dir).spawn().map(|_| ())
+                    .map_err(|e| format!("Could not open the file manager: {e}"))
+            }
+        }
+        "terminal" => {
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
+                // Prefer Windows Terminal; fall back to a PowerShell console.
+                if Command::new("wt.exe").arg("-d").arg(&dir).spawn().is_ok() {
+                    return Ok(());
+                }
+                Command::new("powershell.exe")
+                    .arg("-NoExit")
+                    .current_dir(&dir)
+                    .creation_flags(CREATE_NEW_CONSOLE)
+                    .spawn()
+                    .map(|_| ())
+                    .map_err(|e| format!("Could not open a terminal: {e}"))
+            }
+            #[cfg(target_os = "macos")]
+            {
+                Command::new("open").args(["-a", "Terminal"]).arg(&dir).spawn().map(|_| ())
+                    .map_err(|e| format!("Could not open Terminal: {e}"))
+            }
+            #[cfg(all(unix, not(target_os = "macos")))]
+            {
+                Command::new("x-terminal-emulator").current_dir(&dir).spawn().map(|_| ())
+                    .map_err(|e| format!("Could not open a terminal: {e}"))
+            }
+        }
+        other => Err(format!("Unknown reveal action: {other}")),
+    }
 }
 
 #[tauri::command]
@@ -436,60 +508,128 @@ fn get_installs_state() -> Result<InstallsState, String> {
 
 #[tauri::command]
 fn set_active_editor(version: Option<String>) -> Result<InstallsState, String> {
-    let mut s = settings::HubSettings::load();
-    s.active_version = version
-        .as_deref()
-        .and_then(installer::canonical_editor_version);
-    s.save()?;
+    let (mut settings, installed) = load_editor_installs()?;
+    settings.active_version = version.map(|requested| {
+        installed.into_iter()
+            .find(|e| e.engine_exe.is_some() && installer::versions_equal(&e.version, &requested))
+            .map(|e| e.version)
+            .ok_or_else(|| format!("Editor {requested} is not installed"))
+    }).transpose()?;
+    settings.save()?;
     load_installs_state()
 }
 
 #[tauri::command]
-fn install_editor_release(version: String) -> Result<InstallsState, String> {
-    let settings = settings::HubSettings::load();
-    let m = manifest::fetch_latest()?;
-    let releases = m.editor.releases.into_vec();
-    let entry = releases
-        .iter()
-        .find(|r| installer::versions_equal(&r.version, &version))
-        .ok_or_else(|| "release not found in manifest".to_string())?;
-    let canonical = installer::canonical_editor_version(&entry.version)
-        .ok_or_else(|| "invalid editor version in manifest".to_string())?;
-    installer::install_from_url(&settings, &canonical, &entry.download_url)?;
+fn install_editor_release(version: String, make_active: bool) -> Result<InstallsState, String> {
+    let (mut settings, installed) = load_editor_installs()?;
+    let canonical = installer::canonical_editor_version(&version).ok_or("Invalid editor version")?;
+    if !installed.iter().any(|e| e.version == canonical && e.engine_exe.is_some()) {
+        let entry = manifest::fetch_latest()?.editor.releases.into_vec().into_iter()
+            .find(|r| version::is_editor_release(&r.version) && installer::versions_equal(&r.version, &canonical))
+            .ok_or_else(|| format!("Editor {canonical} is unavailable in the release feed"))?;
+        installer::install_from_url(&settings, &canonical, &entry.download_url)?;
+    }
+    if make_active || settings.active_version.is_none() {
+        settings.active_version = Some(canonical);
+        settings.save()?;
+    }
+    load_installs_state()
+}
 
-    let mut s = settings::HubSettings::load();
-    s.active_version = Some(canonical);
-    s.save()?;
+fn protected_editor_versions(
+    settings: &settings::HubSettings,
+    installed: &[installer::InstalledEditor],
+) -> Result<BTreeMap<String, String>, String> {
+    let mut protected = BTreeMap::new();
+    if let Some(active) = &settings.active_version {
+        protected.insert(active.clone(), "it is the active editor".into());
+    }
+    if let Some(rollback) = rollback_editor(settings.active_version.as_deref(), installed) {
+        protected.insert(rollback.into(), "it is kept for rollback".into());
+    }
+    for kept in &settings.kept_editor_versions {
+        if let Some(version) = installer::canonical_editor_version(kept) {
+            protected.entry(version).or_insert_with(|| "you marked it to keep".into());
+        }
+    }
+    for registered in Registry::load_for_cleanup()? {
+        let project = project::load_from_dir(&registered.path).unwrap_or(registered);
+        if let Some(version) = installer::canonical_editor_version(&project.engine_version) {
+            protected.entry(version).or_insert_with(|| format!("'{}' uses it", project.name));
+        }
+    }
+    Ok(protected)
+}
 
+#[tauri::command]
+fn set_editor_kept(version: String, keep: bool) -> Result<InstallsState, String> {
+    let (mut settings, installed) = load_editor_installs()?;
+    let version = installed.into_iter()
+        .find(|e| installer::versions_equal(&e.version, &version))
+        .map(|e| e.version)
+        .ok_or("Editor is not installed")?;
+    settings.kept_editor_versions.retain(|v| !installer::versions_equal(v, &version));
+    if keep {
+        settings.kept_editor_versions.push(version);
+    }
+    settings.save()?;
     load_installs_state()
 }
 
 #[tauri::command]
 fn uninstall_editor_release(version: String) -> Result<InstallsState, String> {
-    let mut settings = settings::HubSettings::load();
-    let installs_root = settings.installs_root_dir();
-    if installs_root.is_dir() {
-        for entry in std::fs::read_dir(&installs_root).map_err(|e| e.to_string())? {
-            let entry = entry.map_err(|e| e.to_string())?;
-            let folder_name = entry.file_name().to_string_lossy().into_owned();
-            if entry.file_type().map_err(|e| e.to_string())?.is_dir()
-                && installer::versions_equal(&folder_name, &version)
-            {
-                std::fs::remove_dir_all(entry.path()).map_err(|e| e.to_string())?;
-            }
+    let (mut settings, _) = load_editor_installs()?;
+    let version = installer::canonical_editor_version(&version).ok_or("Invalid editor version")?;
+    installer::uninstall_version(&settings, &version)?;
+    if settings.kept_editor_versions.iter().any(|v| installer::versions_equal(v, &version)) {
+        settings.kept_editor_versions.retain(|v| !installer::versions_equal(v, &version));
+        settings.save()?;
+    }
+    load_installs_state()
+}
+
+#[derive(Serialize)]
+struct EditorCleanupCandidate {
+    version: String,
+    bytes: u64,
+}
+
+#[tauri::command]
+fn get_editor_cleanup_candidates() -> Result<Vec<EditorCleanupCandidate>, String> {
+    let (settings, installed) = load_editor_installs()?;
+    let protected = protected_editor_versions(&settings, &installed)?;
+    installed.into_iter().filter(|e| !protected.contains_key(&e.version))
+        .map(|e| {
+            let bytes = installer::installed_version_bytes(&settings, &e.version)?;
+            Ok(EditorCleanupCandidate { version: e.version, bytes })
+        }).collect()
+}
+
+#[derive(Serialize)]
+struct EditorCleanupResult {
+    removed: Vec<String>,
+    failures: Vec<String>,
+    installs: InstallsState,
+}
+
+#[tauri::command]
+fn cleanup_editor_installs(versions: Vec<String>) -> Result<EditorCleanupResult, String> {
+    let (settings, installed) = load_editor_installs()?;
+    let protected = protected_editor_versions(&settings, &installed)?;
+    let mut removed = Vec::new();
+    let mut failures = Vec::new();
+    for editor in installed.into_iter().filter(|e| versions.contains(&e.version)) {
+        let version = editor.version;
+        if let Some(reason) = protected.get(&version) {
+            failures.push(format!("Kept {version} because {reason}."));
+            continue;
+        }
+        match installer::uninstall_version(&settings, &version) {
+            Ok(()) => removed.push(version),
+            Err(e) => failures.push(format!("Could not uninstall {version}. {e}")),
         }
     }
-
-    if settings
-        .active_version
-        .as_deref()
-        .is_some_and(|active| installer::versions_equal(active, &version))
-    {
-        settings.active_version = None;
-    }
-    settings.save()?;
-
-    load_installs_state()
+    Ok(EditorCleanupResult { removed, failures, installs: load_installs_state()? })
 }
 
 #[tauri::command]
@@ -570,15 +710,7 @@ fn check_hub_update() -> Result<HubUpdateInfo, String> {
     let m = manifest::fetch_latest()?;
     let latest_version = m.hub.version.clone();
 
-    let settings = settings::HubSettings::load();
-    let installed_hub = settings.installed_hub_version.unwrap_or_default();
-
-    let mut is_update_available = semver_is_less(&current, &latest_version);
-    if is_update_available && !installed_hub.is_empty() {
-        if !semver_is_less(&installed_hub, &latest_version) {
-            is_update_available = false;
-        }
-    }
+    let is_update_available = semver_is_less(&current, &latest_version);
 
     Ok(HubUpdateInfo {
         current_version,
@@ -591,34 +723,10 @@ fn check_hub_update() -> Result<HubUpdateInfo, String> {
 
 #[tauri::command]
 fn update_hub(app: tauri::AppHandle) -> Result<(), String> {
-    let m = manifest::fetch_latest()?;
-
-    // 1. Auto-update editor and set active
-    let releases = m.editor.releases.clone().into_vec();
-    if let Some(latest_editor) = releases.first() {
-        let settings = settings::HubSettings::load();
-        let installed = installer::list_installed(&settings)?;
-        let already_installed = installed
-            .iter()
-            .any(|e| installer::versions_equal(&e.version, &latest_editor.version));
-        if !already_installed {
-            // Note: ignore error or let it fail if needed. Let's fail if download fails.
-            installer::install_from_url(&settings, &latest_editor.version, &latest_editor.download_url)?;
-        }
-
-        let mut s = settings::HubSettings::load();
-        s.active_version = installer::canonical_editor_version(&latest_editor.version);
-        let _ = s.save();
-    }
-
-    // 2. Mark hub version as updated in settings to prevent infinite update loop
-    {
-        let mut s = settings::HubSettings::load();
-        s.installed_hub_version = Some(m.hub.version.clone());
-        let _ = s.save();
-    }
-
     let info = check_hub_update()?;
+    if !info.is_update_available {
+        return Err("The Hub is already up to date".into());
+    }
     let url = info
         .download_url
         .ok_or_else(|| "no hub update asset in latest release".to_string())?;
@@ -713,10 +821,14 @@ pub fn run() {
             remove_project,
             set_project_engine_version,
             open_project,
+            reveal_project,
             list_editor_releases,
             get_installs_state,
             install_editor_release,
             uninstall_editor_release,
+            set_editor_kept,
+            get_editor_cleanup_candidates,
+            cleanup_editor_installs,
             set_active_editor,
             launch_editor,
             get_ps1_toolchain_state,
