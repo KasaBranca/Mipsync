@@ -2422,6 +2422,7 @@ static const ps1_static_topology_cache* static_topology_cache_for(
 }
 
 static inline void apply_vertex_tint(uint16_t tint, uint8_t* r, uint8_t* g, uint8_t* b) {
+    tint &= 0x7fffu;
     if (!tint)
         return;
     *r = clamp_u8((*r * (tint >> 10) + 8) >> 4);
