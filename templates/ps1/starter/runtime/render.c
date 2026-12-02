@@ -227,6 +227,14 @@ static int floor_surface_otz(const ps1_entity* ent, const ps1_mesh_tri* triangle
     return farthest_otz > current_otz ? farthest_otz : current_otz;
 }
 
+/* Generated scenes with immutable names can opt out after confirming that
+ * none contain the case-insensitive costume-shell labels below. Authored
+ * MeshRenderer.ps1DepthBias remains active in either mode. */
+#ifndef PS1_RENDER_NAMED_SHELL_OT_BIAS
+#define PS1_RENDER_NAMED_SHELL_OT_BIAS 1
+#endif
+
+#if PS1_RENDER_NAMED_SHELL_OT_BIAS
 static int ascii_contains_folded(const char* text, const char* needle) {
     int i;
     if (!text || !needle || !needle[0])
@@ -278,13 +286,18 @@ static int character_shell_ot_bias(const ps1_entity* ent) {
     }
     return cached_bias[slot];
 }
+#endif
 
 /* Ordering-table offset for a whole entity, in OT slots (negative = nearer).
  * Combines the costume-shell tie-break with MeshRenderer.ps1DepthBias, which
  * lets authors push roads/ground or wheels inside arches behind the actors
  * that stand on or wrap around them. */
 static int entity_ot_offset(const ps1_entity* ent) {
-    return (ent ? ent->depth_bias_ot : 0) - character_shell_ot_bias(ent) * 2;
+    int offset = ent ? ent->depth_bias_ot : 0;
+#if PS1_RENDER_NAMED_SHELL_OT_BIAS
+    offset -= character_shell_ot_bias(ent) * 2;
+#endif
+    return offset;
 }
 
 static int offset_otz(int otz, int offset) {
