@@ -1,0 +1,105 @@
+{
+  "groups": [
+    {
+      "layers": [
+        {
+          "image-name": "layer-0.svg",
+          "name": "Yellow",
+          "glass": true,
+          "position": {
+            "scale": 1,
+            "translation-in-points": [
+              0,
+              0
+            ]
+          }
+        },
+        {
+          "image-name": "layer-1.svg",
+          "name": "Red",
+          "glass": true,
+          "position": {
+            "scale": 1,
+            "translation-in-points": [
+              0,
+              0
+            ]
+          }
+        },
+        {
+          "image-name": "layer-2.svg",
+          "name": "Teal",
+          "glass": true,
+          "position": {
+            "scale": 1,
+            "translation-in-points": [
+              0,
+              0
+            ]
+          }
+        },
+        {
+          "image-name": "layer-3.svg",
+          "name": "Blue",
+          "glass": true,
+          "position": {
+            "scale": 1,
+            "translation-in-points": [
+              0,
+              0
+            ]
+          }
+        }
+      ],
+      "name": "Foreground",
+      "specular": true,
+      "shadow": {
+        "kind": "layer-color",
+        "opacity": 0.6
+      },
+      "blur-material": null,
+      "translucency": {
+        "enabled": true,
+        "value": 0.45
+      },
+      "position": {
+        "scale": 1.18,
+        "translation-in-points": [
+          0,
+          0
+        ]
+      },
+      "lighting": "individual"
+    }
+  ],
+  "supported-platforms": {
+    "squares": "shared",
+    "circles": [
+      "watchOS"
+    ]
+  },
+  "fill-specializations": [
+    {
+      "appearance": "dark",
+      "value": {
+        "solid": "srgb:0.00000,0.00000,0.00000,1.00000"
+      }
+    }
+  ],
+  "fill": {
+    "linear-gradient": [
+      "srgb:0.01961,0.01961,0.02745,1.00000",
+      "srgb:0.13725,0.13725,0.16863,1.00000"
+    ],
+    "orientation": {
+      "start": {
+        "x": 0.5,
+        "y": 1
+      },
+      "stop": {
+        "x": 0.5,
+        "y": 0
+      }
+    }
+  }
+}
