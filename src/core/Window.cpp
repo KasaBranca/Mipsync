@@ -93,7 +93,13 @@ void Window::Init(const WindowProps& props) {
     #endif
 
     if (props.maximized) {
+#ifdef __APPLE__
+        // macOS zoom depends on earlier windows (the boot splash) and leaves
+        // odd sizes; Init fills the work area instead, before showing.
+        glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+#else
         glfwWindowHint(GLFW_MAXIMIZED, GLFW_TRUE);
+#endif
     }
 
     MIPSYNC_INFO("Creating window: {0} ({1}x{2})", m_Data.title, m_Data.width, m_Data.height);
@@ -103,6 +109,18 @@ void Window::Init(const WindowProps& props) {
         MIPSYNC_FATAL("Failed to create GLFW window!");
         return;
     }
+
+#ifdef __APPLE__
+    if (props.maximized) {
+        int x = 0, y = 0, w = 0, h = 0, left = 0, top = 0, right = 0, bottom = 0;
+        glfwGetMonitorWorkarea(glfwGetPrimaryMonitor(), &x, &y, &w, &h);
+        glfwGetWindowFrameSize(m_Window, &left, &top, &right, &bottom);
+        glfwSetWindowPos(m_Window, x + left, y + top);
+        glfwSetWindowSize(m_Window, w - left - right, h - top - bottom);
+        glfwShowWindow(m_Window);
+        glfwWindowHint(GLFW_VISIBLE, GLFW_TRUE);
+    }
+#endif
 
     glfwMakeContextCurrent(m_Window);
     glfwSetWindowUserPointer(m_Window, &m_Data);
