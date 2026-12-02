@@ -3863,20 +3863,42 @@ void EditorApp::DrawMenuBarPlayButton() {
         ImDrawList* draw = ImGui::GetWindowDrawList();
         const ImVec2 visualMin = pos;
         const ImVec2 max(pos.x + buttonWidth, pos.y + toolbar.ItemHeight());
-        ImVec4 face = active ? UiTokens::Brand : UiTokens::BgSecondary;
-        if (held)
-            face = active ? UiTokens::BrandPressed : UiTokens::BgPressed;
-        else if (hovered)
-            face = active ? UiTokens::BrandHover : UiTokens::BgTertiary;
+        // Raised transport from the 1.0.0f1 release: green while active, red Stop.
+        ImVec4 face = active ? UiTokens::Success : UiTokens::BgTertiary;
+        if (icon == TransportIcon::PlayStop && m_IsPlaying)
+            face = UiTokens::Danger;
+        if (!enabled)
+            face = UiTokens::BgPressed;
+        else if (held)
+            face = UiTokens::BgPressed;
+        else if (hovered && !active)
+            face = UiTokens::BgHover;
         toolbar.CapsuleFace(face, static_cast<int>(icon), 3, 0.0f);
         const ImU32 iconColor = ImGui::ColorConvertFloat4ToU32(
-            active ? UiTokens::TextOnBrand : enabled ? UiTokens::Icon : UiTokens::IconTertiary);
+            enabled ? UiTokens::Icon : UiTokens::IconSecondary);
         const ImVec2 center((visualMin.x + max.x) * 0.5f,
                             (visualMin.y + max.y) * 0.5f);
-        const EditorIcon glyph = icon == TransportIcon::PlayStop
-            ? (m_IsPlaying ? EditorIcon::Stop : EditorIcon::Play)
-            : icon == TransportIcon::Pause ? EditorIcon::Pause : EditorIcon::Step;
-        DrawEditorIcon(draw, glyph, center, 16.0f, iconColor);
+        if (icon == TransportIcon::PlayStop) {
+            if (m_IsPlaying) {
+                draw->AddRectFilled(ImVec2(center.x - 3.0f, center.y - 3.0f),
+                                    ImVec2(center.x + 3.0f, center.y + 3.0f), iconColor);
+            } else {
+                draw->AddTriangleFilled(ImVec2(center.x - 3.5f, center.y - 5.0f),
+                                        ImVec2(center.x - 3.5f, center.y + 5.0f),
+                                        ImVec2(center.x + 4.5f, center.y), iconColor);
+            }
+        } else if (icon == TransportIcon::Pause) {
+            draw->AddRectFilled(ImVec2(center.x - 4.0f, center.y - 5.0f),
+                                ImVec2(center.x - 2.0f, center.y + 5.0f), iconColor);
+            draw->AddRectFilled(ImVec2(center.x + 2.0f, center.y - 5.0f),
+                                ImVec2(center.x + 4.0f, center.y + 5.0f), iconColor);
+        } else {
+            draw->AddTriangleFilled(ImVec2(center.x - 5.0f, center.y - 4.0f),
+                                    ImVec2(center.x - 5.0f, center.y + 4.0f),
+                                    ImVec2(center.x + 1.0f, center.y), iconColor);
+            draw->AddRectFilled(ImVec2(center.x + 3.0f, center.y - 5.0f),
+                                ImVec2(center.x + 5.0f, center.y + 5.0f), iconColor);
+        }
         toolbar.Item(false);
         return pressed;
     };

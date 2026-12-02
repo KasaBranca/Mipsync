@@ -6,6 +6,7 @@
 // ─────────────────────────────────────────────────
 
 #include "EditorIconSet.h"
+#include "EditorSurface.h"
 #include "EditorTheme.h"
 #include "../animation/AnimationTypes.h"
 
@@ -80,7 +81,11 @@ inline bool IconButton(const char* id, EditorIcon icon, ImVec2 size, const char*
     if (!disabled && held) face = UiTokens::BgPressed;
     else if (!disabled && hovered && !active)
         face = danger ? UiTokens::WithAlpha(UiTokens::Danger, 0.18f) : UiTokens::BgHover;
-    if (face.w > 0.0f) dl->AddRectFilled(min, max, U32(face), EditorTheme::ShapeCornerSmall);
+    // Plated buttons read as pressable; ghost buttons stay flat until hovered.
+    if (face.w > 0.0f && plate)
+        EditorSurface::DrawRaisedFace(dl, min, max, U32(face), EditorTheme::ShapeCornerSmall, 0, 0, held && !disabled);
+    else if (face.w > 0.0f)
+        dl->AddRectFilled(min, max, U32(face), EditorTheme::ShapeCornerSmall);
     const ImVec4 fg = disabled ? UiTokens::TextDisabled
                     : danger   ? UiTokens::Hex(0xFF8A75)
                     : (hovered || active) ? UiTokens::Icon

@@ -16,7 +16,7 @@ mipsync_replace_control(
     "MipsyncEngine::EditorSurface::DrawRaisedFace(window->DrawList, bb.Min, bb.Max, col, style.FrameRounding, GetColorU32(ImGuiCol_Border), style.FrameBorderSize, held && hovered);")
 mipsync_replace_control(
     "RenderFrame(frame_bb.Min, frame_bb.Max, bg_col, true, style.FrameRounding);"
-    "MipsyncEngine::EditorSurface::DrawRaisedFace(window->DrawList, frame_bb.Min, frame_bb.Max, bg_col, style.FrameRounding, GetColorU32(ImGuiCol_Border), style.FrameBorderSize, held && hovered);")
+    "MipsyncEngine::EditorSurface::DrawFlatFace(window->DrawList, frame_bb.Min, frame_bb.Max, bg_col, style.FrameRounding, GetColorU32(ImGuiCol_Border), style.FrameBorderSize, held && hovered);")
 mipsync_replace_control(
     "RenderNavCursor(frame_bb, id, nav_render_cursor_flags);"
     "if (g.IO.ConfigFlags & (ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad))\n                RenderNavCursor(frame_bb, id, nav_render_cursor_flags);")

@@ -6,10 +6,9 @@
 
 namespace MipsyncEngine::EditorSurface {
 
-// Shared by native buttons, input frames, combos and custom editor surfaces
-// (patched into ImGui by cmake/ImGuiRaisedControls.cmake). Figma-style faces
-// are flat: one fill tone, no gradient or bevel; borders only when requested.
-inline void DrawRaisedFace(ImDrawList* draw, ImVec2 min, ImVec2 max, ImU32 color,
+// Flat face for surfaces that are not pressable controls, such as foldout
+// headers: one fill tone, no gradient or bevel; borders only when requested.
+inline void DrawFlatFace(ImDrawList* draw, ImVec2 min, ImVec2 max, ImU32 color,
                            float rounding, ImU32 border = 0, float borderSize = 0,
                            bool pressed = false, float scale = 1.0f,
                            ImDrawFlags corners = ImDrawFlags_RoundCornersAll) {
@@ -25,6 +24,63 @@ inline void DrawRaisedFace(ImDrawList* draw, ImVec2 min, ImVec2 max, ImU32 color
                       border, std::max(0.0f, rounding - half), corners, borderSize);
         draw->Flags = saved;
     }
+}
+
+// Pressable controls: buttons, dropdowns and transport/plate buttons (patched
+// into ImGui by cmake/ImGuiRaisedControls.cmake). Only the face is shaded;
+// labels, icons and hit rectangles stay untouched.
+inline void DrawRaisedFace(ImDrawList* draw, ImVec2 min, ImVec2 max, ImU32 color,
+                           float rounding, ImU32 border = 0, float borderSize = 0,
+                           bool pressed = false, float scale = 1.0f,
+                           ImDrawFlags corners = ImDrawFlags_RoundCornersAll) {
+    if (!draw || max.x <= min.x || max.y <= min.y) return;
+    const ImDrawListFlags saved = draw->Flags;
+    draw->Flags |= ImDrawListFlags_AntiAliasedLines;
+    draw->Flags &= ~ImDrawListFlags_AntiAliasedLinesUseTex;
+    draw->PushClipRect(min, max, true);
+    const float halfBorder = borderSize * 0.5f;
+    const ImVec2 faceMin(min.x + halfBorder, min.y + halfBorder);
+    const ImVec2 faceMax(max.x - halfBorder, max.y - halfBorder);
+    const float radius = std::max(0.0f, rounding - halfBorder);
+    const ImVec4 face = ImGui::ColorConvertU32ToFloat4(color);
+    auto shade = [&](float amount) {
+        return ImGui::ColorConvertFloat4ToU32(ImVec4(
+            std::clamp(face.x + amount, 0.0f, 1.0f),
+            std::clamp(face.y + amount, 0.0f, 1.0f),
+            std::clamp(face.z + amount, 0.0f, 1.0f), face.w));
+    };
+    const int start = draw->VtxBuffer.Size;
+    draw->AddRectFilled(faceMin, faceMax, color, radius, corners);
+    ImGui::ShadeVertsLinearColorGradientKeepAlpha(draw, start, draw->VtxBuffer.Size,
+        faceMin, ImVec2(faceMin.x, faceMax.y),
+        shade(pressed ? -0.025f : 0.065f), shade(pressed ? 0.015f : -0.045f));
+
+    // Continuous rounded contours fade into the sides. No offset rectangle or
+    // detached corner strokes: all light/shadow is clipped inside the face.
+    const float inset = std::max(0.75f, scale);
+    const ImVec2 innerMin(faceMin.x + inset, faceMin.y + inset);
+    const ImVec2 innerMax(faceMax.x - inset, faceMax.y - inset);
+    if (innerMax.x > innerMin.x && innerMax.y > innerMin.y) {
+        const float fadeHeight = std::max(1.0f, (faceMax.y - faceMin.y) * 0.35f);
+        auto rim = [&](bool top, ImU32 tint) {
+            const int rimStart = draw->VtxBuffer.Size;
+            draw->AddRect(innerMin, innerMax, tint, std::max(0.0f, radius - inset),
+                          corners, std::max(0.65f, scale));
+            for (int i = rimStart; i < draw->VtxBuffer.Size; ++i) {
+                auto& vertex = draw->VtxBuffer[i];
+                const float distance = top ? vertex.pos.y - innerMin.y : innerMax.y - vertex.pos.y;
+                const float opacity = (1.0f - std::clamp(distance / fadeHeight, 0.0f, 1.0f)) * face.w;
+                const ImU32 alpha = ImU32(((vertex.col >> IM_COL32_A_SHIFT) & 255u) * opacity);
+                vertex.col = (vertex.col & ~IM_COL32_A_MASK) | (alpha << IM_COL32_A_SHIFT);
+            }
+        };
+        rim(true, pressed ? IM_COL32(0, 0, 0, 45) : IM_COL32(255, 255, 255, 48));
+        rim(false, pressed ? IM_COL32(255, 255, 255, 20) : IM_COL32(0, 0, 0, 58));
+    }
+    if (borderSize > 0 && (border & IM_COL32_A_MASK))
+        draw->AddRect(faceMin, faceMax, border, radius, corners, borderSize);
+    draw->PopClipRect();
+    draw->Flags = saved;
 }
 
 /// Directional chevron used for tree disclosure and submenu marks.
