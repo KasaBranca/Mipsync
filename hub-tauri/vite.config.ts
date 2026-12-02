@@ -9,6 +9,8 @@ export default defineConfig({
   server: {
     port: 1420,
     strictPort: true,
+    // Fonts are shared with the editor.
+    fs: { allow: [".", "../resources/fonts"] },
     host: host || false,
     hmr: host
       ? { protocol: "ws", host, port: 1421 }
