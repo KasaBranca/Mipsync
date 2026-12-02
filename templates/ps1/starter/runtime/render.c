@@ -838,7 +838,7 @@ static uint8_t s_static_safe_clip_cache[PS1_STATIC_TRI_CACHE_TOTAL];
 typedef struct {
     uint32_t vertex_offset;
     uint16_t vertex_count, triangle_begin, triangle_end;
-    uint16_t center_alignment_padding;
+    uint16_t direct_indices; /* Reuses the padding before the GTE-aligned center. */
     SVECTOR center;
     uint16_t extent[3];
     int8_t plane_winding;
@@ -949,13 +949,18 @@ static const ps1_visibility_topology* visibility_topology_for(const ps1_mesh* me
         if(end>mesh->tri_count)end=mesh->tri_count;
         batch->triangle_begin=i*PS1_VISIBILITY_BATCH_TRIANGLES;batch->triangle_end=end;
         batch->vertex_offset=s_visibility_vertex_used;batch->vertex_count=0;
+        /* Validate immutable topology once while gathering position indices. */
+        batch->direct_indices = mesh->position_refs == 0;
         for(ti=batch->triangle_begin;ti<end;++ti) {
             const ps1_mesh_tri* face=&mesh->tris[ti];
             const uint16_t indices[3]={face->i0,face->i1,face->i2};
             unsigned corner;
             for(corner=0;corner<3;++corner) {
                 uint16_t p=indices[corner];
-                if(p>=mesh->vert_count)continue;
+                if (p >= mesh->vert_count) {
+                    batch->direct_indices = 0;
+                    continue;
+                }
                 if(mesh->position_refs && mesh->position_refs[p]<mesh->vert_count)p=mesh->position_refs[p];
                 if(s_visibility_vertex_stamp[p] != i + 1u) {
                     s_visibility_vertex_stamp[p] = i + 1u;
@@ -3218,11 +3223,14 @@ static void __attribute__((noinline)) cache_world_visibility(
                 s_static_vertex_flags[static_vertex_offset+s_visibility_vertices[batch->vertex_offset+v]] = PS1_STATIC_VERTEX_VISIBLE;
         }
     }
+    const uint16_t* position_refs = m->position_refs;
     uint16_t indices[3];
     unsigned pending = 0;
     for (vi = 0; vi < m->vert_count; ++vi) {
-        const uint16_t reference = m->position_refs ? m->position_refs[vi] : vi;
-        if (reference != vi && reference < m->vert_count) continue;
+        if (position_refs) {
+            const uint16_t reference = position_refs[vi];
+            if (reference != vi && reference < m->vert_count) continue;
+        }
         if (visibility && !(s_static_vertex_flags[static_vertex_offset + vi] & PS1_STATIC_VERTEX_VISIBLE)) continue;
         indices[pending++] = vi;
         if (pending == 3) {
@@ -3267,17 +3275,20 @@ static void __attribute__((noinline)) cache_world_visibility(
                             }
                             const unsigned begin=batch ? batch->triangle_begin : 0;
                             const unsigned end=batch ? batch->triangle_end : m->tri_count;
+                            const int direct_indices = batch && batch->direct_indices;
                         for (uint16_t ti = begin; ti < end; ++ti) {
                             const ps1_mesh_tri* face = &m->tris[ti];
-                            uint16_t p0, p1, p2;
-                            if (face->i0 >= m->vert_count || face->i1 >= m->vert_count || face->i2 >= m->vert_count)
-                                continue;
-                            p0 = m->position_refs ? m->position_refs[face->i0] : face->i0;
-                            p1 = m->position_refs ? m->position_refs[face->i1] : face->i1;
-                            p2 = m->position_refs ? m->position_refs[face->i2] : face->i2;
-                            if (p0 >= m->vert_count) p0 = face->i0;
-                            if (p1 >= m->vert_count) p1 = face->i1;
-                            if (p2 >= m->vert_count) p2 = face->i2;
+                            uint16_t p0 = face->i0, p1 = face->i1, p2 = face->i2;
+                            if (!direct_indices) {
+                                if (p0 >= m->vert_count || p1 >= m->vert_count || p2 >= m->vert_count)
+                                    continue;
+                                if (position_refs) {
+                                    const uint16_t r0 = position_refs[p0], r1 = position_refs[p1], r2 = position_refs[p2];
+                                    if (r0 < m->vert_count) p0 = r0;
+                                    if (r1 < m->vert_count) p1 = r1;
+                                    if (r2 < m->vert_count) p2 = r2;
+                                }
+                            }
                             if (s_static_outcode_cache[static_vertex_offset + p0] &
                                 s_static_outcode_cache[static_vertex_offset + p1] &
                                 s_static_outcode_cache[static_vertex_offset + p2])
