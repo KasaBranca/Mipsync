@@ -107,6 +107,24 @@ function preferredNewProjectLocation(defaultLocation: string): string {
   return readLastNewProjectLocation() || defaultLocation;
 }
 
+// Same artwork as resources/icons/ui in the editor.
+const ICONS = {
+  folder: ["M3 7a2 2 0 0 1 2-2h4.2l2 2.5H19a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"],
+  installs: ["M14.5 5.5l4 4", "M12.5 7.5l4 4-9 9-4-4z", "M13 4l2-1.5 6.5 6.5L20 11"],
+  learn: ["M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z", "M9.5 9.5a2.5 2.5 0 1 1 3.4 2.3c-.6.3-.9.7-.9 1.4v.3", "M12 16.8v.1"],
+  search: ["M16.5 10.5a6 6 0 1 1-12 0 6 6 0 0 1 12 0z", "M15 15l5 5"],
+  plus: ["M12 5v14M5 12h14"],
+  refresh: ["M4.5 12a7.5 7.5 0 1 0 2.2-5.3", "M4.5 4.5v3.8h3.8"],
+};
+
+function Icon({ name }: { name: keyof typeof ICONS }) {
+  return (
+    <svg className="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+      {ICONS[name].map((d) => <path key={d} d={d} />)}
+    </svg>
+  );
+}
+
 type SmoothSelectOption = {
   value: string;
   label: string;
@@ -640,12 +658,12 @@ export default function App() {
           </div>
         </div>
         <nav className="nav">
-          <span className={`nav-highlight ${tab}`} aria-hidden="true" />
           <button
             type="button"
             className={`nav-item ${tab === "projects" ? "active" : ""}`}
             onClick={() => setTab("projects")}
           >
+            <Icon name="folder" />
             Projects
           </button>
           <button
@@ -653,10 +671,12 @@ export default function App() {
             className={`nav-item ${tab === "installs" ? "active" : ""}`}
             onClick={() => setTab("installs")}
           >
+            <Icon name="installs" />
             Installs
             {(hasEditorUpdate || hasHubUpdate) && <span className="nav-badge" />}
           </button>
           <button type="button" className="nav-item" disabled>
+            <Icon name="learn" />
             Learn
           </button>
         </nav>
@@ -682,8 +702,7 @@ export default function App() {
           </button>
         </section>
         <div className="sidebar-footer">
-          Mipsync Hub
-          <br />
+          <span>Version</span>
           <span className="mono">{installs?.hubVersion ?? "—"}</span>
         </div>
       </aside>
@@ -695,7 +714,7 @@ export default function App() {
               <h1>Projects</h1>
               <div className="toolbar">
                 <div className="search">
-                  <span className="search-icon">⌕</span>
+                  <Icon name="search" />
                   <input
                     type="search"
                     placeholder="Search projects"
@@ -724,7 +743,8 @@ export default function App() {
                     setModal("new");
                   }}
                 >
-                  + New project
+                  <Icon name="plus" />
+                  New project
                 </button>
               </div>
             </header>
@@ -746,6 +766,11 @@ export default function App() {
                 </div>
               ) : (
                 <div className="project-grid">
+                  <div className="project-head" aria-hidden="true">
+                    <span>Name</span>
+                    <span>Editor</span>
+                    <span>Last opened</span>
+                  </div>
                   {filtered.map((p) => (
                     <article
                       key={p.path}
@@ -765,6 +790,8 @@ export default function App() {
                         }
                       }}
                     >
+                      <div className="project-tile"><Icon name="folder" /></div>
+                      <div className="project-info">
                       <div className="project-name">
                         {!p.valid && (
                           <span className="badge-warn" title="Missing folder">
@@ -775,7 +802,8 @@ export default function App() {
                           {p.name}
                         </span>
                       </div>
-                      <div className="project-path">{p.path}</div>
+                      <div className="project-path" title={p.path}>{p.path}</div>
+                      </div>
                       <div className="project-engine">
                         <SmoothSelect
                           className="select mono"
@@ -798,7 +826,7 @@ export default function App() {
                           label={`More actions for ${p.name}`}
                           items={[
                             {
-                              label: "Show in Explorer",
+                              label: navigator.platform.startsWith("Mac") ? "Show in Finder" : "Show in Explorer",
                               disabled: !p.valid,
                               onSelect: () => handleReveal(p.path, "explorer"),
                             },
@@ -845,6 +873,7 @@ export default function App() {
                     }
                   }}
                 >
+                  <Icon name="refresh" />
                   Refresh
                 </button>
               </div>
@@ -853,48 +882,117 @@ export default function App() {
             <section className="content">
               {updateToast}
 
-              <h2 className="section-title">Hub</h2>
-              <div className="install-grid">
-                <article className="install-row">
-                  <div className="install-title">
-                    <strong>Mipsync Hub</strong>
-                    {hasHubUpdate ? (
-                      <span className="badge-warn">update available</span>
-                    ) : hubUpdate ? (
-                      <span className="muted">up to date</span>
-                    ) : null}
+              <div className="install-info">
+                <div>
+                  <div className="muted">Installs folder</div>
+                  <div className="mono">{installs?.installsRoot ?? "—"}</div>
+                </div>
+                <div className="editor-update">
+                  <div>
+                    <div className="muted">Active editor</div>
+                    <div className="mono">{installs?.activeVersion ?? "—"}</div>
+                    {editorUpdate && <div className="hint">Latest stable: {editorUpdate.version}</div>}
                   </div>
-                  <div className="install-sub">
-                    <div className="muted">
-                      Installed:{" "}
-                      <span className="mono">{hubUpdate?.currentVersion ?? installs?.hubVersion ?? "—"}</span>
-                      {" · "}
-                      Latest:{" "}
-                      <span className="mono">{hubUpdate?.latestVersion ?? "—"}</span>
-                      {hubUpdate?.assetName ? (
-                        <>
-                          {" "}
-                          • <span className="mono">{hubUpdate.assetName}</span>
-                        </>
-                      ) : null}
-                    </div>
-                  </div>
-                  <div className="install-actions">
+                  {editorUpdate && (
                     <button
                       type="button"
                       className="btn btn-primary"
-                      disabled={
-                        !hubUpdate?.isUpdateAvailable ||
-                        updatingHub ||
-                        !hubUpdate.downloadUrl
-                      }
-                      onClick={handleHubUpdate}
+                      disabled={editorBusy}
+                      onClick={() => runEditorAction(
+                        () => installEditorRelease(editorUpdate.version, true),
+                        editorUpdate.version,
+                      )}
                     >
-                      {updatingHub ? "Updating…" : "Update Hub"}
+                      {versionsEqual(editorAction?.installing, editorUpdate.version)
+                        ? "Updating…"
+                        : installs?.activeVersion ? "Update Editor" : "Install Editor"}
                     </button>
-                  </div>
-                </article>
+                  )}
+                </div>
               </div>
+
+              <div className="install-section-header">
+                <h2 className="section-title">Installed</h2>
+                {!!installs?.installed.length && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    disabled={editorBusy}
+                    onClick={reviewEditorCleanup}
+                  >
+                    {cleanupBusy ? "Checking…" : "Clean up unused versions"}
+                  </button>
+                )}
+              </div>
+              {cleanupStatus && <p className="hint" role="status">{cleanupStatus}</p>}
+              {error && <p className="error install-error" role="alert">{error}</p>}
+              {installs?.installed?.length ? (
+                <div className="install-grid install-versions">
+                  {installs.installed.map((e) => {
+                    const active = versionsEqual(installs.activeVersion, e.version);
+                    const rollback = versionsEqual(installs.rollbackVersion, e.version);
+                    const kept = installs.keptEditorVersions.some((version) => versionsEqual(version, e.version));
+                    const usedByProject = projects.some((project) => versionsEqual(project.engineVersion, e.version));
+                    const retention = [
+                      active && "This is the active editor.",
+                      rollback && "This version is kept for rollback.",
+                      kept && "You marked this version to keep.",
+                      usedByProject && "A registered project uses this version.",
+                    ].filter(Boolean).join("\n");
+                    return (
+                      <article key={e.version} className="install-row">
+                        <div className="install-title">
+                          <strong>{e.version}</strong>
+                          {active && <span className="badge-active">ACTIVE</span>}
+                          {rollback && <span className="muted">Rollback</span>}
+                          {kept && <span className="muted">Kept</span>}
+                        </div>
+                        <div className="install-sub">
+                          <div className="mono ellipsis">
+                            {e.engineExe ? basename(e.engineExe) : "(missing exe)"}
+                          </div>
+                          <div className="muted mono ellipsis">{e.rootDir}</div>
+                        </div>
+                        <div className="install-actions">
+                          <button
+                            type="button"
+                            className="btn btn-secondary"
+                            disabled={editorBusy || active || !e.engineExe}
+                            onClick={() => runEditorAction(() => setActiveEditor(e.version))}
+                          >
+                            Set active
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-ghost"
+                            disabled={editorBusy}
+                            onClick={() => runEditorAction(() => setEditorKept(e.version, !kept))}
+                          >
+                            {kept ? "Stop keeping" : "Keep"}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-ghost"
+                            disabled={editorBusy}
+                            onClick={() => {
+                              const question = `Uninstall editor ${e.version}?`;
+                              if (!confirm(retention ? `${retention}\n\n${question}` : question)) return;
+                              void runEditorAction(() => uninstallEditorRelease(e.version));
+                            }}
+                          >
+                            Uninstall
+                          </button>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="empty">
+                  <strong>No installs</strong>
+                  <p>Install a version from Releases below.</p>
+                </div>
+              )}
 
               <h2 className="section-title">PS1 Toolchain</h2>
               <div className="install-grid">
@@ -1023,33 +1121,47 @@ export default function App() {
                 Build Settings → PS1 → BIOS override. The override takes priority over OpenBIOS.
               </div>
 
-              <div className="install-info">
-                <div>
-                  <div className="muted">Installs folder</div>
-                  <div className="mono">{installs?.installsRoot ?? "—"}</div>
-                </div>
-                <div className="editor-update">
-                  <div>
-                    <div className="muted">Active editor</div>
-                    <div className="mono">{installs?.activeVersion ?? "—"}</div>
-                    {editorUpdate && <div className="hint">Latest stable: {editorUpdate.version}</div>}
+              <h2 className="section-title">Hub</h2>
+              <div className="install-grid">
+                <article className="install-row">
+                  <div className="install-title">
+                    <strong>Mipsync Hub</strong>
+                    {hasHubUpdate ? (
+                      <span className="badge-warn">update available</span>
+                    ) : hubUpdate ? (
+                      <span className="muted">up to date</span>
+                    ) : null}
                   </div>
-                  {editorUpdate && (
+                  <div className="install-sub">
+                    <div className="muted">
+                      Installed:{" "}
+                      <span className="mono">{hubUpdate?.currentVersion ?? installs?.hubVersion ?? "—"}</span>
+                      {" · "}
+                      Latest:{" "}
+                      <span className="mono">{hubUpdate?.latestVersion ?? "—"}</span>
+                      {hubUpdate?.assetName ? (
+                        <>
+                          {" "}
+                          • <span className="mono">{hubUpdate.assetName}</span>
+                        </>
+                      ) : null}
+                    </div>
+                  </div>
+                  <div className="install-actions">
                     <button
                       type="button"
                       className="btn btn-primary"
-                      disabled={editorBusy}
-                      onClick={() => runEditorAction(
-                        () => installEditorRelease(editorUpdate.version, true),
-                        editorUpdate.version,
-                      )}
+                      disabled={
+                        !hubUpdate?.isUpdateAvailable ||
+                        updatingHub ||
+                        !hubUpdate.downloadUrl
+                      }
+                      onClick={handleHubUpdate}
                     >
-                      {versionsEqual(editorAction?.installing, editorUpdate.version)
-                        ? "Updating…"
-                        : installs?.activeVersion ? "Update Editor" : "Install Editor"}
+                      {updatingHub ? "Updating…" : "Update Hub"}
                     </button>
-                  )}
-                </div>
+                  </div>
+                </article>
               </div>
 
               <h2 className="section-title">Releases (GitHub)</h2>
@@ -1108,89 +1220,6 @@ export default function App() {
                     Publish a `manifest.json` to the latest Release
                     (latest/download/manifest.json), and include Windows editor zips.
                   </p>
-                </div>
-              )}
-
-              <div className="install-section-header">
-                <h2 className="section-title">Installed</h2>
-                {!!installs?.installed.length && (
-                  <button
-                    type="button"
-                    className="btn btn-secondary"
-                    disabled={editorBusy}
-                    onClick={reviewEditorCleanup}
-                  >
-                    {cleanupBusy ? "Checking…" : "Clean up unused versions"}
-                  </button>
-                )}
-              </div>
-              {cleanupStatus && <p className="hint" role="status">{cleanupStatus}</p>}
-              {error && <p className="error install-error" role="alert">{error}</p>}
-              {installs?.installed?.length ? (
-                <div className="install-grid install-versions">
-                  {installs.installed.map((e) => {
-                    const active = versionsEqual(installs.activeVersion, e.version);
-                    const rollback = versionsEqual(installs.rollbackVersion, e.version);
-                    const kept = installs.keptEditorVersions.some((version) => versionsEqual(version, e.version));
-                    const usedByProject = projects.some((project) => versionsEqual(project.engineVersion, e.version));
-                    const retention = [
-                      active && "This is the active editor.",
-                      rollback && "This version is kept for rollback.",
-                      kept && "You marked this version to keep.",
-                      usedByProject && "A registered project uses this version.",
-                    ].filter(Boolean).join("\n");
-                    return (
-                      <article key={e.version} className="install-row">
-                        <div className="install-title">
-                          <strong>{e.version}</strong>
-                          {active && <span className="badge-active">ACTIVE</span>}
-                          {rollback && <span className="muted">Rollback</span>}
-                          {kept && <span className="muted">Kept</span>}
-                        </div>
-                        <div className="install-sub">
-                          <div className="mono ellipsis">
-                            {e.engineExe ? basename(e.engineExe) : "(missing exe)"}
-                          </div>
-                          <div className="muted mono ellipsis">{e.rootDir}</div>
-                        </div>
-                        <div className="install-actions">
-                          <button
-                            type="button"
-                            className="btn btn-secondary"
-                            disabled={editorBusy || active || !e.engineExe}
-                            onClick={() => runEditorAction(() => setActiveEditor(e.version))}
-                          >
-                            Set active
-                          </button>
-                          <button
-                            type="button"
-                            className="btn btn-ghost"
-                            disabled={editorBusy}
-                            onClick={() => runEditorAction(() => setEditorKept(e.version, !kept))}
-                          >
-                            {kept ? "Stop keeping" : "Keep"}
-                          </button>
-                          <button
-                            type="button"
-                            className="btn btn-ghost"
-                            disabled={editorBusy}
-                            onClick={() => {
-                              const question = `Uninstall editor ${e.version}?`;
-                              if (!confirm(retention ? `${retention}\n\n${question}` : question)) return;
-                              void runEditorAction(() => uninstallEditorRelease(e.version));
-                            }}
-                          >
-                            Uninstall
-                          </button>
-                        </div>
-                      </article>
-                    );
-                  })}
-                </div>
-              ) : (
-                <div className="empty">
-                  <strong>No installs</strong>
-                  <p>Install a version from Releases above.</p>
                 </div>
               )}
             </section>
