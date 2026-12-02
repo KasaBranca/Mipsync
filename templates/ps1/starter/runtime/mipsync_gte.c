@@ -79,6 +79,14 @@ void mipsync_gte_init(void) {
 
 MATRIX* mipsync_gte_mul_matrix(const MATRIX* left, const MATRIX* right,
                                MATRIX* out) {
+    if (right->m[0][0] == ONE && right->m[1][1] == ONE && right->m[2][2] == ONE &&
+        !right->m[0][1] && !right->m[0][2] && !right->m[1][0] &&
+        !right->m[1][2] && !right->m[2][0] && !right->m[2][1]) {
+        /* Q12 multiplication by ONE preserves each coefficient exactly. */
+        *out = *left;
+        out->t[0] = out->t[1] = out->t[2] = 0;
+        return out;
+    }
     MATRIX result;
     int row, column;
     for (row = 0; row < 3; ++row) {
