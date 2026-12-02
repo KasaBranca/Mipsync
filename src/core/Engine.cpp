@@ -14,6 +14,7 @@
 #include "../bootstrap/AgentIntegration.h"
 #include "../assets/AssetManager.h"
 #include "RuntimePaths.h"
+#include "../ui/MuiScene.h"
 #include <glad/glad.h>
 #include <GLFW/glfw3.h>
 #include <thread>
@@ -464,6 +465,14 @@ void Engine::Update() {
     const bool animateCharacters = m_Editor && m_Editor->IsPlaying();
     m_Scene->SetAnimateCharacters(animateCharacters);
     m_MipsRuntime->ReloadChangedScripts(*m_Scene);
+    if (!IsPlayerMode() && m_Editor && !m_Editor->IsPlaying()) {
+        bool regenerated = false;
+        for (const auto& message : MuiScene::ReloadChanged(*m_Scene, [this] { m_Editor->RecordUndoSnapshot(); })) {
+            if (message.rfind("Regenerated", 0) == 0) { MIPSYNC_CONSOLE_INFO("[UI] {}", message); regenerated = true; }
+            else MIPSYNC_CONSOLE_WARN("[UI] {}", message);
+        }
+        if (regenerated) m_MipsRuntime->SyncEditSnapshot(*m_Scene);
+    }
 
     // Read pause state after shortcuts: a pause pressed this frame must also
     // freeze the animator this frame. Keep m_AnimateCharacters enabled so the

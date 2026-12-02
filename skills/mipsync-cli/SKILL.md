@@ -76,6 +76,13 @@ Do not invoke `ide.open` unless opening an external IDE is useful to the user's
 request. Do not use CLI commands to broaden a read-only inspection request into
 scene mutations.
 
+## Build game UI
+
+Write UI as a `.mui` file (one Canvas per file) instead of adding UI entities
+one by one: `ui reference`, write the file, `ui validate`, `ui apply`, then
+capture to check. Read [references/ui-markup.md](references/ui-markup.md)
+before writing UI.
+
 ## Work with Mips#
 
 Read [references/mips-sharp.md](references/mips-sharp.md) before writing or

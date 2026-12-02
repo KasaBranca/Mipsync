@@ -192,7 +192,9 @@ Discover `component.list`, `component.describe`, `language.reference` and
 and `language.validate` with all build modules and the scene binding count.
 Their verifier is shared with the PS1 exporter.
 
-Use `ui.rect`, `ui.text`, `ui.image`, `canvas.set`, `script.attach`,
+Write new screens as `.mui` files (see [ui-markup.md](ui-markup.md)); use
+`ui.rect`, `ui.text`, `ui.image` and `canvas.set` for single adjustments to
+hand-built UI. Use `script.attach`,
 `script.fields`, `script.reload`, `entity.order` and `entity.grid` for authoring.
 Each command's `describe` output lists its typed parameters. UI property names
 and defaults come from `component.describe` (for example RectTransform).

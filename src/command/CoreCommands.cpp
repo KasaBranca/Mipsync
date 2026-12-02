@@ -11,6 +11,7 @@
 #include "../mips/MipsSpec.h"
 #include "../mips/Parser.h"
 #include "../project/Project.h"
+#include "../ui/Mui.h"
 #include "EngineVersion.h"
 
 #include <filesystem>
@@ -575,6 +576,35 @@ void RegisterCoreCommands(CommandRegistry& commands, SymbolRegistry& symbols) {
     };
     for (auto descriptor : editorCommands) commands.Register(std::move(descriptor));
 
+    commands.Register({"ui.reference","Read the .mui UI markup reference.","Elements, attributes, defaults, layout rules and an example. "
+        "Write one <Canvas> per .mui file, check it with ui.validate, then ui.apply it in the Editor.",{},"ui_reference",
+        ExecutionMode::Local,{SideEffect::ReadOnly},{"mipsync ui reference --json"},
+        [](const CommandRequest&,CommandContext&){return CommandResult::Ok(Mui::Reference());}});
+    commands.Register({"ui.validate","Check a .mui UI file without an Editor.","Reports every syntax, attribute and layout problem with "
+        "line, column and suggestions. onClick targets are checked by ui.apply, which needs the scene.",
+        {Param("file",ValueType::Path,true,"Project-relative or absolute .mui file.")},"ui_validation",
+        ExecutionMode::Local,{SideEffect::ReadOnly},{"mipsync ui validate ui/Hud.mui --json"},
+        [](const CommandRequest& request,CommandContext& context){
+            const auto path=ResolvePath(request,context,request.arguments.at("file").get<std::string>());
+            std::ifstream file(path,std::ios::binary);
+            if(!file)return CommandResult::Fail("MIPSYNC_UI_FILE","Cannot read "+path.string());
+            std::ostringstream text; text<<file.rdbuf();
+            const auto document=Mui::Parse(text.str());
+            if(document.Ok())return CommandResult::Ok({{"valid",true},{"elements",document.ElementCount()}});
+            auto result=CommandResult::Fail("MIPSYNC_UI_SYNTAX",std::to_string(document.diagnostics.size())+" problem(s) in "+request.arguments.at("file").get<std::string>()+".");
+            for(const auto& item:document.diagnostics){
+                Diagnostic diagnostic;diagnostic.code="MIPSYNC_UI_SYNTAX";diagnostic.message=item.message;
+                diagnostic.location={{"file",request.arguments.at("file").get<std::string>()},{"line",item.line},{"column",item.column}};
+                for(const auto& suggestion:item.suggestions)diagnostic.suggestions.push_back(suggestion);
+                result.diagnostics.push_back(std::move(diagnostic));
+            }
+            return result;
+        }});
+    commands.Register({"ui.apply","Generate or update UI entities from a .mui file.","Validates the file and its onClick targets, then "
+        "replaces the UI it generated before, keeping entity IDs for unchanged element paths. Undoable. The Editor also "
+        "regenerates applied files automatically when they change on disk.",
+        {Param("file",ValueType::Path,true,"Project-relative .mui file.")},"ui_apply_result",ExecutionMode::Editor,
+        {SideEffect::EditorMutation},{"mipsync ui apply ui/Hud.mui --json"},ForwardEditor});
     commands.Register({"component.list","List supported components.","Includes dependencies and multiplicity.",{},"component_list",
         ExecutionMode::Local,{SideEffect::ReadOnly},{"mipsync component list --json"},
         [](const CommandRequest&,CommandContext&){return CommandResult::Ok({{"components",ComponentCatalog()}});}});

@@ -137,6 +137,8 @@ set(MIPSYNC_ENGINE_SOURCES
     ui/UICanvasLayout.cpp
     ui/UILayout.cpp
     ui/UIRenderer.cpp
+    ui/Mui.cpp
+    ui/MuiScene.cpp
 )
 
 add_executable(MipsyncEngine ${MIPSYNC_ENGINE_SOURCES})
@@ -162,6 +164,7 @@ set(MIPSYNC_COMMAND_SOURCES
     project/Project.cpp
     core/Log.cpp
     core/RuntimePaths.cpp
+    ui/Mui.cpp
 )
 
 add_executable(MipsyncCLI cli/main.cpp ${MIPSYNC_COMMAND_SOURCES})
@@ -191,6 +194,7 @@ target_link_libraries(MipsyncCLI PRIVATE
     MipsyncAssetFiles
     nlohmann_json::nlohmann_json
     spdlog::spdlog
+    glm::glm
 )
 if(WIN32)
     target_link_libraries(MipsyncCLI PRIVATE shell32)
@@ -219,6 +223,7 @@ target_link_libraries(MipsyncCommandTests PRIVATE
     MipsyncAssetFiles
     nlohmann_json::nlohmann_json
     spdlog::spdlog
+    glm::glm
 )
 enable_testing()
 add_executable(MipsyncInspectorTests
@@ -447,6 +452,10 @@ if(MIPSYNC_TEST_PAD_SDK)
         MIPSYNC_TEST_PAD_HEADER="${MIPSYNC_TEST_PAD_SDK}/psxpad.h")
     add_test(NAME MipsyncPs1PadBackend COMMAND MipsyncPs1PadBackendTests)
 endif()
+add_executable(MipsyncMuiTests ${CMAKE_SOURCE_DIR}/tests/MuiTests.cpp ui/Mui.cpp)
+target_include_directories(MipsyncMuiTests PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(MipsyncMuiTests PRIVATE glm::glm nlohmann_json::nlohmann_json)
+add_test(NAME MipsyncMui COMMAND MipsyncMuiTests)
 add_executable(MipsyncMidiTests
     ${CMAKE_SOURCE_DIR}/tests/MidiTests.cpp audio/MidiFile.cpp)
 target_link_libraries(MipsyncMidiTests PRIVATE MipsyncAssetFiles)

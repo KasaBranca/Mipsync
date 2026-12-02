@@ -576,6 +576,13 @@ struct UIAudioSpectrumComponent : public Component {
     std::vector<float> displayBands;
 };
 
+/// Root of UI generated from a .mui file. The Editor regenerates the subtree
+/// when the file's hash differs from `hash`.
+struct UIDocumentComponent : public Component {
+    std::string source; // project-relative .mui path
+    std::string hash;
+};
+
 // ─────────────────────────────────────────────────
 // Entity
 // ─────────────────────────────────────────────────

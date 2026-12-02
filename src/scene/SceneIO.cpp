@@ -679,6 +679,9 @@ json EntityComponentsToJson(const Entity& entity) {
         ent["uiButtonGroup"] = groupJson;
     }
 
+    if (const auto* document = const_cast<Entity&>(entity).GetComponent<UIDocumentComponent>())
+        ent["uiDocument"] = {{"source", document->source}, {"hash", document->hash}};
+
     if (const auto* button = const_cast<Entity&>(entity).GetComponent<UIButtonComponent>()) {
         json buttonJson = {
             { "interactable", button->interactable },
@@ -1271,6 +1274,12 @@ void ApplyEntityJson(Entity& entity, const json& ent, const std::string& name) {
             Vec2FromJson(groupJson["cursorSize"], group.cursorSize);
         if (!group.cursorTexturePath.empty())
             group.cursorTexture = AssetManager::Get().GetTexture(group.cursorTexturePath);
+    }
+
+    if (ent.contains("uiDocument") && ent["uiDocument"].is_object()) {
+        auto& document = entity.AddComponent<UIDocumentComponent>();
+        document.source = ent["uiDocument"].value("source", std::string{});
+        document.hash = ent["uiDocument"].value("hash", std::string{});
     }
 
     if (ent.contains("uiButton")) {

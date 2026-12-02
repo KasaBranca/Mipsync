@@ -21,6 +21,7 @@
 #include "../scene/Scene.h"
 #include "../scene/SceneIO.h"
 #include "../mips/MipsRuntime.h"
+#include "../ui/MuiScene.h"
 #include <set>
 #include "EngineVersion.h"
 
@@ -62,6 +63,7 @@ std::vector<std::string> ComponentNames(Entity& entity) {
     add(entity.GetComponent<UIButtonComponent>(), "UIButton");
     add(entity.GetComponent<UIButtonGroupComponent>(), "UIButtonGroup");
     add(entity.GetComponent<UIAudioSpectrumComponent>(), "UIAudioSpectrum");
+    add(entity.GetComponent<UIDocumentComponent>(), "UIDocument");
     const auto scripts = entity.GetComponents<MipsScriptComponent>();
     for (size_t i = 0; i < scripts.size(); ++i) names.emplace_back("MipsScript");
     return names;
@@ -572,6 +574,42 @@ CommandResult EditorCommandHost::ExecuteEditorCommand(const CommandRequest& requ
         editor.AfterSceneRestoredFromHistory(false);
         return CommandResult::Ok({{"applied", true}, {"operations", patch.size()},
                                   {"entityCount", scene.GetEntities().size()}, {"dirty", editor.IsSceneDirty()}});
+    }
+    if (request.command == "ui.apply") {
+        CommandResult blocked;
+        if (!RequireEditMode(editor, blocked)) return blocked;
+        const auto input = PathUtf8::FromString(request.arguments.at("file").get<std::string>());
+        const auto file = input.is_absolute() ? input : PathUtf8::FromString(m_Engine.GetProjectPath()) / input;
+        if (file.extension() != ".mui")
+            return CommandResult::Fail("MIPSYNC_UI_FILE", "UI markup files use the .mui extension.");
+        std::ifstream in(file, std::ios::binary);
+        if (!in) return CommandResult::Fail("MIPSYNC_UI_FILE", "Cannot read " + PathUtf8::ToString(file));
+        std::ostringstream text;
+        text << in.rdbuf();
+        std::string source = AssetManager::Get().ToProjectRelative(PathUtf8::ToString(file));
+        std::replace(source.begin(), source.end(), '\\', '/');
+        const Mui::Document document = Mui::Parse(text.str());
+        if (!document.Ok()) {
+            auto result = CommandResult::Fail("MIPSYNC_UI_SYNTAX", std::to_string(document.diagnostics.size()) +
+                                              " problem(s) in " + source + "; nothing was changed.");
+            for (const auto& item : document.diagnostics) {
+                Diagnostic diagnostic;
+                diagnostic.code = "MIPSYNC_UI_SYNTAX";
+                diagnostic.message = item.message;
+                diagnostic.location = {{"file", source}, {"line", item.line}, {"column", item.column}};
+                for (const auto& suggestion : item.suggestions) diagnostic.suggestions.push_back(suggestion);
+                result.diagnostics.push_back(std::move(diagnostic));
+            }
+            return result;
+        }
+        editor.RecordUndoSnapshot();
+        MuiScene::ApplyResult applied;
+        std::string error;
+        if (!MuiScene::Apply(scene, source, document, Mui::Hash(text.str()), applied, error))
+            return CommandResult::Fail("MIPSYNC_UI_APPLY", error);
+        m_Engine.GetMipsRuntime().SyncEditSnapshot(scene);
+        return CommandResult::Ok({{"source", source}, {"rootId", applied.rootId}, {"entities", applied.entities},
+                                  {"created", applied.created}, {"dirty", editor.IsSceneDirty()}});
     }
     if (request.command == "scene.save") {
         std::string error;
