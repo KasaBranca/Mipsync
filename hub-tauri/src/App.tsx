@@ -71,10 +71,11 @@ function formatRelative(ts: number): string {
   const now = Date.now() / 1000;
   const diff = now - ts;
   const days = Math.floor(diff / 86400);
-  if (days < 1) return "今日";
-  if (days < 30) return `${days}日前`;
-  if (days < 365) return `${Math.floor(days / 30)}ヶ月前`;
-  return `${Math.floor(days / 365)}年前`;
+  const ago = (count: number, unit: string) => `${count} ${unit}${count === 1 ? "" : "s"} ago`;
+  if (days < 1) return "Today";
+  if (days < 30) return ago(days, "day");
+  if (days < 365) return ago(Math.floor(days / 30), "month");
+  return ago(Math.floor(days / 365), "year");
 }
 
 function basename(p: string): string {
@@ -651,7 +652,10 @@ export default function App() {
     <div className="app">
       <aside className="sidebar">
         <div className="brand">
-          <img src="/app-icon.png" alt="" />
+          {/* The Mipsync mark on a 5×5 grid, drawn in the text colour. */}
+          <svg className="brand-mark" viewBox="0 0 5 5" aria-hidden="true">
+            <path d="M0 0h2v1H1v4H0zM2 1h1v4H2zM3 0h1v1H3zM4 1h1v4H4z" />
+          </svg>
           <div className="brand-title">
             <strong>Mipsync</strong>
             <span>Hub</span>
