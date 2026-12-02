@@ -71,10 +71,11 @@ function formatRelative(ts: number): string {
   const now = Date.now() / 1000;
   const diff = now - ts;
   const days = Math.floor(diff / 86400);
-  if (days < 1) return "今日";
-  if (days < 30) return `${days}日前`;
-  if (days < 365) return `${Math.floor(days / 30)}ヶ月前`;
-  return `${Math.floor(days / 365)}年前`;
+  const ago = (count: number, unit: string) => `${count} ${unit}${count === 1 ? "" : "s"} ago`;
+  if (days < 1) return "Today";
+  if (days < 30) return ago(days, "day");
+  if (days < 365) return ago(Math.floor(days / 30), "month");
+  return ago(Math.floor(days / 365), "year");
 }
 
 function basename(p: string): string {
