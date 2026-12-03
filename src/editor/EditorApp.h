@@ -349,6 +349,10 @@ private:
     /// Orientation-gizmo view change, eased over a few frames.
     struct ViewSnap { bool active = false; float t = 0.0f, fromYaw = 0.0f, fromPitch = 0.0f, toYaw = 0.0f, toPitch = 0.0f; };
     ViewSnap m_ViewSnap;
+    /// Terrain Inspector: the Settings tab (brush off) and the sculpt tool to
+    /// return to when leaving Paint.
+    bool m_TerrainSettingsTab = false;
+    int m_TerrainSculptMode = 0;
     /// Where the ProModeler overlay was last left, relative to the Scene View image.
     ImVec2 m_ProModelerOverlayOffset{ 0.0f, 0.0f };
     bool m_ProModelerOverlayPlaced = false;

@@ -46,6 +46,7 @@ constexpr const char* kIconNames[] = {
     "plus", "minus", "sidebar", "arrange", "frame", "link", "search", "flag", "arrow_right", "help",
     "sliders", "palette", "console", "gamepad", "reset",
     "monitor", "hammer", "grip", "folder_open", "check_circle", "x_circle",
+    "terrain_sculpt", "terrain_paint", "terrain_settings",
 };
 static_assert(sizeof(kIconNames) / sizeof(kIconNames[0]) == static_cast<size_t>(EditorIcon::Count),
               "kIconNames must list every EditorIcon");

@@ -313,6 +313,7 @@ json EntityComponentsToJson(const Entity& entity) {
         terrainJson["brushMode"] = static_cast<int>(terrain->brushMode);
         terrainJson["brushRadius"] = terrain->brushRadius;
         terrainJson["brushStrength"] = terrain->brushStrength;
+        terrainJson["brushShape"] = terrain->brushShape;
         terrainJson["brushColor"] = Vec4ToJson(terrain->brushColor);
         if (!terrain->heights.empty()) {
             terrainJson["heights"] = json::array();
@@ -825,6 +826,8 @@ void ApplyEntityJson(Entity& entity, const json& ent, const std::string& name) {
             std::clamp(tj.value("brushMode", static_cast<int>(terrain.brushMode)), 0, 3));
         terrain.brushRadius = tj.value("brushRadius", terrain.brushRadius);
         terrain.brushStrength = tj.value("brushStrength", terrain.brushStrength);
+        terrain.brushShape = std::clamp(tj.value("brushShape", terrain.brushShape), 0,
+                                        TerrainComponent::kBrushShapeCount - 1);
         if (tj.contains("brushColor"))
             Vec4FromJson(tj["brushColor"], terrain.brushColor);
         if (tj.contains("heights") && tj["heights"].is_array()) {

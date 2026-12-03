@@ -33,6 +33,8 @@ enum class EditorIcon {
     Plus, Minus, Sidebar, Arrange, Frame, Link, Search, Flag, ArrowRight, Help,
     Sliders, Palette, Console, Gamepad, Reset,
     Monitor, Hammer, Grip, FolderOpen, CheckCircle, XCircle,
+    // Terrain tools
+    TerrainSculpt, TerrainPaint, TerrainSettings,
     Count
 };
 

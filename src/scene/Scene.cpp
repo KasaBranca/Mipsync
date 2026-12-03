@@ -366,6 +366,75 @@ void TerrainComponent::EnsureData() {
     paintColors.assign(expected, glm::vec4(1.0f));
 }
 
+const char* TerrainComponent::BrushShapeName(int shape) {
+    static const char* kNames[kBrushShapeCount] = {
+        "Soft Round", "Hard Round", "Spot", "Noise", "Hexagon", "Star", "Square",
+    };
+    return kNames[std::clamp(shape, 0, kBrushShapeCount - 1)];
+}
+
+namespace {
+float BrushHash(int x, int y) {
+    uint32_t h = static_cast<uint32_t>(x) * 374761393u + static_cast<uint32_t>(y) * 668265263u;
+    h = (h ^ (h >> 13)) * 1274126177u;
+    return static_cast<float>((h ^ (h >> 16)) & 0xFFFF) / 65535.0f;
+}
+
+float BrushValueNoise(glm::vec2 p) {
+    const glm::vec2 i = glm::floor(p), f = p - i;
+    const glm::vec2 u = f * f * (3.0f - 2.0f * f);
+    const int x = static_cast<int>(i.x), y = static_cast<int>(i.y);
+    return glm::mix(glm::mix(BrushHash(x, y), BrushHash(x + 1, y), u.x),
+                    glm::mix(BrushHash(x, y + 1), BrushHash(x + 1, y + 1), u.x), u.y);
+}
+
+float EdgeFade(float d, float softness) {
+    // 1 inside, falling to 0 over the last `softness` of the radius.
+    return 1.0f - glm::smoothstep(1.0f - softness, 1.0f, d);
+}
+} // namespace
+
+float TerrainComponent::BrushFalloff(int shape, glm::vec2 p) {
+    const float d = glm::length(p);
+    switch (shape) {
+    default:
+    case 0: return d < 1.0f ? (1.0f - d) * (1.0f - d) : 0.0f;                  // Soft Round
+    case 1: return EdgeFade(d, 0.12f);                                           // Hard Round
+    case 2: return d < 1.0f ? std::pow(1.0f - d, 4.0f) : 0.0f;                  // Spot
+    case 3: {                                                                     // Noise
+        if (d >= 1.0f) return 0.0f;
+        const float n = BrushValueNoise(p * 3.2f + 7.0f) * 0.65f + BrushValueNoise(p * 7.0f + 3.0f) * 0.35f;
+        return (1.0f - d) * glm::smoothstep(0.35f, 0.75f, n);
+    }
+    case 4: {                                                                     // Hexagon
+        const glm::vec2 a = glm::abs(p);
+        return EdgeFade(std::max(a.x * 0.8660254f + a.y * 0.5f, a.y) / 0.9f, 0.08f);
+    }
+    case 5: {                                                                     // Star
+        if (d >= 1.0f) return 0.0f;
+        const float angle = std::atan2(p.y, p.x) + 1.5707963f;
+        const float edge = 0.45f + 0.55f * std::pow(std::abs(std::cos(angle * 2.5f)), 3.0f);
+        return d < edge ? std::pow(1.0f - d / edge, 1.2f) : 0.0f;
+    }
+    case 6: {                                                                     // Square
+        const glm::vec2 a = glm::abs(p);
+        return EdgeFade(std::max(a.x, a.y) / 0.82f, 0.1f);
+    }
+    }
+}
+
+float TerrainComponent::SampleHeight(float localX, float localZ) const {
+    const int row = subdivisions + 1;
+    if (subdivisions < 1 || heights.size() != static_cast<size_t>(row * row)) return 0.0f;
+    const float step = size / static_cast<float>(subdivisions);
+    const float fx = std::clamp((localX + size * 0.5f) / step, 0.0f, static_cast<float>(subdivisions));
+    const float fz = std::clamp((localZ + size * 0.5f) / step, 0.0f, static_cast<float>(subdivisions));
+    const int x0 = std::min(static_cast<int>(fx), subdivisions - 1), z0 = std::min(static_cast<int>(fz), subdivisions - 1);
+    const float tx = fx - x0, tz = fz - z0;
+    auto h = [&](int x, int z) { return heights[static_cast<size_t>(z * row + x)]; };
+    return glm::mix(glm::mix(h(x0, z0), h(x0 + 1, z0), tx), glm::mix(h(x0, z0 + 1), h(x0 + 1, z0 + 1), tx), tz);
+}
+
 bool TerrainComponent::ApplyBrush(const glm::vec3& localPoint) {
     EnsureData();
 
@@ -388,8 +457,9 @@ bool TerrainComponent::ApplyBrush(const glm::vec3& localPoint) {
                 const size_t idx = static_cast<size_t>(z * row + x);
                 const float px = -half + static_cast<float>(x) * step;
                 const float pz = -half + static_cast<float>(z) * step;
-                const float dist = glm::length(glm::vec2(px - localPoint.x, pz - localPoint.z));
-                if (dist > radius)
+                const float influence = BrushFalloff(brushShape,
+                    glm::vec2(px - localPoint.x, pz - localPoint.z) / radius);
+                if (influence <= 0.0f)
                     continue;
 
                 float sum = 0.0f;
@@ -402,7 +472,6 @@ bool TerrainComponent::ApplyBrush(const glm::vec3& localPoint) {
                         ++count;
                     }
                 }
-                const float influence = std::pow(1.0f - dist / radius, 2.0f);
                 smoothed[idx] = glm::mix(heights[idx], sum / static_cast<float>(count),
                                          std::clamp(influence * strength * 0.12f, 0.0f, 1.0f));
                 touched = true;
@@ -418,11 +487,11 @@ bool TerrainComponent::ApplyBrush(const glm::vec3& localPoint) {
             const size_t idx = static_cast<size_t>(z * row + x);
             const float px = -half + static_cast<float>(x) * step;
             const float pz = -half + static_cast<float>(z) * step;
-            const float dist = glm::length(glm::vec2(px - localPoint.x, pz - localPoint.z));
-            if (dist > radius)
+            const float influence = BrushFalloff(brushShape,
+                glm::vec2(px - localPoint.x, pz - localPoint.z) / radius);
+            if (influence <= 0.0f)
                 continue;
 
-            const float influence = std::pow(1.0f - dist / radius, 2.0f);
             if (brushMode == BrushMode::Paint) {
                 paintColors[idx] = glm::mix(paintColors[idx], brushColor,
                                             std::clamp(influence * strength * 0.18f, 0.0f, 1.0f));

@@ -243,6 +243,14 @@ struct TerrainComponent : public Component {
     float brushRadius = 2.0f;
     float brushStrength = 0.35f;
     glm::vec4 brushColor = { 0.42f, 0.30f, 0.16f, 1.0f };
+    int brushShape = 0; // index into BrushShapeName / BrushFalloff
+
+    static constexpr int kBrushShapeCount = 7;
+    static const char* BrushShapeName(int shape);
+    /// Brush influence (0..1) at `p`, in brush space: the unit disc spans [-1, 1].
+    static float BrushFalloff(int shape, glm::vec2 p);
+    /// Height at a local XZ position, bilinear between grid vertices.
+    float SampleHeight(float localX, float localZ) const;
 
     void EnsureData();
     bool ApplyBrush(const glm::vec3& localPoint);
