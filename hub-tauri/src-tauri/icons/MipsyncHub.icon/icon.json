@@ -33,6 +33,31 @@
           0
         ]
       }
+    },
+    {
+      "layers": [
+        {
+          "image-name": "PS1_Gradient.png",
+          "name": "PS1_Gradient",
+          "opacity": 1,
+          "blend-mode": "normal",
+          "glass": false,
+          "position": {
+            "scale": 2,
+            "translation-in-points": [
+              0,
+              0
+            ]
+          },
+          "opacity-specializations": [
+            {
+              "appearance": "dark",
+              "value": 0.6
+            }
+          ]
+        }
+      ],
+      "name": "PS1_Gradient"
     }
   ],
   "supported-platforms": {
@@ -63,7 +88,7 @@
     {
       "appearance": "dark",
       "value": {
-        "solid": "srgb:0.02353,0.23529,0.36863,1.00000"
+        "solid": "srgb:0.03137,0.03137,0.04706,1.00000"
       }
     }
   ]
