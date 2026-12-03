@@ -4732,13 +4732,15 @@ void EditorApp::DrawProModelerWindow() {
         m_SceneDirty = true;
     }
 
-    // A Scene View overlay (Unity/Figma style): it appears pinned to the
-    // viewport's top-left corner and can be dragged anywhere afterwards.
+    // A Scene View overlay (Unity/Figma style): it first opens beside the tool
+    // strip and can be dragged anywhere. It reopens where it was last left,
+    // measured from the Scene View so it follows the dock.
     constexpr float kPanelWidth = 300.0f;
     if (m_SceneViewImageValid) {
-        // Open beside the tool strip rather than over it.
-        ImGui::SetNextWindowPos(ImVec2(m_SceneViewImageMin.x + std::max(10.0f, m_SceneToolStripRight + 8.0f),
-                                       m_SceneViewImageMin.y + 10.0f),
+        const ImVec2 offset = m_ProModelerOverlayPlaced
+            ? m_ProModelerOverlayOffset
+            : ImVec2(std::max(10.0f, m_SceneToolStripRight + 8.0f), 10.0f);
+        ImGui::SetNextWindowPos(ImVec2(m_SceneViewImageMin.x + offset.x, m_SceneViewImageMin.y + offset.y),
                                 ImGuiCond_Appearing);
     } else {
         ImGui::SetNextWindowPos(ImVec2(24.0f, 118.0f), ImGuiCond_FirstUseEver);
@@ -4778,6 +4780,11 @@ void EditorApp::DrawProModelerWindow() {
     const bool panelOpen = ImGui::Begin("ProModeler###ProModelerOverlay", nullptr, flags);
     ImGui::PopStyleColor(2);
     ImGui::PopStyleVar(3);
+    if (m_SceneViewImageValid && !ImGui::IsWindowAppearing()) {
+        const ImVec2 pos = ImGui::GetWindowPos();
+        m_ProModelerOverlayOffset = ImVec2(pos.x - m_SceneViewImageMin.x, pos.y - m_SceneViewImageMin.y);
+        m_ProModelerOverlayPlaced = true;
+    }
     if (!panelOpen) {
         ImGui::End();
         return;

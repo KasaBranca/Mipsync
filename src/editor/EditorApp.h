@@ -345,6 +345,9 @@ private:
     /// Right edge of the strip last frame, so other overlays open beside it.
     float m_SceneToolStripRight = 0.0f;
     bool m_SceneToolStripHovered = false;
+    /// Where the ProModeler overlay was last left, relative to the Scene View image.
+    ImVec2 m_ProModelerOverlayOffset{ 0.0f, 0.0f };
+    bool m_ProModelerOverlayPlaced = false;
     ImGuizmo::MODE m_GizmoMode = ImGuizmo::LOCAL;
     int m_ProModelerEditMode = 0; // 0=object, 1=vertex, 2=edge, 3=face
     uint32_t m_ProModelerSelectionEntityID = 0;
