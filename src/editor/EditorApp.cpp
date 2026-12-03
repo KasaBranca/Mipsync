@@ -7827,8 +7827,24 @@ void EditorApp::DrawInspectorPanel() {
                         ImGui::SetCursorScreenPos(ImVec2(origin.x, origin.y + gridH));
                         ImGui::Dummy(ImVec2(0.0f, 6.0f));
 
-                        brushSettingsChanged |= InspectorSliderFloat("Brush Size", &terrainComp->brushRadius, 0.05f, 64.0f, "%.2f");
-                        brushSettingsChanged |= InspectorSliderFloat("Opacity", &terrainComp->brushStrength, 0.0f, 10.0f, "%.2f");
+                        // Slider plus a number field you can type into (Unity style).
+                        const auto sliderWithField = [&](const char* label, float* value, float min, float max) {
+                            return DrawInspectorPropertyRow(label, [&] {
+                                const float field = std::round(ImGui::GetFrameHeight() * 2.6f);
+                                const float spacing = ImGui::GetStyle().ItemSpacing.x;
+                                ImGui::SetNextItemWidth(std::max(20.0f, ImGui::GetContentRegionAvail().x - field - spacing));
+                                bool edited = EditorTheme::SliderFloat("##slider", value, min, max, "");
+                                ImGui::SameLine(0.0f, spacing);
+                                ImGui::SetNextItemWidth(field);
+                                edited |= ImGui::InputFloat("##field", value, 0.0f, 0.0f, "%.2f");
+                                *value = std::clamp(*value, min, max);
+                                if (edited)
+                                    PropagateInspectorValues(value);
+                                return edited;
+                            });
+                        };
+                        brushSettingsChanged |= sliderWithField("Brush Size", &terrainComp->brushRadius, 0.05f, 64.0f);
+                        brushSettingsChanged |= sliderWithField("Opacity", &terrainComp->brushStrength, 0.0f, 10.0f);
                         if (!sculpt)
                             brushSettingsChanged |= InspectorColorEdit4("Layer Color", glm::value_ptr(terrainComp->brushColor));
                     } else {

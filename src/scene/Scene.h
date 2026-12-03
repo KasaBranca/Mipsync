@@ -228,7 +228,7 @@ struct TerrainComponent : public Component {
         Paint,
     };
 
-    float size = 32.0f;
+    float size = 100.0f;
     int subdivisions = 32;
     float heightScale = 2.0f;
     float noiseScale = 0.18f;
