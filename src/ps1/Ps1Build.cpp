@@ -459,8 +459,11 @@ bool RunCMakeBuild(const fs::path& script, const fs::path& workingDir, const std
         NativePaths::CopyTree(workingDir / "ps1_src", scratch / "ps1_src", true);
         const fs::path logPath = workingDir / "build.log";
         const int log = open(logPath.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
+        // cmake runs inside the scratch copy, so a relative script path (from
+        // `--build-ps1 .`) would resolve against the wrong directory.
+        const fs::path scriptPath = fs::absolute(script);
         const int exitCode = MacProcess::Run({"cmake", "-DPRODUCT_ROOT=" + scratch.native(), "-DSDK_ROOT=" + sdkRoot,
-                                              "-P", script.native()}, scratch, log);
+                                              "-P", scriptPath.native()}, scratch, log);
         if (log >= 0) close(log);
         std::ifstream in(logPath);
         outLog.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
@@ -501,6 +504,17 @@ std::string SummarizeBuildLog(const std::string& log) {
 }
 #endif
 
+// Build steps copy files and run tools from other working directories, so a
+// relative project path (`--build-ps1 .`) must become absolute first.
+bool WithAbsoluteProject(const Ps1BuildRequest& request, Ps1BuildRequest& absolute) {
+    const fs::path project = PathUtf8::FromString(request.projectPath);
+    if (request.projectPath.empty() || project.is_absolute()) return false;
+    absolute = request;
+    std::error_code ec;
+    absolute.projectPath = PathUtf8::ToString(fs::absolute(project, ec).lexically_normal());
+    return !ec;
+}
+
 } // namespace
 
 std::string DefaultOutputParent(const std::string& projectPath) {
@@ -508,6 +522,7 @@ std::string DefaultOutputParent(const std::string& projectPath) {
 }
 
 Ps1BuildResult Build(const Ps1BuildRequest& request) {
+    if (Ps1BuildRequest absolute; WithAbsoluteProject(request, absolute)) return Build(absolute);
     Ps1BuildResult result;
     const auto progress = [&](float fraction, const char* stage) {
         if (request.progress)
@@ -796,6 +811,7 @@ Ps1BuildResult Build(const Ps1BuildRequest& request) {
 }
 
 Ps1BuildResult ExportOnly(const Ps1BuildRequest& request) {
+    if (Ps1BuildRequest absolute; WithAbsoluteProject(request, absolute)) return ExportOnly(absolute);
     Ps1BuildResult result;
     PlayerSettings settings = request.settings;
     settings.startupSceneIndex = 0;
