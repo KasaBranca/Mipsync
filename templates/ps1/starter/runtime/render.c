@@ -2634,6 +2634,9 @@ typedef struct {
 
 /* The Gouraud fog case is uncommon but packet-heavy. Keep it out of the
  * ordinary FT3/F3 loop so that loop remains inside the PS1 instruction cache. */
+#if defined(PS1_RENDER_FAST_CACHED_FLAT_MESH) && defined(__GNUC__) && !defined(__clang__)
+__attribute__((optimize("O3")))
+#endif
 static int __attribute__((noinline)) draw_cached_flat_fog_triangle(
     const ps1_cached_fog_triangle_context* ctx) {
     if (ctx->use_tex) {
@@ -2680,6 +2683,9 @@ static int __attribute__((noinline)) draw_cached_flat_fog_triangle(
  * cache: world props and vertex-animated characters do not need to execute
  * the view-model, near-clip, terrain and smooth-shading decision tree for
  * every triangle. */
+#if defined(PS1_RENDER_FAST_CACHED_FLAT_MESH) && defined(__GNUC__) && !defined(__clang__)
+__attribute__((optimize("O3")))
+#endif
 static int draw_cached_flat_mesh(char** pri, const char* packet_end, uint32_t* ot,
                                  const ps1_entity* ent, const ps1_mesh* mesh,
                                  uint16_t vertex_offset, uint16_t triangle_offset,
