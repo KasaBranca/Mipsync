@@ -1,5 +1,6 @@
 #include "Ps1Runner.h"
 #include "Ps1EditorPrefs.h"
+#include "Ps1EmulatorArgs.h"
 #include "../assets/AssetManager.h"
 #include "../core/Log.h"
 #include "../core/MacProcess.h"
@@ -19,20 +20,6 @@ namespace MipsyncEngine::Ps1 {
 namespace fs = std::filesystem;
 
 namespace {
-
-enum class EmulatorFamily {
-    PcsxRedux,    // -iso / -loadexe / -run / -portable / -bios (bundled OpenBIOS)
-    DuckStation,  // -cdimage / -exec / -bios / -fullscreen
-};
-
-EmulatorFamily DetectFamily(const fs::path& emuPath) {
-    auto stem = emuPath.stem().string();
-    for (auto& c : stem)
-        c = static_cast<char>(::tolower(static_cast<unsigned char>(c)));
-    if (stem.find("pcsx") != std::string::npos)
-        return EmulatorFamily::PcsxRedux;
-    return EmulatorFamily::DuckStation;
-}
 
 std::string ResolveBiosOverride(const LaunchRequest& request, std::error_code& ec) {
     if (!request.prefs.biosPath.empty() &&
@@ -94,7 +81,7 @@ LaunchResult LaunchInEmulator(const LaunchRequest& request) {
         return result;
     }
 
-    const EmulatorFamily family = DetectFamily(emuPath);
+    const EmulatorFamily family = DetectEmulatorFamily(emulator);
 
     // BIOS resolution order:
     //   1. editor override (request.prefs.biosPath, set in Build Settings),
@@ -108,55 +95,13 @@ LaunchResult LaunchInEmulator(const LaunchRequest& request) {
         biosArg = FindBundledOpenBios();
     }
 
+    const std::string& extraArgs = request.prefs.extraArgs;
+    if (family == EmulatorFamily::PcsxRedux && extraArgs.find("-dynarec") != std::string::npos)
+        MIPSYNC_WARN("PS1 emulator extra args include -dynarec; this may crash with OpenBIOS. Consider removing it.");
+    if (family == EmulatorFamily::DuckStation && !biosArg.empty())
+        MIPSYNC_INFO("DuckStation uses the BIOS from its own settings; not passing {}", biosArg);
     std::ostringstream args;
-    if (family == EmulatorFamily::PcsxRedux) {
-        const auto hasToken = [](const std::string& haystack, const char* needle) -> bool {
-            return haystack.find(needle) != std::string::npos;
-        };
-        const bool userForcesDynarec = hasToken(request.prefs.extraArgs, "-dynarec");
-        const bool userForcesInterpreter = hasToken(request.prefs.extraArgs, "-interpreter");
-        const bool userWantsStdout = hasToken(request.prefs.extraArgs, "-stdout");
-
-#ifdef _WIN32
-        // Windows packages keep emulator settings next to the executable.
-        args << "-portable ";
-#endif
-        // On macOS Redux stores settings in the user Library, outside its signed app.
-        args << "-run ";
-        // Don't default to dumping emulator logs into the editor stdout.
-        // Some BIOS/runtime probes can spam "unknown address" reads/writes forever.
-        if (userWantsStdout) {
-            args << "-stdout ";
-        }
-        // Default to interpreter unless the user explicitly requests dynarec.
-        // This avoids dynarec-related crashes on some bundled builds.
-        if (!userForcesDynarec && !userForcesInterpreter) {
-            args << "-interpreter ";
-        }
-        if (userForcesDynarec) {
-            MIPSYNC_WARN("PS1 emulator extra args include -dynarec; this may crash with OpenBIOS. Consider removing it.");
-        }
-        if (!biosArg.empty()) {
-            args << "-bios \"" << biosArg << "\" ";
-        }
-        if (hasCue) {
-            args << "-iso \"" << PathUtf8::ToString(cue) << "\"";
-        } else {
-            args << "-loadexe \"" << PathUtf8::ToString(exe) << "\"";
-        }
-    } else {
-        args << "-fullscreen ";
-        if (!biosArg.empty()) {
-            args << "-bios \"" << biosArg << "\" ";
-        }
-        if (hasCue) {
-            args << "-cdimage \"" << PathUtf8::ToString(cue) << "\"";
-        } else {
-            args << "-exec \"" << PathUtf8::ToString(exe) << "\"";
-        }
-    }
-    if (!request.prefs.extraArgs.empty())
-        args << " " << request.prefs.extraArgs;
+    args << EmulatorArguments(family, PathUtf8::ToString(hasCue ? cue : exe), hasCue, biosArg, extraArgs);
 
 #ifdef _WIN32
     auto utf8ToWide = [](const std::string& s) {

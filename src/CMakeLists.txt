@@ -120,6 +120,7 @@ set(MIPSYNC_ENGINE_SOURCES
     ps1/Ps1Build.cpp
     ps1/BootLogo.cpp
     ps1/Ps1EditorPrefs.cpp
+    ps1/Ps1EmulatorArgs.cpp
     ps1/Ps1Runner.cpp
     ps1/Ps1Toolchain.cpp
     renderer/Camera.cpp
@@ -490,6 +491,11 @@ if(WIN32)
     target_link_libraries(MipsyncComponentPickerTests PRIVATE user32 gdi32)
 endif()
 add_test(NAME MipsyncComponentPicker COMMAND MipsyncComponentPickerTests)
+add_executable(MipsyncPs1EmulatorArgsTests
+    ${CMAKE_SOURCE_DIR}/tests/Ps1EmulatorArgsTests.cpp ps1/Ps1EmulatorArgs.cpp)
+target_compile_features(MipsyncPs1EmulatorArgsTests PRIVATE cxx_std_20)
+target_include_directories(MipsyncPs1EmulatorArgsTests PRIVATE ${CMAKE_SOURCE_DIR}/src)
+add_test(NAME MipsyncPs1EmulatorArgs COMMAND MipsyncPs1EmulatorArgsTests)
 add_executable(MipsyncPreferencesTests
     ${CMAKE_SOURCE_DIR}/tests/EditorPreferencesTests.cpp
     editor/EditorPreferences.cpp editor/EditorDropdown.cpp editor/EditorMenu.cpp
