@@ -368,7 +368,7 @@ void TerrainComponent::EnsureData() {
 
 const char* TerrainComponent::BrushShapeName(int shape) {
     static const char* kNames[kBrushShapeCount] = {
-        "Soft Round", "Hard Round", "Spot", "Noise", "Hexagon", "Star", "Square",
+        "Hard Round", "Soft Round", "Spot", "Noise", "Hexagon", "Star", "Square",
     };
     return kNames[std::clamp(shape, 0, kBrushShapeCount - 1)];
 }
@@ -398,8 +398,8 @@ float TerrainComponent::BrushFalloff(int shape, glm::vec2 p) {
     const float d = glm::length(p);
     switch (shape) {
     default:
-    case 0: return d < 1.0f ? (1.0f - d) * (1.0f - d) : 0.0f;                  // Soft Round
-    case 1: return EdgeFade(d, 0.12f);                                           // Hard Round
+    case 0: return EdgeFade(d, 0.12f);                                           // Hard Round
+    case 1: return d < 1.0f ? (1.0f - d) * (1.0f - d) : 0.0f;                  // Soft Round
     case 2: return d < 1.0f ? std::pow(1.0f - d, 4.0f) : 0.0f;                  // Spot
     case 3: {                                                                     // Noise
         if (d >= 1.0f) return 0.0f;
