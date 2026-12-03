@@ -4,6 +4,7 @@
 #include "EditorCameraGizmo.h"
 #include "EditorColliderGizmo.h"
 #include "EditorIcons.h"
+#include "EditorIconSet.h"
 #include "EditorLightGizmo.h"
 #include "EditorRectTransformGizmo.h"
 #include "EditorSceneFraming.h"
@@ -17,6 +18,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <functional>
 #include <unordered_set>
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -79,19 +81,9 @@ glm::vec3 ExtractYXZEulerDegrees(const glm::mat4& transform,
 } // namespace
 
 void EditorApp::DrawGizmoToolbar() {
-    // Move/Rotate/Scale live in the Scene View's tool strip (DrawSceneToolStrip).
+    // Transform tools and Local/World live in the Scene View's tool strip
+    // (DrawSceneToolStrip).
     EditorToolbar toolbar;
-
-    const bool worldMode = m_GizmoMode == ImGuizmo::WORLD;
-    const float spaceWidth = std::max(EditorToolbar::IconButtonWidth("Local"), EditorToolbar::IconButtonWidth("World"));
-    if (toolbar.IconButton(worldMode ? "World##GizmoSpace" : "Local##GizmoSpace",
-                           worldMode ? ToolbarIcon::World : ToolbarIcon::Local, spaceWidth)) {
-        m_GizmoMode = worldMode ? ImGuizmo::LOCAL : ImGuizmo::WORLD;
-    }
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Transform orientation: %s (click to switch)",
-                          worldMode ? "World" : "Local");
-
     DrawRenderModeSelector(toolbar);
 }
 
@@ -105,8 +97,10 @@ bool EditorApp::DrawSceneToolStrip(ImVec2 imageMin, ImVec2 imageSize) {
     constexpr int kToolCount = static_cast<int>(sizeof(kTools) / sizeof(kTools[0]));
 
     const float button = std::round(ImGui::GetFrameHeight() + 4.0f);
-    const float pad = 4.0f, gap = 2.0f, grip = 12.0f;
-    const ImVec2 size(button + pad * 2.0f, pad + grip + kToolCount * button + (kToolCount - 1) * gap + pad);
+    const float pad = 4.0f, gap = 2.0f, grip = 12.0f, groupGap = 9.0f;
+    // Transform tools, then a separate group with the Local/World toggle.
+    const ImVec2 size(button + pad * 2.0f,
+                      pad + grip + kToolCount * button + (kToolCount - 1) * gap + groupGap + button + pad);
 
     // Keep the strip inside the image, also after the dock shrinks.
     const ImVec2 maxOffset(std::max(0.0f, imageSize.x - size.x), std::max(0.0f, imageSize.y - size.y));
@@ -142,17 +136,14 @@ bool EditorApp::DrawSceneToolStrip(ImVec2 imageMin, ImVec2 imageSize) {
         draw->AddLine(ImVec2(min.x + size.x * 0.5f - 7.0f, std::floor(gripY + dy) + 0.5f),
                       ImVec2(min.x + size.x * 0.5f + 7.0f, std::floor(gripY + dy) + 0.5f), gripColor, 1.0f);
 
-    // Tools: square plates stacked vertically; the active one uses the brand plate.
-    float y = min.y + pad + grip;
-    for (const Tool& tool : kTools) {
-        const ImVec2 bmin(min.x + pad, y), bmax(min.x + pad + button, y + button);
+    // Square plates stacked vertically; an active tool uses the brand plate.
+    const float glyph = std::round(ImGui::GetFontSize() * 1.25f);
+    auto plate = [&](const char* id, float top, bool active, const char* tooltip,
+                     const std::function<void(ImVec2, ImU32)>& drawGlyph) {
+        const ImVec2 bmin(min.x + pad, top), bmax(min.x + pad + button, top + button);
         ImGui::SetCursorScreenPos(bmin);
-        ImGui::PushID(static_cast<int>(tool.operation));
-        if (ImGui::InvisibleButton("##tool", ImVec2(button, button)))
-            m_GizmoOperation = tool.operation;
+        const bool clicked = ImGui::InvisibleButton(id, ImVec2(button, button));
         const bool hovered = ImGui::IsItemHovered(), held = ImGui::IsItemActive();
-        ImGui::PopID();
-        const bool active = m_GizmoOperation == tool.operation;
         const ImVec4 face = active ? UiTokens::BgSelectedStrong
                           : held   ? UiTokens::BgPressed
                           : hovered ? UiTokens::BgHover
@@ -161,12 +152,33 @@ bool EditorApp::DrawSceneToolStrip(ImVec2 imageMin, ImVec2 imageSize) {
         if (!active)
             draw->AddLine(ImVec2(bmin.x + 2.0f, bmin.y + 0.5f), ImVec2(bmax.x - 2.0f, bmin.y + 0.5f),
                           IM_COL32(255, 255, 255, 18));
-        DrawGizmoIcon(tool.icon, draw, ImVec2((bmin.x + bmax.x) * 0.5f, (bmin.y + bmax.y) * 0.5f),
-                      std::round(ImGui::GetFontSize() * 1.25f),
-                      u32(active ? UiTokens::TextOnBrand : hovered ? UiTokens::Icon : UiTokens::IconSecondary));
-        if (hovered) ImGui::SetTooltip("%s", tool.tooltip);
+        drawGlyph(ImVec2((bmin.x + bmax.x) * 0.5f, (bmin.y + bmax.y) * 0.5f),
+                  u32(active ? UiTokens::TextOnBrand : hovered ? UiTokens::Icon : UiTokens::IconSecondary));
+        if (hovered) ImGui::SetTooltip("%s", tooltip);
+        return clicked;
+    };
+
+    float y = min.y + pad + grip;
+    for (const Tool& tool : kTools) {
+        ImGui::PushID(static_cast<int>(tool.operation));
+        if (plate("##tool", y, m_GizmoOperation == tool.operation, tool.tooltip,
+                  [&](ImVec2 c, ImU32 color) { DrawGizmoIcon(tool.icon, draw, c, glyph, color); }))
+            m_GizmoOperation = tool.operation;
+        ImGui::PopID();
         y += button + gap;
     }
+
+    // Hairline between the groups, then the orientation toggle. It shows the
+    // current space, like the button it replaces in the top toolbar.
+    y += groupGap - gap;
+    const float rule = std::floor(y - groupGap * 0.5f) + 0.5f;
+    draw->AddLine(ImVec2(min.x + pad + 3.0f, rule), ImVec2(max.x - pad - 3.0f, rule), u32(UiTokens::Border));
+    const bool worldMode = m_GizmoMode == ImGuizmo::WORLD;
+    if (plate("##space", y, false, worldMode ? "World space (click for Local)" : "Local space (click for World)",
+              [&](ImVec2 c, ImU32 color) {
+                  DrawEditorIcon(draw, worldMode ? EditorIcon::World : EditorIcon::Local, c, glyph, color);
+              }))
+        m_GizmoMode = worldMode ? ImGuizmo::LOCAL : ImGuizmo::WORLD;
 
     ImGui::PopID();
     ImGui::SetCursorScreenPos(savedCursor);
