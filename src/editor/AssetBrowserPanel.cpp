@@ -1136,6 +1136,16 @@ void AssetBrowserPanel::DrawRenameDialog() {
     // Renaming is rendered directly over the selected grid item's filename.
 }
 
+// Hidden entries (dotfiles such as .DS_Store) do not count, matching what the grid lists.
+static bool FolderHasVisibleContent(const fs::path& dir) {
+    std::error_code ec;
+    for (fs::directory_iterator it(dir, ec), end; it != end && !ec; it.increment(ec)) {
+        const std::string name = PathUtf8::ToString(it->path().filename());
+        if (!name.empty() && name[0] != '.') return true;
+    }
+    return false;
+}
+
 void AssetBrowserPanel::RescanFolderTree() {
     m_FolderTreeRoots.clear();
     const std::string& root = AssetManager::Get().GetProjectRoot();
@@ -1171,6 +1181,7 @@ void AssetBrowserPanel::RescanProjectAssets() {
             std::replace(asset.projectRelPath.begin(), asset.projectRelPath.end(), '\\', '/');
             asset.isDirectory = entry.is_directory(ec);
             if (ec || (!asset.isDirectory && !entry.is_regular_file(ec))) continue;
+            if (asset.isDirectory) asset.hasContent = FolderHasVisibleContent(entry.path());
             asset.kind = asset.isDirectory ? AssetKind::Folder : ClassifyByExtension(name);
             m_ProjectEntries.push_back(std::move(asset));
         }
@@ -1229,6 +1240,7 @@ void AssetBrowserPanel::RescanFolder() {
         if (asset.name.empty() || asset.name[0] == '.') continue;
         asset.projectRelPath = JoinProjectRel(folder, asset.name);
         asset.isDirectory = entry.is_directory();
+        if (asset.isDirectory) asset.hasContent = FolderHasVisibleContent(entry.path());
         asset.kind = asset.isDirectory ? AssetKind::Folder : ClassifyByExtension(asset.name);
         m_Entries.push_back(std::move(asset));
     }
@@ -1599,10 +1611,13 @@ void AssetBrowserPanel::DrawFolderTreeNode(const std::string& projectRelPath, co
     if (m_ExpandedTreeFolders.count(projectRelPath) > 0)
         ImGui::SetNextItemOpen(true, ImGuiCond_Always);
 
-    bool hasChildren = false;
+    bool hasChildren = false, hasContent = false;
     std::error_code ec;
     if (fs::exists(abs, ec) && fs::is_directory(abs, ec)) {
         for (const auto& sub : fs::directory_iterator(abs, ec)) {
+            const std::string name = PathUtf8::ToString(sub.path().filename());
+            if (name.empty() || name[0] == '.') continue;
+            hasContent = true;
             if (sub.is_directory()) { hasChildren = true; break; }
         }
     }
@@ -1622,7 +1637,7 @@ void AssetBrowserPanel::DrawFolderTreeNode(const std::string& projectRelPath, co
         const float labelX = rowMin.x + ImGui::GetTreeNodeToLabelSpacing();
         const float centerY = (rowMin.y + rowMax.y) * 0.5f;
         ImDrawList* rowDraw = ImGui::GetWindowDrawList();
-        DrawFolderGlyph(rowDraw, ImVec2(labelX + iconSize * 0.5f, centerY), iconSize,
+        DrawFolderGlyph(rowDraw, ImVec2(labelX + iconSize * 0.5f, centerY), iconSize, hasContent,
                         readOnly ? IM_COL32(255, 255, 255, 110) : IM_COL32_WHITE);
         const ImVec2 textSize = ImGui::CalcTextSize(displayName.c_str());
         rowDraw->PushClipRect(ImVec2(labelX, rowMin.y), rowMax, true);
@@ -1710,7 +1725,7 @@ void AssetBrowserPanel::DrawAssetThumbnail(ImDrawList* dl, const AssetEntry& ent
     };
 
     if (entry.isDirectory || entry.kind == AssetKind::Folder) {
-        DrawFolderIcon(dl, cellPos, cellMax);
+        DrawFolderIcon(dl, cellPos, cellMax, entry.hasContent);
         return;
     }
 

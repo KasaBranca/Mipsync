@@ -34,6 +34,8 @@ struct AssetEntry {
     std::string absolutePath;
     AssetKind kind = AssetKind::Other;
     bool isDirectory = false;
+    /// Directory holds at least one visible file or folder.
+    bool hasContent = false;
     /// Embedded clip under an FBX/OBJ (not a file on disk).
     bool isSubAsset = false;
     std::string parentModelPath;

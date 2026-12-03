@@ -71,12 +71,16 @@ static void DrawAssetIconInRect(ImDrawList* drawList, EditorAssetIcon icon, ImVe
     DrawEditorAssetIcon(drawList, icon, center, std::round(side * 0.86f), tint);
 }
 
-void DrawFolderIcon(ImDrawList* drawList, ImVec2 min, ImVec2 max, ImU32 tint) {
-    DrawAssetIconInRect(drawList, EditorAssetIcon::Folder, min, max, tint);
+static EditorAssetIcon FolderIcon(bool hasContent) {
+    return hasContent ? EditorAssetIcon::FolderFull : EditorAssetIcon::Folder;
 }
 
-void DrawFolderGlyph(ImDrawList* drawList, ImVec2 center, float size, ImU32 tint) {
-    DrawEditorAssetIcon(drawList, EditorAssetIcon::Folder, center, size, tint);
+void DrawFolderIcon(ImDrawList* drawList, ImVec2 min, ImVec2 max, bool hasContent, ImU32 tint) {
+    DrawAssetIconInRect(drawList, FolderIcon(hasContent), min, max, tint);
+}
+
+void DrawFolderGlyph(ImDrawList* drawList, ImVec2 center, float size, bool hasContent, ImU32 tint) {
+    DrawEditorAssetIcon(drawList, FolderIcon(hasContent), center, size, tint);
 }
 
 void DrawAssetKindIcon(ImDrawList* drawList, AssetKind kind, ImVec2 min, ImVec2 max, ImU32 tint) {

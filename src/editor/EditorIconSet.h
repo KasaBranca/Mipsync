@@ -46,6 +46,7 @@ void DrawEditorIcon(ImDrawList* drawList, EditorIcon icon, ImVec2 center, float 
 /// the asset grid, where a tinted line glyph would read as UI chrome.
 enum class EditorAssetIcon {
     Folder, Scene, Script, Texture, Material, Animator, Prefab, Model, Clip, Audio, File,
+    FolderFull, // folder with something inside
     Count
 };
 

@@ -51,7 +51,7 @@ static_assert(sizeof(kIconNames) / sizeof(kIconNames[0]) == static_cast<size_t>(
 // Must match EditorAssetIcon order; names are resources/icons/assets/<name>.svg.
 constexpr const char* kAssetIconNames[] = {
     "folder", "scene", "script", "texture", "material", "animator", "prefab", "model", "clip",
-    "audio", "file",
+    "audio", "file", "folder_full",
 };
 static_assert(sizeof(kAssetIconNames) / sizeof(kAssetIconNames[0]) ==
                   static_cast<size_t>(EditorAssetIcon::Count),
