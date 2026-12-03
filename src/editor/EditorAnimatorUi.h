@@ -83,7 +83,7 @@ inline bool IconButton(const char* id, EditorIcon icon, ImVec2 size, const char*
         face = danger ? UiTokens::WithAlpha(UiTokens::Danger, 0.18f) : UiTokens::BgHover;
     // Plated buttons read as pressable; ghost buttons stay flat until hovered.
     if (face.w > 0.0f && plate)
-        EditorSurface::DrawRaisedFace(dl, min, max, U32(face), EditorTheme::ShapeCornerSmall, 0, 0, held && !disabled);
+        EditorSurface::DrawGlassFace(dl, min, max, U32(face), EditorTheme::ShapeCornerSmall, 0, 0, held && !disabled);
     else if (face.w > 0.0f)
         dl->AddRectFilled(min, max, U32(face), EditorTheme::ShapeCornerSmall);
     const ImVec4 fg = disabled ? UiTokens::TextDisabled

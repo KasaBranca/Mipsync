@@ -89,11 +89,32 @@ int main() {
     Check(HasError(document, 4, "no effect inside <Column>"), "anchor inside a stack");
     Check(HasError(document, 5, "direct child of <ButtonGroup>"), "button outside group");
     Check(HasError(document, 6, "must be a colour"), "bad colour");
-    Check(HasError(document, 6, "Bindings"), "bindings are reported as unsupported");
+    Check(!HasError(document, 6, "binding"), "a single field binding is accepted");
     Check(HasError(document, 7, "Duplicate id"), "duplicate id");
     Check(HasError(Mui::Parse("<Canvas><Text>a</Txt></Canvas>"), 1, "closes <Text>"), "mismatched closing tag");
     Check(Mui::Parse("<Canvas>\n<Text>&lt;3 &amp; &#x41;</Text></Canvas>").root.children[0].text == "<3 & A", "entities decode");
     Check(Mui::Reference()["elements"].size() == 8, "reference lists every element");
+
+    // Field bindings: one per Text, with literal text around it; visibility with optional negation.
+    document = Mui::Parse(R"(<Canvas>
+  <Text id="score">SCORE {GameFlow.score} PTS</Text>
+  <Panel id="pause" visible="{GameFlow.paused}"><Text visible="{!GameFlow.paused}">GO</Text></Panel>
+</Canvas>)");
+    Check(document.Ok(), "bindings parse");
+    if (document.Ok()) {
+        const auto& score = document.root.children[0];
+        Check(score.textBinding && score.textBinding->script == "GameFlow" && score.textBinding->field == "score", "text binding target");
+        Check(score.text == "SCORE {0} PTS" && Mui::PreviewText(score) == "SCORE 0 PTS", "text binding format and preview");
+        const auto& pause = document.root.children[1];
+        Check(pause.visibleBinding && !pause.visibleBinding->invert, "visible binding");
+        Check(pause.children[0].visibleBinding && pause.children[0].visibleBinding->invert, "negated visible binding");
+    }
+    Check(HasError(Mui::Parse("<Canvas><Text>{A.b} and {A.c}</Text></Canvas>"), 1, "one field"), "two bindings in one Text");
+    Check(HasError(Mui::Parse("<Canvas><Text>{A}</Text></Canvas>"), 1, "{Class.field}"), "malformed binding");
+    Check(HasError(Mui::Parse("<Canvas><Text visible=\"maybe\">x</Text></Canvas>"), 1, "{!Class.field}"), "bad visible value");
+    std::string many = "<Canvas>";
+    for (int i = 0; i < 65; ++i) many += "<Text>{A.b}</Text>";
+    Check(HasError(Mui::Parse(many + "</Canvas>"), 1, "at most 64"), "PS1 dynamic text cap");
     Check(Mui::Hash("a") != Mui::Hash("b") && Mui::Hash("a") == Mui::Hash("a"), "stable hash");
 
     if (failures) return 1;

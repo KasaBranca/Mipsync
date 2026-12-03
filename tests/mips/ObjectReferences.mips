@@ -29,6 +29,12 @@ class ObjectReferences : MipsBehaviour {
         referencesOK = referencesOK && value.x > 0.59 && value.x < 0.61
             && GetComponent<Transform>(target).rotation.y == 45 && target.GetComponent<Health>().x == 3;
     }
+    public void UpdateHud() {
+        target.SetActive(false, false);
+        UI.SetTextNumber(Scene.FindById(target), -12.5, "SCORE {0}");
+    }
+    public void ShowHud() { target.SetActive(true, false); }
+
     void Update() { cleared = cached == null; }
     void OnTriggerEnter() { Destroy(Physics.otherEntityId); }
 }

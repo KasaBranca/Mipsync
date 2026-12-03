@@ -476,7 +476,7 @@ add_test(NAME MipsyncInput COMMAND MipsyncInputTests)
 add_test(NAME MipsyncMipsVM COMMAND MipsyncEngine --test-mips-runtime
     "${CMAKE_SOURCE_DIR}/tests/mips/ArraysCoroutines.mips")
 add_executable(MipsyncComponentPickerTests
-    ${CMAKE_SOURCE_DIR}/tests/EditorComponentPickerTests.cpp editor/EditorComponentPicker.cpp)
+    ${CMAKE_SOURCE_DIR}/tests/EditorComponentPickerTests.cpp editor/EditorComponentPicker.cpp editor/EditorMenu.cpp)
 target_compile_features(MipsyncComponentPickerTests PRIVATE cxx_std_20)
 target_include_directories(MipsyncComponentPickerTests PRIVATE ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(MipsyncComponentPickerTests PRIVATE imgui_lib)
@@ -747,10 +747,32 @@ if(IS_DIRECTORY "${CMAKE_SOURCE_DIR}/templates/ps1")
     endif()
 endif()
 
-# Bundle PCSX-Redux + OpenBIOS (built into pcsx-redux.exe) next to the engine
-# so a fresh Mipsync download can "Build & Run" PS1 targets with zero setup.
-# Populate third_party/ps1_runtime via scripts/fetch_ps1_runtime.ps1 first.
-if(IS_DIRECTORY "${CMAKE_SOURCE_DIR}/third_party/ps1_runtime/emulator")
+# Keep each platform's runtime separate. The upstream macOS bundle includes
+# its own libraries and OpenBIOS, so copy the complete signed app.
+if(APPLE AND (CMAKE_OSX_ARCHITECTURES STREQUAL "arm64" OR
+              (NOT CMAKE_OSX_ARCHITECTURES AND CMAKE_SYSTEM_PROCESSOR STREQUAL "arm64")))
+    option(MIPSYNC_BUNDLE_PS1_RUNTIME "Bundle the Apple Silicon PCSX-Redux runtime" ON)
+    if(MIPSYNC_BUNDLE_PS1_RUNTIME)
+        set(_runtime "${CMAKE_BINARY_DIR}/pcsx-redux-macos-arm64")
+        set(_fetch "${CMAKE_SOURCE_DIR}/scripts/fetch_ps1_runtime_macos.sh")
+        add_custom_command(
+            OUTPUT "${_runtime}/BUILD.txt"
+            BYPRODUCTS
+                "${_runtime}/emulator/PCSX-Redux.app/Contents/MacOS/PCSX-Redux"
+                "${_runtime}/bios/openbios.bin"
+            COMMAND /bin/bash "${_fetch}" "${_runtime}"
+            DEPENDS "${_fetch}"
+            COMMENT "Fetching Apple Silicon PCSX-Redux and OpenBIOS"
+            VERBATIM)
+        add_custom_target(MipsyncMacPs1Runtime DEPENDS "${_runtime}/BUILD.txt")
+        add_dependencies(MipsyncEngine MipsyncMacPs1Runtime)
+        set_property(TARGET MipsyncEngine APPEND PROPERTY LINK_DEPENDS "${_runtime}/BUILD.txt")
+        add_custom_command(TARGET MipsyncEngine POST_BUILD
+            COMMAND /usr/bin/ditto "${_runtime}" "$<TARGET_FILE_DIR:MipsyncEngine>/ps1_runtime"
+            COMMENT "Bundling the macOS PCSX-Redux app"
+            VERBATIM)
+    endif()
+elseif(WIN32 AND EXISTS "${CMAKE_SOURCE_DIR}/third_party/ps1_runtime/emulator/pcsx-redux.exe")
     set(_MIPSYNC_RUNTIME_COPY_COMMAND copy_directory)
     if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.26)
         set(_MIPSYNC_RUNTIME_COPY_COMMAND copy_directory_if_different)
@@ -761,8 +783,8 @@ if(IS_DIRECTORY "${CMAKE_SOURCE_DIR}/third_party/ps1_runtime/emulator")
             "$<TARGET_FILE_DIR:MipsyncEngine>/ps1_runtime"
         COMMENT "Bundling PCSX-Redux PS1 runtime next to executable"
     )
-else()
-    message(STATUS "third_party/ps1_runtime not found; run scripts/fetch_ps1_runtime.ps1 to bundle PCSX-Redux + OpenBIOS.")
+elseif(WIN32)
+    message(STATUS "Run scripts/fetch_ps1_runtime.ps1 to bundle PCSX-Redux and OpenBIOS.")
 endif()
 
 # Bundle Ninja next to the editor so Build PS1 works without a separate install.

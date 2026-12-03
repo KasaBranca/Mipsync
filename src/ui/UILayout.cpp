@@ -99,6 +99,8 @@ namespace {
 void VisitEntityRecursive(Scene& scene, Entity& entity, const UIRect& parentRect, float scaleFactor,
                           const std::function<void(Entity&, const UIRect&)>& visitor,
                           const std::function<void(Entity&, const UIRect&)>& afterSubtree) {
+    // An inactive element hides its whole subtree, like any other entity.
+    if (!entity.IsActive()) return;
     UIRect nodeRect = parentRect;
     if (auto* rect = entity.GetComponent<RectTransformComponent>()) {
         nodeRect = CalcRectInParent(parentRect, *rect, scaleFactor);

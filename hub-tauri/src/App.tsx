@@ -634,7 +634,9 @@ export default function App() {
     <div className="app">
       <aside className="sidebar">
         <div className="brand">
-          <img src="/app-icon.png" alt="" />
+          <svg className="brand-mark" viewBox="0 0 5 5" aria-hidden="true">
+            <path d="M0 0h2v1H1v4H0zM2 1h1v4H2zM3 0h1v1H3zM4 1h1v4H4z" />
+          </svg>
           <div className="brand-title">
             <strong>Mipsync</strong>
             <span>Hub</span>

@@ -3,6 +3,8 @@
 #include <imgui.h>
 
 namespace MipsyncEngine::EditorDropdown {
+inline float RowHeight() { return ImGui::GetTextLineHeight() + 8.0f; }
+
 bool BeginCombo(const char* label, const char* preview, ImGuiComboFlags flags = 0);
 void EndCombo();
 bool Selectable(const char* label, bool selected = false, ImGuiSelectableFlags flags = 0,

@@ -167,6 +167,14 @@ static int pop_args(struct vm_state* vm, host_value* out, int n) {
     return 1;
 }
 
+static uint32_t ui_source_id(host_value target) {
+    if (target.tag == HOST_VAL_NUMBER)
+        return (uint32_t)(target.ival / FIX16_ONE);
+    int index = vm_entity_index(target);
+    const ps1_entity* entity = index >= 0 ? ps1_scene_entity((unsigned int)index) : 0;
+    return entity ? entity->source_entity_id : 0;
+}
+
 static int host_is_string(host_value v) { return v.tag==HOST_VAL_STRING || v.tag==HOST_VAL_NATIVE_STRING; }
 
 static void push_nil(struct vm_state* vm) {
@@ -318,24 +326,37 @@ int host_dispatch(struct vm_state* vm, uint16_t host_id, uint8_t argc) {
 
     switch (host_id) {
         case HF_UI_SET_TEXT:
-            push_bool(vm,argc>=2&&host_is_string(a[1])&&ps1_ui_set_text((uint32_t)(a[0].ival/FIX16_ONE),vm_value_string(vm,a[1])));return 1;
+            push_bool(vm,argc>=2&&host_is_string(a[1])&&ps1_ui_set_text(ui_source_id(a[0]),vm_value_string(vm,a[1])));return 1;
         case HF_UI_SET_TEXT_NUMBER: {
-            char text[24];int value=argc>=2?a[1].ival/FIX16_ONE:0;
-            snprintf(text,sizeof(text),"%d",value);
-            push_bool(vm,argc>=2&&ps1_ui_set_text((uint32_t)(a[0].ival/FIX16_ONE),text));return 1;
+            char text[MIPSYNC_UI_TEXT_BYTES];
+            int value = 0;
+            int length;
+            if (argc >= 2)
+                value = a[1].tag == HOST_VAL_BOOL ? (a[1].ival != 0) : a[1].ival / FIX16_ONE;
+            if (argc >= 3 && host_is_string(a[2])) {
+                const char* format = vm_value_string(vm, a[2]);
+                const char* slot = strstr(format, "{0}");
+                length = slot ? snprintf(text, sizeof(text), "%.*s%d%s", (int)(slot - format), format, value, slot + 3)
+                              : snprintf(text, sizeof(text), "%s", format);
+            } else {
+                length = snprintf(text, sizeof(text), "%d", value);
+            }
+            push_bool(vm, argc >= 2 && length >= 0 && (size_t)length < sizeof(text) &&
+                ps1_ui_set_text(ui_source_id(a[0]), text));
+            return 1;
         }
         case HF_UI_SET_COLOR: {
             uint8_t color[4];int i;
             for(i=0;i<4;++i){int v=argc>=5?(int)(((int64_t)a[i+1].ival*255)/FIX16_ONE):0;if(v<0)v=0;if(v>255)v=255;color[i]=(uint8_t)v;}
-            push_bool(vm,argc>=5&&ps1_ui_set_color((uint32_t)(a[0].ival/FIX16_ONE),color[0],color[1],color[2],color[3]));return 1;
+            push_bool(vm,argc>=5&&ps1_ui_set_color(ui_source_id(a[0]),color[0],color[1],color[2],color[3]));return 1;
         }
         case HF_UI_SET_IMAGE_VISIBLE:
-            push_bool(vm, argc >= 2 && a[0].tag == HOST_VAL_NUMBER &&
-                ps1_ui_set_image_visible((uint32_t)(a[0].ival / FIX16_ONE), a[1].ival != 0));
+            push_bool(vm, argc >= 2 &&
+                ps1_ui_set_image_visible(ui_source_id(a[0]), a[1].ival != 0));
             return 1;
         case HF_UI_SET_TEXT_VISIBLE:
-            push_bool(vm, argc >= 2 && a[0].tag == HOST_VAL_NUMBER &&
-                ps1_ui_set_text_visible((uint32_t)(a[0].ival / FIX16_ONE), a[1].ival != 0));
+            push_bool(vm, argc >= 2 &&
+                ps1_ui_set_text_visible(ui_source_id(a[0]), a[1].ival != 0));
             return 1;
         case HF_APPLICATION_QUIT:
             ps1_application_request_quit();push_nil(vm);return 1;
@@ -567,7 +588,14 @@ int host_dispatch(struct vm_state* vm, uint16_t host_id, uint8_t argc) {
         case HF_ENTITY_SET_ACTIVE: {
             int index = argc >= 1 ? vm_entity_index(a[0]) : -1;
             int active = argc >= 2 && a[1].ival != 0;
-            if (index >= 0) set_entity_active_recursive((unsigned)index, active, 1);
+            if (index >= 0) {
+                if (argc < 3 || a[2].ival != 0)
+                    set_entity_active_recursive((unsigned)index, active, 1);
+                else {
+                    ps1_entity* entity = ps1_scene_mutable_entity((unsigned int)index);
+                    if (entity) entity->inactive = !active;
+                }
+            }
             push_bool(vm, index >= 0);
             return 1;
         }

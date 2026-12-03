@@ -34,13 +34,20 @@ int main() {
         Material authored;
         authored.texturePath = "detail.ppm";
         authored.ps1TextureMaxSize = 256;
+        authored.renderUnlit = true;
         check(Material::Save((root / "detail.nmat").string(), authored, error), "Material save failed");
         Material restored;
         check(Material::Load((root / "detail.nmat").string(), restored, error) && restored.ps1TextureMaxSize == 256,
               "PS1 material size did not survive save and load");
+        check(restored.renderUnlit == true, "Unlit material mode did not survive save and load");
+        authored.renderUnlit = false;
+        check(Material::Save((root / "lit.nmat").string(), authored, error) &&
+              Material::Load((root / "lit.nmat").string(), restored, error) && restored.renderUnlit == false,
+              "Explicit Lit material mode was lost");
         { std::ofstream legacy(root / "legacy.nmat"); legacy << "{\"texture\":\"detail.ppm\"}"; }
         check(Material::Load((root / "legacy.nmat").string(), restored, error) && restored.ps1TextureMaxSize == 64,
               "Legacy materials must retain their original default resolution");
+        check(!restored.renderUnlit.has_value(), "Legacy material unexpectedly overrides renderer lighting");
 
         const std::vector<std::string> paths = {"detail.ppm", "mipsynctile8://detail.ppm", "mipsyncui://detail.ppm"};
         check(EmitTexturesDataC(paths, root.string(), (root / "textures.c").string(), error, {}, {256, 256, 64}),

@@ -11,10 +11,12 @@ and the PS1 build both use.
 2. Write `ui/<Name>.mui` in the project.
 3. `mipsync ui validate ui/<Name>.mui --json` reports every problem with line,
    column and suggestions. Fix all of them before applying.
-4. `mipsync ui apply ui/<Name>.mui --json` generates the entities (Undoable).
-   It also checks that each `onClick` target exists in the scene.
-5. Check the result with `runtime capture --file ui-check.png` (the Game View
-   must be visible) or during Play, then `scene save`.
+4. With the project open in the Editor, run
+   `mipsync ui preview ui/<Name>.mui --image ui-check.png --json`.
+   This draws the Canvas independently of the current Editor view.
+5. Run `mipsync ui apply ui/<Name>.mui --json` to generate the entities. It
+   checks the button handlers and bound fields against the scene.
+6. Test the UI in Play Mode and save the edit scene with `scene save`.
 
 After the first `ui.apply`, the Editor regenerates the UI whenever the file
 changes. Edit the `.mui`, never the generated entities: they are replaced.
@@ -25,9 +27,9 @@ Entity IDs stay the same for elements whose position in the file is unchanged.
 ```xml
 <Canvas reference="320x240">
   <Column anchor="top-left" x="8" y="8" gap="4">
-    <Text id="score" size="16">SCORE 0</Text>
+    <Text id="score" size="16">SCORE {GameFlow.score}</Text>
   </Column>
-  <Panel id="pause" visible="false">
+  <Panel id="pause" visible="{GameFlow.paused}">
     <Image color="#000000a0" />
     <ButtonGroup anchor="center" width="120" align="stretch" gap="4">
       <Button onClick="GameFlow.Resume">Resume</Button>
@@ -49,7 +51,17 @@ Entity IDs stay the same for elements whose position in the file is unchanged.
 
 - `onClick="Class.Method"` calls `public void Method()` (no parameters) on the
   scene entity that has that script. Add the script before `ui.apply`.
-- Give elements an `id` and change them from Mips#:
-  `UI.SetText(Scene.Find("score"), "SCORE " + score)`, `UI.SetTextVisible`,
-  `UI.SetImageVisible`, `UI.SetColor`, or `Scene.Find("pause").SetActive(true)`.
-- `{Script.field}` bindings are not supported yet; set text from the script.
+- A `Text` can include one `{Class.field}` binding with optional text around
+  it. Public `int`, `float`, `double` and `bool` fields are accepted. Text
+  displays integers by truncating toward zero and shows booleans as 0 or 1.
+- Use `visible="{Class.field}"` to show a subtree when the field is nonzero,
+  or `visible="{!Class.field}"` to show it when the field is zero.
+- Apply generates a Mips# controller under `assets/scripts/ui/` when the
+  document has bindings. Keep the generated controller with the saved scene
+  so desktop and PS1 builds can use it.
+- To preview a specific state, pass
+  `--values '{"GameFlow.paused":true,"GameFlow.score":120}'`. The preview uses
+  the scene's configured field values where no override is supplied.
+- For direct Mips# control, give an element an `id` and use calls such as
+  `UI.SetText(Scene.Find("score"), "READY")` or
+  `Scene.Find("pause").SetActive(true)`.

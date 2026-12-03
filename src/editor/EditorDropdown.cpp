@@ -12,8 +12,6 @@ constexpr ImVec4 kMenuText = EditorMenu::Text;
 constexpr ImVec4 kMenuDisabled = EditorMenu::Disabled;
 constexpr float kVerticalPadding = EditorMenu::kRowInset;
 
-float RowHeight() { return ImGui::GetTextLineHeight() + 8.0f; }
-
 void ConstrainHeight(int rows) {
     if (!(ImGui::GetCurrentContext()->NextWindowData.HasFlags & ImGuiNextWindowDataFlags_HasSizeConstraint))
         ImGui::SetNextWindowSizeConstraints(ImVec2(0, 0),

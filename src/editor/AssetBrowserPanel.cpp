@@ -1611,8 +1611,10 @@ void AssetBrowserPanel::DrawFolderTreeNode(const std::string& projectRelPath, co
     }
 
     flags |= ImGuiTreeNodeFlags_FramePadding;
+    ImGui::PushStyleVar(ImGuiStyleVar_SelectableRounding, EditorTheme::ShapeCornerSmall);
     bool open = ImGui::TreeNodeEx(projectRelPath.empty() ? "(root)" : projectRelPath.c_str(),
                                   flags, "%s", "");
+    ImGui::PopStyleVar();
     {
         // Folder glyph + label, drawn like Hierarchy rows.
         const ImVec2 rowMin = ImGui::GetItemRectMin(), rowMax = ImGui::GetItemRectMax();
@@ -1833,7 +1835,7 @@ void AssetBrowserPanel::DrawFileGridCell(const AssetEntry& entry, size_t display
         dl->AddRectFilled(ImVec2(cellPos.x - 2.0f, cellPos.y - 2.0f),
                           ImVec2(cellMax.x + 2.0f, cellMax.y + nameHeight),
                           ImGui::ColorConvertFloat4ToU32(isSelected ? kProjectSelectionBg : kProjectHoverBg),
-                          EditorTheme::ShapeCornerMedium);
+                          EditorTheme::ShapeCornerSmall);
     }
     {
         // Inset artwork so tiles breathe inside their plate.

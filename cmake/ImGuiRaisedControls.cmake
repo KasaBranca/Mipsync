@@ -3,7 +3,7 @@
 function(mipsync_replace_control before after)
     string(FIND "${mipsync_imgui_widgets}" "${before}" position)
     if(position EQUAL -1)
-        message(FATAL_ERROR "The pinned ImGui control changed; review raised-face integration.")
+        message(FATAL_ERROR "The pinned ImGui control changed; review editor control integration.")
     endif()
     string(REPLACE "${before}" "${after}" patched "${mipsync_imgui_widgets}")
     set(mipsync_imgui_widgets "${patched}" PARENT_SCOPE)
@@ -13,7 +13,7 @@ mipsync_replace_control("#include \"imgui_internal.h\""
     "#include \"imgui_internal.h\"\n#include \"editor/EditorSurface.h\"")
 mipsync_replace_control(
     "RenderFrame(bb.Min, bb.Max, col, true, style.FrameRounding);"
-    "MipsyncEngine::EditorSurface::DrawRaisedFace(window->DrawList, bb.Min, bb.Max, col, style.FrameRounding, GetColorU32(ImGuiCol_Border), style.FrameBorderSize, held && hovered);")
+    "MipsyncEngine::EditorSurface::DrawGlassFace(window->DrawList, bb.Min, bb.Max, col, style.FrameRounding, GetColorU32(ImGuiCol_Border), style.FrameBorderSize, held && hovered);")
 mipsync_replace_control(
     "RenderFrame(frame_bb.Min, frame_bb.Max, bg_col, true, style.FrameRounding);"
     "MipsyncEngine::EditorSurface::DrawFlatFace(window->DrawList, frame_bb.Min, frame_bb.Max, bg_col, style.FrameRounding, GetColorU32(ImGuiCol_Border), style.FrameBorderSize, held && hovered);")
@@ -31,7 +31,7 @@ set(combo_before [=[    if (!(flags & ImGuiComboFlags_NoPreview))
             RenderArrow(window->DrawList, ImVec2(value_x2 + style.FramePadding.y, bb.Min.y + style.FramePadding.y), text_col, ImGuiDir_Down, 1.0f);
     }
     RenderFrameBorder(bb.Min, bb.Max, style.FrameRounding);]=])
-set(combo_after [=[    MipsyncEngine::EditorSurface::DrawRaisedFace(window->DrawList, bb.Min, bb.Max, frame_col,
+set(combo_after [=[    MipsyncEngine::EditorSurface::DrawGlassFace(window->DrawList, bb.Min, bb.Max, frame_col,
         style.FrameRounding, GetColorU32(ImGuiCol_Border), style.FrameBorderSize, held && hovered);
     if (!(flags & ImGuiComboFlags_NoArrowButton))
     {
@@ -41,6 +41,11 @@ set(combo_after [=[    MipsyncEngine::EditorSurface::DrawRaisedFace(window->Draw
                 ImVec2(value_x2 + arrow_size * 0.5f, (bb.Min.y + bb.Max.y) * 0.5f), g.FontSize, text_col);
     }]=])
 mipsync_replace_control("${combo_before}" "${combo_after}")
+
+# Unframed tree rows can opt into the same rounding as selectable rows.
+mipsync_replace_control(
+    "RenderFrame(frame_bb.Min, frame_bb.Max, bg_col, false, 0.0f);"
+    "RenderFrame(frame_bb.Min, frame_bb.Max, bg_col, false, style.SelectableRounding);")
 
 # Tree disclosure and submenu marks use the editor's chevron instead of
 # ImGui's filled triangles.

@@ -42,24 +42,15 @@ namespace Mipsync
         public float backgroundPreviewDistance = 12.0f;
 
         [Header("Colliders")]
-        [Tooltip("Export supported colliders on GameObjects tagged ExpObject. Camera switching triggers are always exported.")]
+        [Tooltip("Export supported colliders on GameObjects tagged ExpObject.")]
         public bool includeColliders = true;
 
-        [Tooltip("Layer mask for ExpObject collider export. Camera switching triggers ignore this mask.")]
+        [Tooltip("Layer mask for ExpObject collider export.")]
         public LayerMask colliderLayerMask = ~0;
-
-        [Tooltip("Legacy fallback tag used to mark colliders as camera shot triggers. Prefer Mipsync Camera Zone.")]
-        public string cameraTriggerTag = "MipsyncCameraTrigger";
 
         [Header("Camera")]
         [Tooltip("Mark this camera as the primary PS1 camera.")]
         public bool isPrimaryCamera = true;
-
-        [Tooltip("Deprecated. Use collider tags for camera shot triggers instead.")]
-        public Collider activationTrigger = null;
-
-        [Tooltip("Higher priority shots win when multiple trigger volumes overlap.")]
-        public int shotPriority = 0;
 
         private sealed class CameraExportData
         {
@@ -245,11 +236,9 @@ namespace Mipsync
                     cameraExport.previewEntityId = nextId++;
             }
 
-            var cameraEntityIdByCamera = new Dictionary<Camera, int>();
             var entityIdByTransform = new Dictionary<Transform, int>();
             foreach (var cameraExport in cameraExports)
             {
-                cameraEntityIdByCamera[cameraExport.camera] = cameraExport.entityId;
                 entityIdByTransform[cameraExport.camera.transform] = cameraExport.entityId;
             }
 
@@ -359,17 +348,10 @@ namespace Mipsync
                 if (!IsSupportedCollider(col))
                     continue;
 
-                bool cameraTrigger = IsCameraTriggerCollider(col) ||
-                                     col.GetComponent<MipsyncCameraZone>() != null;
-                if (exporterObjects.Contains(col.gameObject) && !cameraTrigger)
-                    continue; // Ordinary colliders on exporter cameras are not scene objects.
-                if (!cameraTrigger)
-                {
-                    if (!includeColliders || !IsExpObject(col.gameObject))
-                        continue;
-                    if (((1 << col.gameObject.layer) & colliderLayerMask.value) == 0)
-                        continue;
-                }
+                if (exporterObjects.Contains(col.gameObject) || !includeColliders || !IsExpObject(col.gameObject))
+                    continue;
+                if (((1 << col.gameObject.layer) & colliderLayerMask.value) == 0)
+                    continue;
 
                 colliderEntities.Add(col);
             }
@@ -421,7 +403,6 @@ namespace Mipsync
                 entities.Add(BuildColliderEntityJson(
                     col,
                     colliderEntityIdByCollider[col],
-                    cameraEntityIdByCamera,
                     entityIdByTransform));
             }
 
@@ -660,7 +641,6 @@ namespace Mipsync
 
         private string BuildColliderEntityJson(
             Collider col, int id,
-            Dictionary<Camera, int> cameraEntityIdByCamera,
             Dictionary<Transform, int> entityIdByTransform)
         {
             var t = col.transform;
@@ -735,26 +715,6 @@ namespace Mipsync
                 return ""; // Unsupported collider type, skip.
             }
 
-            var cameraZone = col.GetComponent<MipsyncCameraZone>();
-            bool cameraTrigger = IsCameraTriggerCollider(col) || cameraZone != null;
-            int cameraTargetEntityId = 0;
-            if (cameraZone != null)
-            {
-                if (cameraZone.targetCamera != null &&
-                    cameraEntityIdByCamera.TryGetValue(cameraZone.targetCamera, out int targetId))
-                {
-                    cameraTargetEntityId = targetId;
-                }
-                else
-                {
-                    Debug.LogWarning("[MipsyncPS1SceneExporter] Camera Zone has no exported target camera: " +
-                                     GetHierarchyPath(col.transform));
-                }
-            }
-            string cameraTargetJson = cameraTargetEntityId > 0
-                ? $",\n        \"cameraTarget\": {cameraTargetEntityId}"
-                : "";
-
             string json = $@"    {{
       ""id"": {id},
 {parentField}
@@ -766,8 +726,7 @@ namespace Mipsync
         ""halfExtents"": [{halfExtents.x:F6}, {halfExtents.y:F6}, {halfExtents.z:F6}],
         ""radius"": {radius:F6},
         ""capsuleHeight"": {capsuleHeight:F6},
-        ""isTrigger"": {(col.isTrigger || cameraTrigger ? "true" : "false")},
-        ""cameraTrigger"": {(cameraTrigger ? "true" : "false")}{cameraTargetJson}
+        ""isTrigger"": {(col.isTrigger ? "true" : "false")}
       }},
       ""transform"": {{
         ""position"": [{pos.x:F6}, {pos.y:F6}, {pos.z:F6}],
@@ -795,19 +754,6 @@ namespace Mipsync
                 current = current.parent;
             }
             return false;
-        }
-
-        private bool IsCameraTriggerCollider(Collider col)
-        {
-            if (col == null || col.gameObject == null)
-                return false;
-            string tag = col.gameObject.tag;
-            return !string.IsNullOrEmpty(tag) &&
-                   (tag == cameraTriggerTag ||
-                    tag == "MipsyncCameraTrigger" ||
-                    tag == "MipsyncShotTrigger" ||
-                    tag == "CameraTrigger" ||
-                    tag == "ShotTrigger");
         }
 
         private struct PbVertex

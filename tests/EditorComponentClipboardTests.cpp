@@ -52,12 +52,12 @@ int main() try {
     Require(!clipboard.Paste(target), "empty clipboard mutated target");
     auto& collider = source.AddComponent<ColliderComponent>();
     collider.shape = ColliderShape::Capsule; collider.radius = 1.75f;
-    collider.center = {1, 2, 3}; collider.cameraTargetEntityId = 77;
+    collider.center = {1, 2, 3}; collider.isTrigger = true;
     clipboard.Copy(collider); collider.radius = 5; source.RemoveComponent(&collider);
     auto& audio = target.AddComponent<AudioSourceComponent>(); audio.clipPath = "unchanged.wav";
     auto* copied = dynamic_cast<ColliderComponent*>(clipboard.Paste(target, &audio));
     Require(copied && copied->radius == 1.75f && copied->shape == ColliderShape::Capsule &&
-            copied->center == glm::vec3(1,2,3) && copied->cameraTargetEntityId == 77 &&
+            copied->center == glm::vec3(1,2,3) && copied->isTrigger &&
             audio.clipPath == "unchanged.wav", "different-type paste or detached snapshot failed");
     Require(!clipboard.Paste(target, &audio), "existing collider duplicated through an unrelated header");
     target.RemoveComponent(copied);

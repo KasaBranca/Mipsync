@@ -97,8 +97,11 @@ std::shared_ptr<CompiledModule> MipsScriptLoader::CompileFile(
     std::string source;
     try { source = AssetFiles::ReadText(resolved); }
     catch (const std::exception& ex) { errors.push_back(ex.what()); return nullptr; }
-    const std::string fileName = PathUtf8::ToString(resolved);
+    return CompileSource(source, PathUtf8::ToString(resolved), errors);
+}
 
+std::shared_ptr<CompiledModule> MipsScriptLoader::CompileSource(
+    const std::string& source, const std::string& fileName, std::vector<std::string>& errors) {
     Lexer lexer(source, fileName);
     const std::vector<Token>& tokens = lexer.Tokenize();
     errors.insert(errors.end(), lexer.GetErrors().begin(), lexer.GetErrors().end());

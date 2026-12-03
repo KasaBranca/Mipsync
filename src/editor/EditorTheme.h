@@ -200,6 +200,7 @@ public:
     static ImVec4 BorderLight;
     static ImVec4 BorderDark;
 
+    static constexpr float FramePaddingY         = 5.0f;
     static constexpr float ButtonHeight          = 28.0f;
     static constexpr float ShapeCornerExtraSmall = 3.0f;
     static constexpr float ShapeCornerSmall      = 5.0f;

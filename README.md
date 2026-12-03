@@ -142,9 +142,11 @@ cmake --preset default && cmake --build --preset default
 ./build/src/MipsyncEngine --project /path/to/project
 ```
 
-The Hub, its installer, and the bundled emulator are Windows-only for now. On macOS,
-set `PSN00BSDK` to a PSn00bSDK built for macOS, and install PCSX-Redux or DuckStation
-in `/Applications` or choose an emulator in Build Settings.
+Apple Silicon builds bundle the native PCSX-Redux app and OpenBIOS. CMake
+downloads the pinned upstream build alongside the editor. For an offline
+editor-only build, configure with `-DMIPSYNC_BUNDLE_PS1_RUNTIME=OFF`. On Intel
+Macs, choose an installed emulator in Build Settings. Set `PSN00BSDK` to a
+PSn00bSDK built for macOS to compile PS1 games.
 
 A Mipsync project directory contains a `nostalty.project` file.
 

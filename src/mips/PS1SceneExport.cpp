@@ -125,20 +125,6 @@ static float Fract01(float v) {
     return v;
 }
 
-static bool IsCameraTriggerTag(const json& ent) {
-    std::string tag;
-    if (ent.contains("unityTag") && ent["unityTag"].is_string())
-        tag = ent["unityTag"].get<std::string>();
-    else if (ent.contains("tag") && ent["tag"].is_string())
-        tag = ent["tag"].get<std::string>();
-    std::transform(tag.begin(), tag.end(), tag.begin(),
-                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    return tag == "mipsynccameratrigger" ||
-           tag == "mipsyncshottrigger" ||
-           tag == "cameratrigger" ||
-           tag == "shottrigger";
-}
-
 static uint8_t UvToPsxU(float u, int texSize) {
     if (texSize < 2)
         texSize = 2;
@@ -433,6 +419,7 @@ void ResolveEntityAppearances(const std::string& projectRoot, const fs::path& sc
             std::string err;
             const fs::path matAbs = BuiltinAssets::ResolveAssetPath(root, e.materialPath);
             if (Material::Load(PathUtf8::ToString(matAbs), mat, err)) {
+                e.renderUnlit = mat.renderUnlit.value_or(e.renderUnlit);
                 e.color[0] = ToByte01(mat.color.r);
                 e.color[1] = ToByte01(mat.color.g);
                 e.color[2] = ToByte01(mat.color.b);
@@ -3342,7 +3329,10 @@ static json FilterActivePs1Entities(
                 if (activeIt != resolved.end())
                     active = activeIt->second;
             }
-            if (!active) {
+            // Inactive UI stays in the build, starting hidden, so scripts can
+            // show it with SetActive as on PC. Other inactive entities are omitted.
+            const bool ui = source.contains("rectTransform") || source.contains("canvas");
+            if (!active && !ui) {
                 if (id != 0)
                     outInactiveSourceIds.insert(id);
                 return false;
@@ -3908,11 +3898,6 @@ void FlattenEntityJson(const json& ent, Ps1SceneExportResult& result, uint32_t& 
         e.colliderCapsuleHeight = col.value("capsuleHeight", 0.0f);
         e.colliderIsTrigger = col.value("isTrigger", false);
         e.colliderConvex = col.value("convex", true);
-        e.colliderCameraShotTrigger =
-            col.value("cameraTrigger", col.value("shotTrigger", IsCameraTriggerTag(ent)));
-        e.colliderCameraTargetId = col.value("cameraTarget", 0u);
-        if (e.colliderCameraShotTrigger)
-            e.colliderIsTrigger = true;
     }
 
     if (ent.contains("camera")) {
@@ -3943,11 +3928,6 @@ void FlattenEntityJson(const json& ent, Ps1SceneExportResult& result, uint32_t& 
                 fc.value("cullSkinnedMeshes", true);
         }
         e.prerenderedBackgroundPath = cam.value("prerenderedBackground", std::string{});
-        if (cam.contains("shot") && cam["shot"].is_object()) {
-            const json& shot = cam["shot"];
-            e.cameraShotTriggerId = shot.value("trigger", 0u);
-            e.cameraShotPriority = shot.value("priority", 0);
-        }
     }
 
     if (ent.contains("audioSource") && ent["audioSource"].is_object()) {
@@ -4693,8 +4673,6 @@ bool EmitSceneDataC(const Ps1SceneExportResult& data, const std::string& outCFil
                 << ToFixed16(e.cameraNear) << ", "
                 << ToFixed16(e.cameraFar) << ", "
                 << static_cast<int>(e.cameraBackgroundTextureIndex) << ", "
-                << e.cameraShotTriggerEntityIndex << ", "
-                << e.cameraShotPriority << ", "
                 << e.colliderShape << ", "
                 << "{" << ToFixed16(e.colliderCenter[0]) << ", "
                 << ToFixed16(e.colliderCenter[1]) << ", "
@@ -4707,8 +4685,6 @@ bool EmitSceneDataC(const Ps1SceneExportResult& data, const std::string& outCFil
                 << (e.colliderIsTrigger ? 1 : 0) << ", "
                 << (e.colliderConvex ? 1 : 0) << ", "
                 << e.colliderMeshIndex << "u, "
-                << (e.colliderCameraShotTrigger ? 1 : 0) << ", "
-                << e.colliderCameraTargetEntityIndex << ", "
                 << static_cast<int>(e.audioClipIndex) << ", "
                 << (e.audioEnabled ? 1 : 0) << ", "
                 << (e.audioPlayOnAwake ? 1 : 0) << ", "
@@ -8285,23 +8261,13 @@ bool ExportPs1SceneAndScripts(const std::string& projectRoot,
                 e.parentEntityIndex = parentIt->second;
         }
 
-        // Resolve camera shot trigger references and pick the initial camera by priority.
+        // Resolve rigid roots and pick the primary camera, falling back to the first camera.
         int bestPrimaryCamera = -1;
         int bestAnyCamera = -1;
         for (size_t i = 0; i < outResult.entities.size(); ++i) {
             auto& e = outResult.entities[i];
             if (prefabSourceIds.contains(e.sourceEntityId))
                 continue;
-            if (e.hasCamera && e.cameraShotTriggerId != 0) {
-                auto it = entityIndexBySourceId.find(e.cameraShotTriggerId);
-                if (it != entityIndexBySourceId.end())
-                    e.cameraShotTriggerEntityIndex = it->second;
-            }
-            if (e.colliderCameraTargetId != 0) {
-                auto it = entityIndexBySourceId.find(e.colliderCameraTargetId);
-                if (it != entityIndexBySourceId.end())
-                    e.colliderCameraTargetEntityIndex = it->second;
-            }
             if (e.rigidRootEntityId != 0) {
                 auto it = entityIndexById.find(e.rigidRootEntityId);
                 if (it != entityIndexById.end())

@@ -1216,12 +1216,9 @@ bool Compiler::TryCompileBuiltinCall(const Ast::CallExpr& call) {
     if (!member.object)
         return false;
 
-    if (methodName == "SetActive" && argc == 1) {
+    if (methodName == "SetActive" && (argc == 1 || argc == 2)) {
         CompileExpression(*member.object);
-        CompileExpression(*call.arguments[0]);
-        m_Writer.EmitOp(OpCode::CallHost);
-        m_Writer.EmitU16(static_cast<uint16_t>(HostFunc::Entity_SetActive));
-        m_Writer.EmitU8(2);
+        emit(HostFunc::Entity_SetActive, static_cast<uint8_t>(argc + 1));
         return true;
     }
     if (methodName == "IsActive" && argc == 0) {
@@ -1499,7 +1496,7 @@ bool Compiler::TryCompileBuiltinCall(const Ast::CallExpr& call) {
         return true;
     }
     if(targetName=="UI"&&methodName=="SetText"&&argc==2){emit(HostFunc::UI_SetText,2);return true;}
-    if(targetName=="UI"&&methodName=="SetTextNumber"&&argc==2){emit(HostFunc::UI_SetTextNumber,2);return true;}
+    if(targetName=="UI"&&methodName=="SetTextNumber"&&(argc==2||argc==3)){emit(HostFunc::UI_SetTextNumber,static_cast<uint8_t>(argc));return true;}
     if(targetName=="UI"&&methodName=="SetColor"&&argc==5){emit(HostFunc::UI_SetColor,5);return true;}
     if (targetName == "UI" && methodName == "SetImageVisible" && argc == 2) {
         emit(HostFunc::UI_SetImageVisible, 2);

@@ -217,8 +217,10 @@ channel targets. `animation.list --model ...` returns the clip subset.
 expose model/controller/state, meshPart and PS1 export settings. Use
 `animator.set --entity ... --properties '{...}'`, `skinned-mesh.set` or
 `component.set --component MeshRenderer` to author typed properties with Undo.
-Both renderer types support `renderType: "Lit"` (default) and `"Unlit"`.
-Unlit skips lighting on desktop and PS1.
+Set lighting on the assigned material with `material.create --render-type Lit`
+or `--render-type Unlit`. An explicit material mode applies to all its mesh and
+skinned-mesh users on desktop and PS1. Legacy renderer values still load when
+the material has no render type.
 
 Read `animator.controller.schema` before creating a controller, then use
 `animator.controller.set --path assets/animations/Controller.ncontroller

@@ -1737,7 +1737,7 @@ bool VM::Execute(ScriptInstance& instance, const CompiledMethod& method,
             }
             case HostFunc::UI_SetTextVisible: {
                 Entity* target = argc >= 2 && m_Scene
-                    ? m_Scene->FindEntity(static_cast<uint32_t>(NumberValue(args[0]))) : nullptr;
+                    ? ResolveEntity(args[0]) : nullptr;
                 auto* text = target ? target->GetComponent<UITextComponent>() : nullptr;
                 if (text) text->enabled = IsTruthy(args[1]);
                 pushNumber(text ? 1.0 : 0.0);
@@ -1745,10 +1745,18 @@ bool VM::Execute(ScriptInstance& instance, const CompiledMethod& method,
             }
             case HostFunc::UI_SetText:
             case HostFunc::UI_SetTextNumber: {
-                Entity* target=argc>=2&&m_Scene?m_Scene->FindEntity(static_cast<uint32_t>(NumberValue(args[0]))):nullptr;
+                Entity* target=argc>=2&&m_Scene?ResolveEntity(args[0]):nullptr;
                 auto* text=target?target->GetComponent<UITextComponent>():nullptr;
                 std::string value;
-                if(func==HostFunc::UI_SetTextNumber&&argc>=2)value=std::to_string(static_cast<int>(std::clamp(NumberValue(args[1]),-32768.,32767.)));
+                if(func==HostFunc::UI_SetTextNumber&&argc>=2){
+                    value=std::to_string(static_cast<int>(std::clamp(NumberValue(args[1]),-32768.,32767.)));
+                    // Optional format: the first "{0}" is replaced by the number.
+                    if(argc>=3&&args[2].tag==Value::Tag::String){
+                        std::string format=ResolveString(args[2]);
+                        const size_t slot=format.find("{0}");
+                        value=slot==std::string::npos?format:format.replace(slot,3,value);
+                    }
+                }
                 else if(argc>=2&&args[1].tag==Value::Tag::String)value=ResolveString(args[1]);
                 else text=nullptr;
                 if(value.size()>=MIPSYNC_UI_TEXT_BYTES)text=nullptr;
@@ -1756,7 +1764,7 @@ bool VM::Execute(ScriptInstance& instance, const CompiledMethod& method,
                 pushNumber(text?1:0);break;
             }
             case HostFunc::UI_SetColor: {
-                Entity* target=argc>=5&&m_Scene?m_Scene->FindEntity(static_cast<uint32_t>(NumberValue(args[0]))):nullptr;
+                Entity* target=argc>=5&&m_Scene?ResolveEntity(args[0]):nullptr;
                 auto* text=target?target->GetComponent<UITextComponent>():nullptr;
                 auto* image=target?target->GetComponent<UIImageComponent>():nullptr;
                 if(text||image){glm::vec4 color;for(int i=0;i<4;++i)color[i]=static_cast<float>(std::clamp(NumberValue(args[i+1]),0.,1.));if(text)text->color=color;if(image)image->color=color;}
@@ -1764,7 +1772,7 @@ bool VM::Execute(ScriptInstance& instance, const CompiledMethod& method,
             }
             case HostFunc::UI_SetImageVisible: {
                 Entity* target = argc >= 2 && m_Scene
-                    ? m_Scene->FindEntity(static_cast<uint32_t>(NumberValue(args[0]))) : nullptr;
+                    ? ResolveEntity(args[0]) : nullptr;
                 auto* image = target ? target->GetComponent<UIImageComponent>() : nullptr;
                 if (image) image->enabled = IsTruthy(args[1]);
                 pushNumber(image ? 1.0 : 0.0);

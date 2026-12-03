@@ -134,8 +134,8 @@ public:
         if (index == 0) corners = ImDrawFlags_RoundCornersLeft;
         if (index == count - 1)
             corners = index == 0 ? ImDrawFlags_RoundCornersAll : ImDrawFlags_RoundCornersRight;
-        EditorSurface::DrawRaisedFace(m_Draw, min, max, ImGui::ColorConvertFloat4ToU32(face),
-                                      EditorTheme::ShapeCornerMedium, 0, 0,
+        EditorSurface::DrawGlassFace(m_Draw, min, max, ImGui::ColorConvertFloat4ToU32(face),
+                                      (max.y - min.y) * 0.5f, 0, 0,
                                       ImGui::IsItemActive(), 1.0f, corners);
     }
 

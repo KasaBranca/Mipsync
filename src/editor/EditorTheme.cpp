@@ -432,7 +432,7 @@ void EditorTheme::Apply() {
     s.TabRounding = ShapeCornerSmall;
 
     s.WindowPadding = ImVec2(10.0f, 10.0f);
-    s.FramePadding = ImVec2(8.0f, 5.0f);
+    s.FramePadding = ImVec2(8.0f, FramePaddingY);
     s.ItemSpacing = ImVec2(8.0f, 6.0f);
     s.ItemInnerSpacing = ImVec2(6.0f, 4.0f);
     s.CellPadding = ImVec2(6.0f, 3.0f);

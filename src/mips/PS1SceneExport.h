@@ -143,9 +143,6 @@ struct Ps1ExportedEntity {
     bool cameraFrustumCullSkinned = true;
     std::string prerenderedBackgroundPath; // project-relative PNG for pre-rendered BG
     uint8_t cameraBackgroundTextureIndex = 0; // 0 = none; 1+ into texturePaths
-    uint32_t cameraShotTriggerId = 0;
-    int cameraShotTriggerEntityIndex = -1;
-    int cameraShotPriority = 0;
 
     /// Collider data parsed from .nscene
     int colliderShape = -1; // -1=none, 0=box, 1=sphere, 2=capsule, 3=mesh-plane
@@ -156,9 +153,6 @@ struct Ps1ExportedEntity {
     bool colliderIsTrigger = false;
     bool colliderConvex = true;
     uint16_t colliderMeshIndex = 0;
-    bool colliderCameraShotTrigger = false;
-    uint32_t colliderCameraTargetId = 0;
-    int colliderCameraTargetEntityIndex = -1;
 
     std::string audioClipPath;
     bool audioSfx = false;

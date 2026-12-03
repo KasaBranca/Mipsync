@@ -26,61 +26,68 @@ inline void DrawFlatFace(ImDrawList* draw, ImVec2 min, ImVec2 max, ImU32 color,
     }
 }
 
-// Pressable controls: buttons, dropdowns and transport/plate buttons (patched
-// into ImGui by cmake/ImGuiRaisedControls.cmake). Only the face is shaded;
-// labels, icons and hit rectangles stay untouched.
-inline void DrawRaisedFace(ImDrawList* draw, ImVec2 min, ImVec2 max, ImU32 color,
-                           float rounding, ImU32 border = 0, float borderSize = 0,
-                           bool pressed = false, float scale = 1.0f,
-                           ImDrawFlags corners = ImDrawFlags_RoundCornersAll) {
+// Tint the surface with the control's state color, then add reflections along
+// the upper and lower edges. Segment joins clip the outline at the shared edge.
+inline void DrawGlassFace(ImDrawList* draw, ImVec2 min, ImVec2 max, ImU32 color,
+                          float rounding, ImU32 border = 0, float borderSize = 0,
+                          bool pressed = false, float scale = 1.0f,
+                          ImDrawFlags corners = ImDrawFlags_RoundCornersAll) {
     if (!draw || max.x <= min.x || max.y <= min.y) return;
-    const ImDrawListFlags saved = draw->Flags;
+    if (!(color & IM_COL32_A_MASK)) {
+        DrawFlatFace(draw, min, max, color, rounding, border, borderSize);
+        return;
+    }
+
+    const ImVec4 tint = ImGui::ColorConvertU32ToFloat4(color);
+    const float edgeWidth = std::max(1.0f, scale);
+    const float halfEdge = std::max(borderSize, edgeWidth) * 0.5f;
+    const auto savedFlags = draw->Flags;
     draw->Flags |= ImDrawListFlags_AntiAliasedLines;
     draw->Flags &= ~ImDrawListFlags_AntiAliasedLinesUseTex;
     draw->PushClipRect(min, max, true);
-    const float halfBorder = borderSize * 0.5f;
-    const ImVec2 faceMin(min.x + halfBorder, min.y + halfBorder);
-    const ImVec2 faceMax(max.x - halfBorder, max.y - halfBorder);
-    const float radius = std::max(0.0f, rounding - halfBorder);
-    const ImVec4 face = ImGui::ColorConvertU32ToFloat4(color);
-    auto shade = [&](float amount) {
-        return ImGui::ColorConvertFloat4ToU32(ImVec4(
-            std::clamp(face.x + amount, 0.0f, 1.0f),
-            std::clamp(face.y + amount, 0.0f, 1.0f),
-            std::clamp(face.z + amount, 0.0f, 1.0f), face.w));
-    };
-    const int start = draw->VtxBuffer.Size;
-    draw->AddRectFilled(faceMin, faceMax, color, radius, corners);
-    ImGui::ShadeVertsLinearColorGradientKeepAlpha(draw, start, draw->VtxBuffer.Size,
-        faceMin, ImVec2(faceMin.x, faceMax.y),
-        shade(pressed ? -0.025f : 0.065f), shade(pressed ? 0.015f : -0.045f));
 
-    // Continuous rounded contours fade into the sides. No offset rectangle or
-    // detached corner strokes: all light/shadow is clipped inside the face.
-    const float inset = std::max(0.75f, scale);
-    const ImVec2 innerMin(faceMin.x + inset, faceMin.y + inset);
-    const ImVec2 innerMax(faceMax.x - inset, faceMax.y - inset);
-    if (innerMax.x > innerMin.x && innerMax.y > innerMin.y) {
-        const float fadeHeight = std::max(1.0f, (faceMax.y - faceMin.y) * 0.35f);
-        auto rim = [&](bool top, ImU32 tint) {
-            const int rimStart = draw->VtxBuffer.Size;
-            draw->AddRect(innerMin, innerMax, tint, std::max(0.0f, radius - inset),
-                          corners, std::max(0.65f, scale));
-            for (int i = rimStart; i < draw->VtxBuffer.Size; ++i) {
-                auto& vertex = draw->VtxBuffer[i];
-                const float distance = top ? vertex.pos.y - innerMin.y : innerMax.y - vertex.pos.y;
-                const float opacity = (1.0f - std::clamp(distance / fadeHeight, 0.0f, 1.0f)) * face.w;
-                const ImU32 alpha = ImU32(((vertex.col >> IM_COL32_A_SHIFT) & 255u) * opacity);
-                vertex.col = (vertex.col & ~IM_COL32_A_MASK) | (alpha << IM_COL32_A_SHIFT);
-            }
-        };
-        rim(true, pressed ? IM_COL32(0, 0, 0, 45) : IM_COL32(255, 255, 255, 48));
-        rim(false, pressed ? IM_COL32(255, 255, 255, 20) : IM_COL32(0, 0, 0, 58));
+    constexpr auto leftCorners = ImDrawFlags_RoundCornersTopLeft | ImDrawFlags_RoundCornersBottomLeft;
+    constexpr auto rightCorners = ImDrawFlags_RoundCornersTopRight | ImDrawFlags_RoundCornersBottomRight;
+    if ((corners & leftCorners) == 0) min.x -= halfEdge + edgeWidth + 1.0f;
+    if ((corners & rightCorners) == 0) max.x += halfEdge + edgeWidth + 1.0f;
+
+    const int fillStart = draw->VtxBuffer.Size;
+    const ImVec4 top = ImLerp(tint, ImVec4(0.79f, 0.87f, 0.97f, tint.w), pressed ? 0.07f : 0.20f);
+    const ImVec4 bottom = ImLerp(tint, ImVec4(0.11f, 0.15f, 0.22f, tint.w), 0.24f);
+    draw->AddRectFilled(min, max, color, rounding, corners);
+    const float height = max.y - min.y;
+    for (int i = fillStart; i < draw->VtxBuffer.Size; ++i) {
+        auto& vertex = draw->VtxBuffer[i];
+        const float y = ImSaturate((vertex.pos.y - min.y) / height);
+        ImVec4 glass = ImLerp(top, bottom, y);
+        const float coverage = ImGui::ColorConvertU32ToFloat4(vertex.col).w;
+        glass.w = coverage * ImLerp(pressed ? 0.74f : 0.68f, 0.42f, y);
+        vertex.col = ImGui::ColorConvertFloat4ToU32(glass);
     }
-    if (borderSize > 0 && (border & IM_COL32_A_MASK))
-        draw->AddRect(faceMin, faceMax, border, radius, corners, borderSize);
+
+    const ImVec2 rimMin(min.x + halfEdge, min.y + halfEdge);
+    const ImVec2 rimMax(max.x - halfEdge, max.y - halfEdge);
+    if (rimMax.x > rimMin.x && rimMax.y > rimMin.y) {
+        const int rimStart = draw->VtxBuffer.Size;
+        const float rimRounding = std::max(0.0f, rounding - halfEdge);
+        draw->AddRect(rimMin, rimMax, IM_COL32_WHITE, rimRounding, corners, edgeWidth);
+        const ImVec4 borderTint = ImGui::ColorConvertU32ToFloat4(border);
+        for (int i = rimStart; i < draw->VtxBuffer.Size; ++i) {
+            auto& vertex = draw->VtxBuffer[i];
+            const float y = ImSaturate((vertex.pos.y - rimMin.y) / (rimMax.y - rimMin.y));
+            const float upper = 1.0f - y;
+            const float reflection = (pressed ? 0.18f : 0.48f) * upper * upper * upper;
+            const float bounce = (pressed ? 0.26f : 0.16f) * y * y * y;
+            ImVec4 light = ImLerp(ImVec4(0.55f, 0.74f, 1.0f, 1.0f),
+                                  ImVec4(0.96f, 0.98f, 1.0f, 1.0f), upper);
+            if (borderSize > 0.0f)
+                light = ImLerp(light, borderTint, borderTint.w * 0.18f);
+            light.w = ImGui::ColorConvertU32ToFloat4(vertex.col).w * tint.w * (0.12f + reflection + bounce);
+            vertex.col = ImGui::ColorConvertFloat4ToU32(light);
+        }
+    }
     draw->PopClipRect();
-    draw->Flags = saved;
+    draw->Flags = savedFlags;
 }
 
 /// Directional chevron used for tree disclosure and submenu marks.

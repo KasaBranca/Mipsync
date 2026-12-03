@@ -1,0 +1,83 @@
+/* Match EditorSurface::DrawGlassFace and the recessed inspector fields. */
+:is(.btn, .support-card-button, .smooth-select-trigger, .toast-close, .nav-highlight) {
+  --glass-radius: var(--radius-sm);
+  --glass-tint: var(--surface-soft);
+  --glass-top: color-mix(in srgb, var(--glass-tint), #c9def7 20%);
+  --glass-bottom: color-mix(in srgb, var(--glass-tint), #1c2638 24%);
+  --glass-top-opacity: 68%;
+  --glass-rim-top: rgb(245 250 255 / 0.52);
+  --glass-rim-bottom: rgb(140 189 255 / 0.25);
+  position: relative;
+  border: 1px solid rgb(182 206 235 / 0.12);
+  border-radius: var(--glass-radius);
+  background: linear-gradient(to bottom,
+    color-mix(in srgb, var(--glass-top) var(--glass-top-opacity), transparent),
+    color-mix(in srgb, var(--glass-bottom) 42%, transparent));
+  background-origin: border-box;
+  color: var(--text);
+}
+
+:is(.btn, .support-card-button, .toast-close, .nav-highlight) {
+  --glass-radius: var(--radius-pill);
+}
+
+:is(.btn, .support-card-button, .smooth-select-trigger, .toast-close):hover:not(:disabled),
+.smooth-select.open > .smooth-select-trigger {
+  --glass-tint: var(--surface-hover);
+}
+
+:is(.btn, .support-card-button, .smooth-select-trigger, .toast-close):active:not(:disabled),
+.nav:has(.nav-item.active:active) > .nav-highlight {
+  --glass-top: color-mix(in srgb, var(--glass-tint), #c9def7 7%);
+  --glass-top-opacity: 74%;
+  --glass-rim-top: rgb(245 250 255 / 0.28);
+  --glass-rim-bottom: rgb(140 189 255 / 0.37);
+}
+
+.btn-primary {
+  --glass-tint: color-mix(in srgb, var(--surface-soft), var(--brand) 66%);
+}
+
+.nav-highlight {
+  --glass-tint: color-mix(in srgb, var(--surface-soft), var(--brand) 48%);
+  position: absolute;
+  transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.btn-primary:hover:not(:disabled) {
+  --glass-tint: color-mix(in srgb, var(--surface-hover), var(--brand-hover) 72%);
+}
+
+.nav:has(.nav-item.active:hover) > .nav-highlight {
+  --glass-tint: color-mix(in srgb, var(--surface-hover), var(--brand-hover) 52%);
+}
+
+:is(.btn, .support-card-button, .smooth-select-trigger, .toast-close, .nav-highlight)::before,
+:is(.btn, .support-card-button, .smooth-select-trigger, .toast-close, .nav-highlight)::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border: 1px solid var(--glass-rim-top);
+  border-radius: inherit;
+  pointer-events: none;
+  mask-image: linear-gradient(to bottom, #000 1px, transparent 55%);
+}
+
+:is(.btn, .support-card-button, .smooth-select-trigger, .toast-close, .nav-highlight)::after {
+  border-color: var(--glass-rim-bottom);
+  mask-image: linear-gradient(to top, #000 1px, transparent 50%);
+}
+
+:is(.search, .field) input,
+:is(.search, .field) input:focus {
+  background: linear-gradient(to bottom, #242424, #303030);
+  box-shadow:
+    inset 0 1px 3px rgb(0 0 0 / 0.32),
+    inset 0 -1px 1px rgb(191 211 233 / 0.18);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nav-highlight {
+    transition: none;
+  }
+}

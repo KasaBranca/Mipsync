@@ -5,8 +5,12 @@
 #include "../animation/AnimatorControllerIO.h"
 #include "../animation/AnimatorRuntime.h"
 #include "../assets/AssetManager.h"
+#include "../assets/Material.h"
 #include "../scene/Scene.h"
 #include "../scene/SceneIO.h"
+#include "../ui/MuiScene.h"
+#include "PS1Export.h"
+#include <chrono>
 #include "../physics/PhysicsWorld.h"
 #include "../../tests/SceneHierarchyTests.h"
 #include "../../tests/EditorSceneSessionTests.h"
@@ -35,9 +39,96 @@ void RunMipsPhase1Tests() {
     }
 }
 
+static bool TestMuiBindings(std::string& error) {
+    namespace fs = std::filesystem;
+    auto& assets = AssetManager::Get();
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    const fs::path root = fs::temp_directory_path() / ("mipsync-mui-test-" + std::to_string(stamp));
+    struct Cleanup {
+        fs::path root;
+        std::string previousRoot;
+        ~Cleanup() {
+            AssetManager::Get().SetProjectRoot(previousRoot);
+            std::error_code ignored;
+            fs::remove_all(root, ignored);
+        }
+    } cleanup{root, assets.GetProjectRoot()};
+    fs::create_directory(root);
+    assets.SetProjectRoot(PathUtf8::ToString(root));
+    std::ofstream(root / "Flow.mips") << R"(
+class Flow : MipsBehaviour {
+    public float score = 3;
+    public bool visible = false;
+    void Start() { score = -0.5; }
+    public void Advance() { score = -1.5; visible = true; }
+})";
+
+    Scene scene;
+    auto* state = scene.CreateEntityWithId(80, "Game");
+    auto& script = state->AddComponent<MipsScriptComponent>();
+    script.scriptPath = "Flow.mips";
+    const auto document = Mui::Parse(R"(<Canvas>
+      <Panel id="hud" visible="{Flow.visible}">
+        <Text id="score">SCORE {Flow.score}</Text>
+        <Text id="flag" visible="false">{Flow.visible}</Text>
+      </Panel>
+    </Canvas>)");
+    MuiScene::ApplyResult applied;
+    if (!MuiScene::Apply(scene, "ui/Hud.mui", document, {}, applied, error))
+        return false;
+
+    const auto scenePath = PathUtf8::ToString(root / "test.nscene");
+    if (!SceneIO::SaveToFile(scene, scenePath, error) || !SceneIO::LoadFromFile(scene, scenePath, error))
+        return false;
+    auto find = [&](const std::string& name) -> Entity* {
+        for (const auto& entity : scene.GetEntities()) {
+            const auto* tag = entity->GetComponent<TagComponent>();
+            if (tag && tag->tag == name) return entity.get();
+        }
+        return nullptr;
+    };
+    auto* hud = find("hud");
+    auto* score = find("score");
+    auto* flag = find("flag");
+    if (!hud || !score || !flag || hud->IsActive() || score->GetComponent<UITextComponent>()->text != "SCORE 3") {
+        error = "MUI edit scene did not initialize its bindings";
+        return false;
+    }
+
+    std::vector<std::string> diagnostics;
+    const auto controller = MipsRuntime::CompileScriptFile(applied.controller, diagnostics);
+    if (!controller || !ValidatePs1Target({*controller}, 1, error)) {
+        if (!diagnostics.empty()) error = diagnostics.front();
+        return false;
+    }
+    MipsRuntime runtime;
+    runtime.OnPlayStarted(scene);
+    runtime.LateUpdate(scene, 0.016f);
+    if (score->GetComponent<UITextComponent>()->text != "SCORE 0" ||
+        flag->GetComponent<UITextComponent>()->text != "0" || hud->IsActive()) {
+        error = "MUI numeric and visibility bindings did not update on the first frame";
+        return false;
+    }
+    if (!runtime.InvokeButtonEvent(scene, 80, "Flow.mips", "Advance", diagnostics)) {
+        error = "MUI test could not invoke Advance";
+        return false;
+    }
+    runtime.LateUpdate(scene, 0.016f);
+    if (score->GetComponent<UITextComponent>()->text != "SCORE -1" ||
+        flag->GetComponent<UITextComponent>()->text != "1" || !hud->IsActive() || flag->IsActive()) {
+        error = "MUI bindings did not follow the updated state";
+        return false;
+    }
+    runtime.OnPlayStopped(scene);
+    return true;
+}
+
 bool RunMipsRuntimeRegressionTests(const char* scriptPath,
                                    std::vector<std::string>& errors) {
     std::string hierarchyError;
+    if (!TestMuiBindings(hierarchyError)) {
+        errors.push_back(hierarchyError); return false;
+    }
     if (!RunMipsObjectReferenceTests(hierarchyError)) {
         errors.push_back(hierarchyError); return false;
     }
@@ -181,6 +272,7 @@ bool RunMipsRuntimeRegressionTests(const char* scriptPath,
     // Keep the headless regression test off the checkerboard texture path,
     // which requires a live graphics context during destruction.
     viewmodelRenderer.materialPath = "assets/materials/headless-missing.nmat";
+    viewmodelRenderer.legacyRenderUnlit = true;
     Entity* inactiveParent = sourceScene.CreateEntity("Inactive Parent");
     inactiveParent->SetActive(false);
     sourceScene.SetParent(viewmodelEntity, inactiveParent);
@@ -211,9 +303,26 @@ bool RunMipsRuntimeRegressionTests(const char* scriptPath,
         loadedButton->onClick.front().methodName != "HandleClick" ||
         !loadedViewmodel ||
         loadedViewmodel->typePreset != SkinnedMeshRendererComponent::TypePreset::Viewmodel ||
+        !loadedViewmodel->IsUnlit() ||
         loadedScene.IsActiveInHierarchy(*loadedViewmodelEntity)) {
         errors.push_back(
-            "scene serialization regression: event, skinned Mesh Type, or active hierarchy did not round-trip");
+            "scene serialization regression: event, skinned mesh settings, or active hierarchy did not round-trip");
+        return false;
+    }
+
+    Material shared;
+    auto& meshRenderer = loadedScene.CreateEntity("Material user")->AddComponent<MeshRendererComponent>();
+    meshRenderer.materialPath = loadedViewmodel->materialPath;
+    shared.renderUnlit = true;
+    AssetManager::Get().ApplyMaterialToSceneUsers(loadedScene, meshRenderer.materialPath, shared);
+    if (!meshRenderer.IsUnlit() || !loadedViewmodel->IsUnlit()) {
+        errors.push_back("Unlit material did not update both renderer types");
+        return false;
+    }
+    shared.renderUnlit = false;
+    AssetManager::Get().ApplyMaterialToSceneUsers(loadedScene, meshRenderer.materialPath, shared);
+    if (meshRenderer.IsUnlit() || loadedViewmodel->IsUnlit()) {
+        errors.push_back("Explicit Lit material did not override legacy renderer lighting");
         return false;
     }
 

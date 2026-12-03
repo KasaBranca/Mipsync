@@ -201,7 +201,7 @@ void RegisterLanguageSymbols(SymbolRegistry& symbols) {
     add("UI.SetTextVisible", "method", "Shows or hides the UIText component on an entity by ID. Available on PC and PS1.", "bool UI.SetTextVisible(int entityId, bool visible)");
     add("UI.SetImageVisible", "method", "Shows or hides the UIImage component on an entity by ID. Available on PC and PS1.", "bool UI.SetImageVisible(int entityId, bool visible)");
     add("UI.SetText", "method", "Updates text on PC/PS1. Maximum 95 UTF-8 bytes; PS1 supports exported glyphs and built-in ASCII digits/letters. Returns false for missing target or exhausted dynamic UI capacity.", "bool UI.SetText(int entityId, string text)",{"UI.SetText(12, \"READY\")"});
-    add("UI.SetTextNumber", "method", "Displays an integer without stacking digit entities. Truncates toward zero, range -32768..32767 on PC/PS1.", "bool UI.SetTextNumber(int entityId, float number)",{"UI.SetTextNumber(12, score)"});
+    add("UI.SetTextNumber", "method", "Displays an integer without stacking digit entities. Truncates toward zero, range -32768..32767 on PC/PS1. An optional literal format replaces its first {0} with the number.", "bool UI.SetTextNumber(int entityId, float number, string format = \"{0}\")",{"UI.SetTextNumber(12, score)","UI.SetTextNumber(12, score, \"SCORE {0}\")"});
     add("UI.SetColor", "method", "Updates text/image RGBA on PC/PS1; channels are clamped to 0..1.", "bool UI.SetColor(int entityId, float r, float g, float b, float a)");
     add("Mathf.Sin", "method", "Returns the sine of a radian angle.", "float Mathf.Sin(float radians)");
     add("Mathf.Cos", "method", "Returns the cosine of a radian angle.", "float Mathf.Cos(float radians)");
@@ -470,7 +470,7 @@ void RegisterCoreCommands(CommandRegistry& commands, SymbolRegistry& symbols) {
              Param("sy", ValueType::Number, false, "Local scale Y.", 1.0),
              Param("sz", ValueType::Number, false, "Local scale Z.", 1.0),
              Param("material", ValueType::Path, false, "Optional project-relative .nmat material."),
-             Param("render-type",ValueType::String,false,"Lit or Unlit.","Lit"),
+             Param("render-type",ValueType::String,false,"Legacy fallback when the material does not specify a render type.","Lit"),
              Param("parent", ValueType::String, false, "Optional parent entity ID or name.")},
             "entity", ExecutionMode::Editor, {SideEffect::EditorMutation},
             {"mipsync entity create Crate --primitive cube --x 2 --y 1 --z -3 --sx 2 --material assets/materials/Crate.nmat"}, ForwardEditor},
@@ -531,7 +531,7 @@ void RegisterCoreCommands(CommandRegistry& commands, SymbolRegistry& symbols) {
              Param("material", ValueType::Path, false, "Project-relative .nmat material, or none."),
              Param("enabled", ValueType::Boolean, false, "Renderer enabled state."),
              Param("editor-only", ValueType::Boolean, false, "Only draw in Scene View."),
-             Param("render-type",ValueType::String,false,"Lit or Unlit."),
+             Param("render-type",ValueType::String,false,"Legacy fallback when the material does not specify a render type."),
              Param("type-preset", ValueType::String, false,
                    "prop, corridor, character, viewmodel or floor."),
              Param("view-model", ValueType::Boolean, false,
@@ -547,7 +547,8 @@ void RegisterCoreCommands(CommandRegistry& commands, SymbolRegistry& symbols) {
              Param("g", ValueType::Number, true, "Green channel, 0..1."),
              Param("b", ValueType::Number, true, "Blue channel, 0..1."),
              Param("a", ValueType::Number, false, "Alpha channel, 0..1.", 1.0),
-             Param("texture", ValueType::Path, false, "Optional project-relative texture path.")},
+             Param("texture", ValueType::Path, false, "Optional project-relative texture path."),
+             Param("render-type", ValueType::String, false, "Material lighting mode, Lit or Unlit.")},
             "material", ExecutionMode::Editor, {SideEffect::ProjectMutation, SideEffect::FilesystemWrite},
             {"mipsync material create assets/materials/Brick.nmat 0.65 0.18 0.12"}, ForwardEditor},
         {"material.apply", "Apply a material to an entity.", "Loads a project .nmat asset and assigns it through AssetManager.",
@@ -605,6 +606,16 @@ void RegisterCoreCommands(CommandRegistry& commands, SymbolRegistry& symbols) {
         "regenerates applied files automatically when they change on disk.",
         {Param("file",ValueType::Path,true,"Project-relative .mui file.")},"ui_apply_result",ExecutionMode::Editor,
         {SideEffect::EditorMutation},{"mipsync ui apply ui/Hud.mui --json"},ForwardEditor});
+    commands.Register({"ui.preview","Render a .mui file to PNG without changing the scene.","Draws only the UI on a solid background, "
+        "independent of which Editor view is open. Bindings use the scene's current field values; override them with --values "
+        "to preview other states such as a pause menu.",
+        {Param("file",ValueType::Path,true,"Project-relative .mui file."),Param("image",ValueType::Path,true,"Output PNG path."),
+         Param("width",ValueType::Integer,false,"PNG width; defaults to twice the reference width."),
+         Param("height",ValueType::Integer,false,"PNG height; defaults to twice the reference height."),
+         Param("background",ValueType::String,false,"Background colour #RRGGBB.","#1f1f24"),
+         Param("values",ValueType::Json,false,"Field values to preview, e.g. {\"GameFlow.paused\":1,\"GameFlow.score\":1200}."),
+         Param("show-hidden",ValueType::Boolean,false,"Also draw elements that start hidden.",false)},"ui_preview_result",
+        ExecutionMode::Editor,{SideEffect::FilesystemWrite},{"mipsync ui preview ui/Hud.mui --image hud.png --json","mipsync ui preview ui/Hud.mui --image pause.png --values '{\"GameFlow.paused\":1}'"},ForwardEditor});
     commands.Register({"component.list","List supported components.","Includes dependencies and multiplicity.",{},"component_list",
         ExecutionMode::Local,{SideEffect::ReadOnly},{"mipsync component list --json"},
         [](const CommandRequest&,CommandContext&){return CommandResult::Ok({{"components",ComponentCatalog()}});}});

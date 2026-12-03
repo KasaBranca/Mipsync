@@ -1,5 +1,6 @@
 #include "EditorComponentPicker.h"
-#include "EditorTheme.h"
+#include "EditorMenu.h"
+#include "EditorDropdown.h"
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <algorithm>
@@ -69,13 +70,8 @@ bool EditorComponentPicker::Begin(const char* popupId) {
         ImGui::SetNextWindowPos(ImVec2(m_PopupX, m_PopupY));
         m_AdjustPosition = false;
     }
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(7 * scale, 7 * scale));
-    ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, 3 * scale);
-    ImGui::PushStyleColor(ImGuiCol_PopupBg, EditorTheme::PanelFace);
-    if (!ImGui::BeginPopup(popupId)) {
-        ImGui::PopStyleColor(); ImGui::PopStyleVar(2);
+    if (!EditorMenu::BeginPopup(popupId))
         return false;
-    }
     m_Entries.clear();
     m_CategoryStack.clear();
     return true;
@@ -105,11 +101,12 @@ void EditorComponentPicker::AddCreateScript() {
 void EditorComponentPicker::Draw(const std::function<void(const char*)>& drawCreateScript) {
     const float scale = ImGui::GetFontSize() / 14.0f;
     const bool opening = m_OpenFrame == ImGui::GetFrameCount();
-    const float rowHeight = ImGui::GetFontSize() + 9 * scale;
+    const float rowHeight = EditorDropdown::RowHeight();
+    const float textInsetY = (rowHeight - ImGui::GetTextLineHeight()) * 0.5f;
     const bool focusSearch = m_FocusSearch;
     m_FocusSearch = false;
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 2 * scale);
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(20 * scale, 3 * scale));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(20 * scale, ImGui::GetStyle().FramePadding.y));
     ImGui::SetNextItemWidth(-1);
     if (focusSearch) ImGui::SetKeyboardFocusHere();
     if (ImGui::InputTextWithHint("##component_search", "Search components", m_Search, sizeof(m_Search))) {
@@ -163,14 +160,19 @@ void EditorComponentPicker::Draw(const std::function<void(const char*)>& drawCre
         }
     }
     auto* draw = ImGui::GetWindowDrawList();
+    if (canGoBack && ImGui::IsItemHovered()) {
+        const auto color = ImGui::IsItemActive() ? EditorMenu::RowPressed : EditorMenu::RowHover;
+        draw->AddRectFilled(header, ImVec2(header.x + width, header.y + rowHeight),
+                            ImGui::GetColorU32(color), EditorTheme::ShapeCornerSmall);
+    }
     if (canGoBack)
-        ImGui::RenderArrow(draw, ImVec2(header.x + 3 * scale, header.y + 5 * scale),
+        ImGui::RenderArrow(draw, ImVec2(header.x + 3 * scale, header.y + textInsetY),
                            ImGui::GetColorU32(ImGuiCol_Text), ImGuiDir_Left, 0.8f);
     const std::string title = m_CreateScript ? "New Script" : searching ? "Search Results"
                                              : m_Path.empty() ? "Component" : Leaf(m_Path);
     const float titleWidth = ImGui::CalcTextSize(title.c_str()).x;
     draw->AddText(ImVec2(header.x + std::max(22 * scale, (width - titleWidth) * 0.5f),
-                         header.y + 4 * scale), ImGui::GetColorU32(ImGuiCol_Text), title.c_str());
+                         header.y + textInsetY), ImGui::GetColorU32(ImGuiCol_Text), title.c_str());
     ImGui::Separator();
 
     struct Row { std::string label, path; const Entry* entry = nullptr; };
@@ -198,16 +200,15 @@ void EditorComponentPicker::Draw(const std::function<void(const char*)>& drawCre
     const float height = m_CreateScript ? std::min(116 * scale, maxHeight)
         : std::clamp(float(rows.size()) * rowHeight, rowHeight * 2, maxHeight);
     const ImVec2 popupPos = ImGui::GetWindowPos();
-    const float popupHeight = ImGui::GetCursorPosY() + height + 7 * scale;
+    const auto* popup = ImGui::GetCurrentWindow();
+    const float popupHeight = ImGui::GetCursorPosY() + height + popup->WindowPadding.y;
     m_PopupHeight = popupHeight;
     m_PopupX = std::max(viewport->WorkPos.x + 4 * scale,
-        std::min(popupPos.x, viewport->WorkPos.x + viewport->WorkSize.x - width - 18 * scale));
+        std::min(popupPos.x, viewport->WorkPos.x + viewport->WorkSize.x - popup->Size.x - 4 * scale));
     m_PopupY = std::max(viewport->WorkPos.y + 4 * scale,
         std::min(m_AnchorY, viewport->WorkPos.y + viewport->WorkSize.y - popupHeight - 4 * scale));
     m_AdjustPosition = m_PopupX != popupPos.x || m_PopupY != popupPos.y;
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 0));
-    ImGui::PushStyleColor(ImGuiCol_HeaderHovered, EditorTheme::Selection);
-    ImGui::PushStyleColor(ImGuiCol_HeaderActive, EditorTheme::Selection);
     ImGui::BeginChild("##component_results", ImVec2(0, height), false);
     std::function<void()> chosen;
     std::string nextPath;
@@ -236,11 +237,11 @@ void EditorComponentPicker::Draw(const std::function<void(const char*)>& drawCre
             const ImVec4 clip(start.x, start.y, right - 18 * scale, start.y + rowHeight);
             draw = ImGui::GetWindowDrawList();
             draw->AddText(ImGui::GetFont(), ImGui::GetFontSize(),
-                           ImVec2(start.x + 9 * scale, start.y + 4 * scale),
+                           ImVec2(start.x + 9 * scale, start.y + textInsetY),
                            ImGui::GetColorU32(enabled ? ImGuiCol_Text : ImGuiCol_TextDisabled),
                            row.label.c_str(), nullptr, 0, &clip);
             if (!row.entry || row.entry->createScript)
-                ImGui::RenderArrow(draw, ImVec2(right - 15 * scale, start.y + 5 * scale),
+                ImGui::RenderArrow(draw, ImVec2(right - 15 * scale, start.y + textInsetY),
                                    ImGui::GetColorU32(ImGuiCol_TextDisabled), ImGuiDir_Right, 0.8f);
             if (ImGui::IsItemHovered() && row.entry && !row.entry->createScript && (searching || !row.entry->detail.empty()))
                 ImGui::SetTooltip("%s", (row.entry->detail.empty() ? row.path : row.entry->detail).c_str());
@@ -252,14 +253,13 @@ void EditorComponentPicker::Draw(const std::function<void(const char*)>& drawCre
         }
     }
     ImGui::EndChild();
-    ImGui::PopStyleColor(2); ImGui::PopStyleVar();
+    ImGui::PopStyleVar();
     if (!nextPath.empty()) m_Path = nextPath;
     if (createNext) { m_CreateScript = true; m_InitializeScript = true; }
     if (chosen) chosen();
 }
 
 void EditorComponentPicker::End() {
-    ImGui::EndPopup();
-    ImGui::PopStyleColor(); ImGui::PopStyleVar(2);
+    EditorMenu::EndPopup();
 }
 } // namespace MipsyncEngine

@@ -10,7 +10,6 @@ static const ps1_entity k_ps1_entities[] = {
         .color_r = 80, .color_g = 120, .color_b = 200,
         .texture_tiling_u_q8 = 256, .texture_tiling_v_q8 = 256,
         .rigid_root_entity_index = -1, .collider_shape = -1,
-        .camera_shot_trigger_index = -1, .collider_camera_target_index = -1
     },
     {
         .id = 2u, .name = "Camera", .parent_entity_index = -1,
@@ -18,7 +17,6 @@ static const ps1_entity k_ps1_entities[] = {
         .rigid_root_entity_index = -1, .collider_shape = -1,
         .has_camera = 1, .camera_primary = 1, .camera_fov = 60 * FIX16_ONE,
         .camera_near = FIX16_ONE / 10, .camera_far = 100 * FIX16_ONE,
-        .camera_shot_trigger_index = -1, .collider_camera_target_index = -1
     }
 };
 

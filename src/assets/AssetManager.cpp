@@ -231,6 +231,7 @@ void AssetManager::Clear() {
 void AssetManager::ApplyMaterialToMeshRenderer(MeshRendererComponent& mr, const Material& mat,
                                                 const std::string& materialPath) {
     mr.materialPath = materialPath;
+    mr.materialRenderUnlit = mat.renderUnlit;
     mr.color = mat.color;
     mr.texturePath = mat.texturePath;
     mr.textureTiling = mat.mainTextureTiling;
@@ -247,6 +248,7 @@ namespace {
 /// No material, or one that cannot be read: Unity's error-shader magenta.
 void ApplyErrorAppearance(MeshRendererComponent& mr) {
     mr.color = MeshRendererComponent::kErrorColor;
+    mr.materialRenderUnlit.reset();
     mr.texturePath.clear();
     mr.textureTiling = { 1.0f, 1.0f };
     mr.textureOffset = { 0.0f, 0.0f };
@@ -285,6 +287,7 @@ void AssetManager::EnsureMeshRendererMaterial(MeshRendererComponent& mr) {
 void AssetManager::ApplyMaterialToSkinnedMeshRenderer(SkinnedMeshRendererComponent& mr, const Material& mat,
                                                       const std::string& materialPath) {
     mr.materialPath = materialPath;
+    mr.materialRenderUnlit = mat.renderUnlit;
     mr.color = mat.color;
     mr.texturePath = mat.texturePath;
     mr.textureTiling = mat.mainTextureTiling;
@@ -294,6 +297,7 @@ void AssetManager::ApplyMaterialToSkinnedMeshRenderer(SkinnedMeshRendererCompone
 
 void AssetManager::ClearSkinnedMeshRendererMaterial(SkinnedMeshRendererComponent& mr) {
     mr.materialPath.clear();
+    mr.materialRenderUnlit.reset();
     mr.texturePath.clear();
     mr.textureTiling = { 1.0f, 1.0f };
     mr.textureOffset = { 0.0f, 0.0f };

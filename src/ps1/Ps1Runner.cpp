@@ -70,9 +70,8 @@ LaunchResult LaunchInEmulator(const LaunchRequest& request) {
     const std::string emulator = ResolveEmulatorPath(request.prefs);
     if (emulator.empty()) {
         result.message =
-            "PS1 emulator not found. The Mipsync release bundles PCSX-Redux next to the "
-            "engine; check that ps1_runtime/emulator/pcsx-redux.exe exists, or set "
-            "MIPSYNC_PS1_EMULATOR / Build Settings → PS1 Emulator manually.";
+            "PS1 emulator not found. Check the bundled runtime under ps1_runtime/emulator "
+            "or choose an emulator in Build Settings (MIPSYNC_PS1_EMULATOR).";
         return result;
     }
 
@@ -118,8 +117,12 @@ LaunchResult LaunchInEmulator(const LaunchRequest& request) {
         const bool userForcesInterpreter = hasToken(request.prefs.extraArgs, "-interpreter");
         const bool userWantsStdout = hasToken(request.prefs.extraArgs, "-stdout");
 
-        // -portable keeps per-user state next to the bundled exe.
-        args << "-portable -run ";
+#ifdef _WIN32
+        // Windows packages keep emulator settings next to the executable.
+        args << "-portable ";
+#endif
+        // On macOS Redux stores settings in the user Library, outside its signed app.
+        args << "-run ";
         // Don't default to dumping emulator logs into the editor stdout.
         // Some BIOS/runtime probes can spam "unknown address" reads/writes forever.
         if (userWantsStdout) {

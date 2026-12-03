@@ -103,8 +103,12 @@ std::string FindBundledEmulator() {
     const fs::path exeDir = ExecutableDir();
     if (exeDir.empty())
         return {};
-    const fs::path bundled = exeDir / "ps1_runtime" / "emulator" /
-                             (std::string("pcsx-redux") + kExecutableSuffix);
+    const fs::path emulatorDir = exeDir / "ps1_runtime" / "emulator";
+#ifdef __APPLE__
+    const fs::path bundled = emulatorDir / "PCSX-Redux.app" / "Contents" / "MacOS" / "PCSX-Redux";
+#else
+    const fs::path bundled = emulatorDir / (std::string("pcsx-redux") + kExecutableSuffix);
+#endif
     if (fs::is_regular_file(bundled, ec))
         return PathUtf8::ToString(bundled);
     return {};
@@ -122,20 +126,28 @@ std::string FindBundledOpenBios() {
 }
 
 std::string ResolveEmulatorPath(const EditorPrefs& prefs) {
-    auto exists = [](const std::string& p) {
+    const auto resolve = [](const std::string& value) -> std::string {
+        if (value.empty())
+            return {};
         std::error_code ec;
-        return !p.empty() && fs::is_regular_file(PathUtf8::FromString(p), ec);
+        fs::path path = PathUtf8::FromString(value);
+#ifdef __APPLE__
+        if (path.extension() == ".app") {
+            const fs::path contents = path / "Contents" / "MacOS";
+            path = contents / path.stem();
+        }
+#endif
+        return fs::is_regular_file(path, ec) ? PathUtf8::ToString(path) : std::string{};
     };
 
-    if (exists(prefs.emulatorPath))
-        return prefs.emulatorPath;
+    if (auto emulator = resolve(prefs.emulatorPath); !emulator.empty())
+        return emulator;
 
     if (const char* env = std::getenv("MIPSYNC_PS1_EMULATOR")) {
-        if (exists(env))
-            return env;
+        if (auto emulator = resolve(env); !emulator.empty())
+            return emulator;
     }
 
-    // Bundled PCSX-Redux next to the editor executable (ships OpenBIOS internally).
     if (auto bundled = FindBundledEmulator(); !bundled.empty())
         return bundled;
 
@@ -158,10 +170,10 @@ std::string ResolveEmulatorPath(const EditorPrefs& prefs) {
         }
     }
 #elif defined(__APPLE__)
-    for (const char* app : {"/Applications/PCSX-Redux.app/Contents/MacOS/pcsx-redux",
+    for (const char* app : {"/Applications/PCSX-Redux.app/Contents/MacOS/PCSX-Redux",
                             "/Applications/DuckStation.app/Contents/MacOS/DuckStation"}) {
-        if (exists(app))
-            return app;
+        if (auto emulator = resolve(app); !emulator.empty())
+            return emulator;
     }
 #endif
 

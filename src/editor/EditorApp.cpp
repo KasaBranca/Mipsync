@@ -624,135 +624,6 @@ bool ProModelerEdgeIsCoplanarInterior(const ProModelerComponent& pb, size_t tria
     return false;
 }
 
-bool EntityWorldAabb(Scene& scene, Entity& entity, glm::vec3& outMin, glm::vec3& outMax) {
-    const glm::mat4 world = scene.GetWorldMatrix(entity);
-    const glm::vec3 worldPos(world[3]);
-    auto* collider = entity.GetComponent<ColliderComponent>();
-    if (!collider || collider->shape == ColliderShape::Mesh) {
-        outMin = outMax = worldPos;
-        return collider != nullptr;
-    }
-
-    glm::vec3 center = glm::vec3(world * glm::vec4(collider->center, 1.0f));
-    glm::vec3 half = collider->halfExtents;
-    if (collider->shape == ColliderShape::Sphere) {
-        half = glm::vec3(collider->radius);
-    } else if (collider->shape == ColliderShape::Capsule) {
-        half = glm::vec3(collider->radius, collider->capsuleHeight * 0.5f + collider->radius,
-                         collider->radius);
-    }
-
-    const glm::vec3 worldHalf =
-        glm::abs(glm::vec3(world[0])) * half.x +
-        glm::abs(glm::vec3(world[1])) * half.y +
-        glm::abs(glm::vec3(world[2])) * half.z;
-    outMin = center - worldHalf;
-    outMax = center + worldHalf;
-    return true;
-}
-
-bool AabbOverlap(const glm::vec3& aMin, const glm::vec3& aMax,
-                 const glm::vec3& bMin, const glm::vec3& bMax) {
-    return aMin.x < bMax.x && aMax.x > bMin.x &&
-           aMin.y < bMax.y && aMax.y > bMin.y &&
-           aMin.z < bMax.z && aMax.z > bMin.z;
-}
-
-bool IsCameraShotTarget(Entity& entity) {
-    for (auto* script : entity.GetComponents<MipsScriptComponent>())
-        if (!script->scriptPath.empty() || script->module) return true;
-    if (auto* rb = entity.GetComponent<RigidbodyComponent>();
-        rb && rb->bodyType != RigidbodyType::Static)
-        return true;
-    if (auto* tag = entity.GetComponent<TagComponent>()) {
-        std::string lower = tag->tag;
-        std::transform(lower.begin(), lower.end(), lower.begin(),
-                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-        if (lower.find("player") != std::string::npos)
-            return true;
-    }
-    return false;
-}
-
-bool IsCameraShotTrigger(Entity& entity) {
-    auto* collider = entity.GetComponent<ColliderComponent>();
-    return collider && collider->enabled && collider->cameraShotTrigger;
-}
-
-float CameraTriggerDistanceSq(Scene& scene, Entity& cameraEntity, const glm::vec3& triggerCenter) {
-    const glm::vec3 cameraPos = glm::vec3(scene.GetWorldMatrix(cameraEntity)[3]);
-    return glm::dot(cameraPos - triggerCenter, cameraPos - triggerCenter);
-}
-
-bool CameraCandidateBeats(Entity* camera, float distanceSq, Entity* other, float otherDistanceSq) {
-    if (!other)
-        return true;
-    if (distanceSq < otherDistanceSq)
-        return true;
-    if (distanceSq > otherDistanceSq)
-        return false;
-
-    auto* cameraComp = camera->GetComponent<CameraComponent>();
-    auto* otherComp = other->GetComponent<CameraComponent>();
-    const int cameraPriority = cameraComp ? cameraComp->shotPriority : 0;
-    const int otherPriority = otherComp ? otherComp->shotPriority : 0;
-    return cameraPriority > otherPriority;
-}
-
-Entity* SelectAdjacentShotCamera(Scene& scene, const glm::vec3& triggerCenter,
-                                 int movementAxis, float movementOnAxis,
-                                 uint32_t activeCameraEntityId) {
-    Entity* nearest = nullptr;
-    Entity* secondNearest = nullptr;
-    float nearestDistSq = std::numeric_limits<float>::max();
-    float secondNearestDistSq = std::numeric_limits<float>::max();
-
-    for (const auto& candidatePtr : scene.GetEntities()) {
-        Entity* candidate = candidatePtr.get();
-        auto* cameraComp = candidate->GetComponent<CameraComponent>();
-        if (!cameraComp || !cameraComp->enabled)
-            continue;
-
-        const float distanceSq = CameraTriggerDistanceSq(scene, *candidate, triggerCenter);
-        if (CameraCandidateBeats(candidate, distanceSq, nearest, nearestDistSq)) {
-            secondNearest = nearest;
-            secondNearestDistSq = nearestDistSq;
-            nearest = candidate;
-            nearestDistSq = distanceSq;
-        } else if (CameraCandidateBeats(candidate, distanceSq, secondNearest, secondNearestDistSq)) {
-            secondNearest = candidate;
-            secondNearestDistSq = distanceSq;
-        }
-    }
-
-    if (!nearest)
-        return nullptr;
-    if (!secondNearest)
-        return nearest;
-
-    if (nearest->GetID() == activeCameraEntityId)
-        return secondNearest;
-    if (secondNearest->GetID() == activeCameraEntityId)
-        return nearest;
-
-    Entity* pair[2] = { nearest, secondNearest };
-    Entity* bestOnSide = nullptr;
-    float bestSideDistSq = std::numeric_limits<float>::max();
-    for (Entity* camera : pair) {
-        const glm::vec3 cameraPos = glm::vec3(scene.GetWorldMatrix(*camera)[3]);
-        const float side = cameraPos[movementAxis] - triggerCenter[movementAxis];
-        if (movementOnAxis * side <= 0.0f)
-            continue;
-        const float distanceSq = glm::dot(cameraPos - triggerCenter, cameraPos - triggerCenter);
-        if (CameraCandidateBeats(camera, distanceSq, bestOnSide, bestSideDistSq)) {
-            bestOnSide = camera;
-            bestSideDistSq = distanceSq;
-        }
-    }
-
-    return bestOnSide ? bestOnSide : nearest;
-}
-
 enum class InspectorComponentLayout { Component, Transform };
 
 /// Structural transforms share the component header but use compact axis rows.
@@ -965,207 +836,6 @@ void EndInspectableComponent(const Component& comp, bool open,
 EditorApp::EditorApp(Engine* engine) : m_Engine(engine) {}
 
 EditorApp::~EditorApp() { Shutdown(); }
-
-void EditorApp::ResetShotCameraState() {
-    m_ActiveShotCameraEntityID = 0;
-    m_ShotCameraStatePrimed = false;
-    m_ShotTriggerOverlap.clear();
-    m_ShotTargetPreviousCenters.clear();
-}
-
-Entity* EditorApp::ResolveActiveShotCameraEntity(bool allowShotSelection) {
-    Scene& scene = m_Engine->GetScene();
-    if (!allowShotSelection) {
-        ResetShotCameraState();
-        return scene.GetPrimaryCameraEntity();
-    }
-
-    Entity* best = nullptr;
-    int bestPriority = std::numeric_limits<int>::min();
-    float bestSideDistance = std::numeric_limits<float>::max();
-    std::unordered_map<uint32_t, glm::vec3> currentTargetCenters;
-    std::vector<uint32_t> processedTriggers;
-
-    for (const auto& targetPtr : scene.GetEntities()) {
-        Entity* target = targetPtr.get();
-        if (!IsCameraShotTarget(*target))
-            continue;
-
-        glm::vec3 targetMin, targetMax;
-        if (!EntityWorldAabb(scene, *target, targetMin, targetMax))
-            continue;
-        currentTargetCenters[target->GetID()] = (targetMin + targetMax) * 0.5f;
-    }
-
-    if (!m_ShotCameraStatePrimed) {
-        for (const auto& triggerPtr : scene.GetEntities()) {
-            Entity* trigger = triggerPtr.get();
-            bool isShotTrigger = IsCameraShotTrigger(*trigger);
-            const uint32_t triggerId = trigger->GetID();
-            if (!isShotTrigger) {
-                for (const auto& cameraPtr : scene.GetEntities()) {
-                    Entity* legacyCamera = cameraPtr.get();
-                    auto* legacyCameraComp = legacyCamera->GetComponent<CameraComponent>();
-                    if (legacyCameraComp && legacyCameraComp->enabled &&
-                        legacyCameraComp->shotTriggerEntityId == triggerId) {
-                        isShotTrigger = true;
-                        break;
-                    }
-                }
-            }
-            if (!isShotTrigger)
-                continue;
-
-            glm::vec3 triggerMin, triggerMax;
-            if (!EntityWorldAabb(scene, *trigger, triggerMin, triggerMax))
-                continue;
-
-            bool nowOverlap = false;
-            for (const auto& targetPtr : scene.GetEntities()) {
-                Entity* target = targetPtr.get();
-                if (target == trigger || !IsCameraShotTarget(*target))
-                    continue;
-                glm::vec3 targetMin, targetMax;
-                if (!EntityWorldAabb(scene, *target, targetMin, targetMax))
-                    continue;
-                if (AabbOverlap(targetMin, targetMax, triggerMin, triggerMax)) {
-                    nowOverlap = true;
-                    break;
-                }
-            }
-            m_ShotTriggerOverlap[triggerId] = nowOverlap;
-        }
-        m_ShotTargetPreviousCenters = std::move(currentTargetCenters);
-        m_ShotCameraStatePrimed = true;
-        Entity* primary = scene.GetPrimaryCameraEntity();
-        m_ActiveShotCameraEntityID = primary ? primary->GetID() : 0;
-        return primary;
-    }
-
-    for (const auto& triggerPtr : scene.GetEntities()) {
-        Entity* trigger = triggerPtr.get();
-        bool nowOverlap = false;
-        Entity* enteredTarget = nullptr;
-        bool isShotTrigger = IsCameraShotTrigger(*trigger);
-
-        const uint32_t triggerId = trigger->GetID();
-        if (std::find(processedTriggers.begin(), processedTriggers.end(), triggerId) != processedTriggers.end())
-            continue;
-
-        if (!isShotTrigger) {
-            for (const auto& cameraPtr : scene.GetEntities()) {
-                Entity* legacyCamera = cameraPtr.get();
-                auto* legacyCameraComp = legacyCamera->GetComponent<CameraComponent>();
-                if (legacyCameraComp && legacyCameraComp->enabled &&
-                    legacyCameraComp->shotTriggerEntityId == triggerId) {
-                    isShotTrigger = true;
-                    break;
-                }
-            }
-        }
-        if (!isShotTrigger)
-            continue;
-        processedTriggers.push_back(triggerId);
-
-        glm::vec3 triggerMin, triggerMax;
-        if (!EntityWorldAabb(scene, *trigger, triggerMin, triggerMax))
-            continue;
-
-        for (const auto& targetPtr : scene.GetEntities()) {
-            Entity* target = targetPtr.get();
-            if (target == trigger || !IsCameraShotTarget(*target))
-                continue;
-
-            glm::vec3 targetMin, targetMax;
-            if (!EntityWorldAabb(scene, *target, targetMin, targetMax))
-                continue;
-            if (!AabbOverlap(targetMin, targetMax, triggerMin, triggerMax))
-                continue;
-
-            nowOverlap = true;
-            enteredTarget = target;
-            break;
-        }
-
-        const bool wasOverlap = m_ShotTriggerOverlap[triggerId];
-        if (nowOverlap && !wasOverlap && enteredTarget) {
-            const uint32_t targetId = enteredTarget->GetID();
-            auto currentIt = currentTargetCenters.find(targetId);
-            auto prevIt = m_ShotTargetPreviousCenters.find(targetId);
-            if (currentIt != currentTargetCenters.end() && prevIt != m_ShotTargetPreviousCenters.end()) {
-                const glm::vec3 triggerCenter = (triggerMin + triggerMax) * 0.5f;
-                const glm::vec3 delta = currentIt->second - prevIt->second;
-                int axis = 0;
-                if (std::abs(delta.y) > std::abs(delta[axis])) axis = 1;
-                if (std::abs(delta.z) > std::abs(delta[axis])) axis = 2;
-                bool hasMotion = false;
-                if (std::abs(delta[axis]) > 0.0001f) {
-                    hasMotion = true;
-                    for (int pass = 0; pass < 2 && !best; ++pass) {
-                        float bestDistanceSq = std::numeric_limits<float>::max();
-                        for (const auto& candidatePtr : scene.GetEntities()) {
-                            Entity* candidateCamera = candidatePtr.get();
-                            auto* candidateCameraComp = candidateCamera->GetComponent<CameraComponent>();
-                            if (!candidateCameraComp || !candidateCameraComp->enabled)
-                                continue;
-                            if (m_ActiveShotCameraEntityID != 0 &&
-                                candidateCamera->GetID() == m_ActiveShotCameraEntityID)
-                                continue;
-
-                            const glm::vec3 cameraPos = glm::vec3(scene.GetWorldMatrix(*candidateCamera)[3]);
-                            const float side = cameraPos[axis] - triggerCenter[axis];
-                            if (pass == 0 && delta[axis] * side <= 0.0f)
-                                continue;
-
-                            const float distanceSq = glm::dot(cameraPos - triggerCenter, cameraPos - triggerCenter);
-                            if (!best ||
-                                distanceSq < bestDistanceSq ||
-                                (distanceSq == bestDistanceSq &&
-                                 candidateCameraComp->shotPriority > bestPriority)) {
-                                best = candidateCamera;
-                                bestPriority = candidateCameraComp->shotPriority;
-                                bestDistanceSq = distanceSq;
-                                bestSideDistance = std::abs(side);
-                            }
-                        }
-                    }
-                }
-
-                if (hasMotion && !best) {
-                    for (const auto& candidatePtr : scene.GetEntities()) {
-                        Entity* candidateCamera = candidatePtr.get();
-                        auto* candidateCameraComp = candidateCamera->GetComponent<CameraComponent>();
-                        if (!candidateCameraComp || !candidateCameraComp->enabled ||
-                            candidateCameraComp->shotTriggerEntityId != triggerId)
-                            continue;
-                        if (!best || candidateCameraComp->shotPriority > bestPriority) {
-                            best = candidateCamera;
-                            bestPriority = candidateCameraComp->shotPriority;
-                        }
-                    }
-                }
-            }
-        }
-        m_ShotTriggerOverlap[triggerId] = nowOverlap;
-    }
-
-    m_ShotTargetPreviousCenters = std::move(currentTargetCenters);
-
-    if (best)
-        m_ActiveShotCameraEntityID = best->GetID();
-
-    if (m_ActiveShotCameraEntityID != 0) {
-        Entity* active = scene.FindEntity(m_ActiveShotCameraEntityID);
-        if (active) {
-            auto* cameraComp = active->GetComponent<CameraComponent>();
-            if (cameraComp && cameraComp->enabled)
-                return active;
-        }
-        m_ActiveShotCameraEntityID = 0;
-    }
-
-    return scene.GetPrimaryCameraEntity();
-}
 
 void EditorApp::Init() {
     MIPSYNC_INFO("Initializing Editor (Dear ImGui)...");
@@ -1405,7 +1075,6 @@ void EditorApp::TickPendingPlaySetup() {
         m_PlaySetupPresented = false;
         switch (m_PlaySetupStep) {
         case 1:
-            ResetShotCameraState();
             m_GameViewFrameValid = false;
             m_GamePointerPressed = m_GamePointerReleased = false;
             break;
@@ -1620,8 +1289,45 @@ bool InspectorSliderInt(const char* label, int* value, int min, int max, bool fo
     });
 }
 
+void PushInspectorFieldPadding() {
+    // Component bodies use compact padding. Use the standard height for controls that need a larger hit area.
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
+                        ImVec2(ImGui::GetStyle().FramePadding.x, EditorTheme::FramePaddingY));
+}
+
+bool InspectorActionButton(const char* label, const ImVec2& size = ImVec2(0, 0)) {
+    PushInspectorFieldPadding();
+    const bool pressed = ImGui::Button(label, size);
+    ImGui::PopStyleVar();
+    return pressed;
+}
+
+bool InspectorPresets(const char* heading, float& value,
+                      std::initializer_list<std::pair<const char*, float>> presets) {
+    ImGui::Spacing();
+    ImGui::TextDisabled("%s", heading);
+    PushInspectorFieldPadding();
+    const auto& style = ImGui::GetStyle();
+    const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+    bool first = true;
+    bool changed = false;
+    for (const auto& [label, preset] : presets) {
+        const float width = ImGui::CalcTextSize(label).x + 2.0f * style.FramePadding.x;
+        if (!first && ImGui::GetItemRectMax().x + style.ItemSpacing.x + width <= right)
+            ImGui::SameLine();
+        if (ImGui::Button(label)) {
+            value = preset;
+            changed = true;
+        }
+        first = false;
+    }
+    ImGui::PopStyleVar();
+    return changed;
+}
+
 bool InspectorInputInt(const char* label, int* value) {
-    return DrawInspectorPropertyRow(label, [&] {
+    PushInspectorFieldPadding();
+    const bool changed = DrawInspectorPropertyRow(label, [&] {
         const bool mixed = InspectorValuesMixed(value);
         if (mixed) {
             int working = *value;
@@ -1637,6 +1343,8 @@ bool InspectorInputInt(const char* label, int* value) {
             PropagateInspectorValues(value);
         return changed;
     });
+    ImGui::PopStyleVar();
+    return changed;
 }
 
 bool InspectorInputText(const char* label, char* value, size_t size) {
@@ -1645,9 +1353,17 @@ bool InspectorInputText(const char* label, char* value, size_t size) {
     });
 }
 
+bool BeginInspectorDropdown(const char* label, const char* preview) {
+    PushInspectorFieldPadding();
+    const bool open = EditorDropdown::BeginCombo(label, preview);
+    ImGui::PopStyleVar();
+    return open;
+}
+
 bool InspectorCombo(const char* label, int* value, const char* const items[], int count,
                     bool forceMixed = false) {
-    return DrawInspectorPropertyRow(label, [&] {
+    PushInspectorFieldPadding();
+    const bool changed = DrawInspectorPropertyRow(label, [&] {
         const bool mixed = forceMixed || InspectorValuesMixed(value);
         const char* preview = mixed ? "-" :
             ((*value >= 0 && *value < count) ? items[*value] : "");
@@ -1667,6 +1383,8 @@ bool InspectorCombo(const char* label, int* value, const char* const items[], in
         }
         return changed;
     });
+    ImGui::PopStyleVar();
+    return changed;
 }
 
 void DrawColorEyedropperGlyph(ImDrawList* drawList, const ImVec2& center, ImU32 color) {
@@ -2092,16 +1810,13 @@ bool DrawAssetReferenceField(EditorApp* editor, const char* label, AssetKind exp
         if (display.empty()) display = path;
     }
 
+    PushInspectorFieldPadding();
     DrawInspectorPropertyRow(label, [&] {
         const float clearWidth = ImGui::GetFrameHeight();
         const float fieldWidth = std::max(
             48.0f, ImGui::GetContentRegionAvail().x - clearWidth - 4.0f);
-        ImGui::PushStyleColor(ImGuiCol_Button, EditorTheme::InputBg);
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, EditorTheme::BtnFaceLight);
-        ImGui::PushStyleColor(ImGuiCol_ButtonActive, EditorTheme::BtnFace);
         const auto action =
             DrawInspectorObjectReferenceButton(display.c_str(), !mixed && !path.empty(), fieldWidth);
-        ImGui::PopStyleColor(3);
 
         if (ImGui::BeginDragDropTarget()) {
             const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(DragDrop::kAssetMove);
@@ -2141,6 +1856,7 @@ bool DrawAssetReferenceField(EditorApp* editor, const char* label, AssetKind exp
             changed = true;
         return false;
     });
+    ImGui::PopStyleVar();
     if (changed)
         PropagateInspectorString(&path);
     return changed;
@@ -2212,7 +1928,6 @@ void EditorApp::StopPlayMode() {
     m_IsPaused = false;
     m_StepOneFrame = false;
     m_PlayCursorLocked = false;
-    ResetShotCameraState();
     Input::SetCursorLocked(false);
     SetMouseCaptureUI(false);
     UpdateSceneDirtyState();
@@ -2236,6 +1951,25 @@ bool EditorApp::CaptureSceneView(const std::string& file,const Camera& camera,in
     } restore{readBinding,drawBinding,viewport};
     Framebuffer preview(width,height);
     RenderSceneToFramebuffer(preview,camera,{static_cast<float>(width),static_cast<float>(height)},0,0,sceneView);
+    return CaptureFramebuffer(preview,file,error);
+}
+
+bool EditorApp::CaptureUiScene(Scene& uiScene,const std::string& file,int width,int height,
+                               const glm::vec4& background,std::string& error) {
+    if(width<16||width>4096||height<16||height>4096){error="Preview dimensions must be 16..4096.";return false;}
+    GLint readBinding=0,drawBinding=0,viewport[4];
+    glGetIntegerv(0x8CAA,&readBinding);glGetIntegerv(0x8CA6,&drawBinding);glGetIntegerv(GL_VIEWPORT,viewport);
+    struct Restore {
+        GLint read,draw; GLint* viewport;
+        ~Restore(){glBindFramebuffer(GL_READ_FRAMEBUFFER,read);glBindFramebuffer(GL_DRAW_FRAMEBUFFER,draw);glViewport(viewport[0],viewport[1],viewport[2],viewport[3]);}
+    } restore{readBinding,drawBinding,viewport};
+    Framebuffer preview(width,height);
+    preview.Bind();
+    glViewport(0,0,width,height);
+    glClearColor(background.r,background.g,background.b,1.0f);
+    glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+    uiScene.RenderUI(m_Engine->GetUIRenderer(),m_FallbackGameCamera,width,height,&preview,0,false,width,height);
+    Renderer::RestoreDefaultOpenGLState();
     return CaptureFramebuffer(preview,file,error);
 }
 
@@ -3106,7 +2840,6 @@ bool EditorApp::LoadScene(bool restartPlayIfWasActive) {
         m_Engine->GetPhysicsWorld().EndPlay();
         m_IsPlaying = false;
         m_IsPaused = false;
-        ResetShotCameraState();
         if (!restartPlayIfWasActive) {
             m_PlayCursorLocked = false;
             Input::SetCursorLocked(false);
@@ -3128,7 +2861,6 @@ bool EditorApp::LoadScene(bool restartPlayIfWasActive) {
 }
 
 void EditorApp::FinishSceneLoad() {
-    ResetShotCameraState();
     ClearEntitySelection();
     if (m_PendingSelectedEntityID != 0 &&
         m_Engine->GetScene().FindEntity(m_PendingSelectedEntityID)) {
@@ -3477,7 +3209,6 @@ void EditorApp::AfterSceneRestoredFromHistory(bool restartUndoRecording) {
     if (m_CommandPreview) return;
     ++m_HistoryRevision;
     Scene& scene = m_Engine->GetScene();
-    ResetShotCameraState();
     if (!scene.FindEntity(m_SelectedEntityID))
         m_SelectedEntityID = 0;
     m_Engine->GetMipsRuntime().SyncEditSnapshot(scene);
@@ -3863,16 +3594,12 @@ void EditorApp::DrawMenuBarPlayButton() {
         ImDrawList* draw = ImGui::GetWindowDrawList();
         const ImVec2 visualMin = pos;
         const ImVec2 max(pos.x + buttonWidth, pos.y + toolbar.ItemHeight());
-        // Raised transport from the 1.0.0f1 release: green while active, red Stop.
-        ImVec4 face = active ? UiTokens::Success : UiTokens::BgTertiary;
-        if (icon == TransportIcon::PlayStop && m_IsPlaying)
-            face = UiTokens::Danger;
-        if (!enabled)
-            face = UiTokens::BgPressed;
-        else if (held)
-            face = UiTokens::BgPressed;
-        else if (hovered && !active)
-            face = UiTokens::BgHover;
+        ImVec4 face = enabled && hovered ? UiTokens::BgHover : UiTokens::BgTertiary;
+        if (active) {
+            const bool stop = icon == TransportIcon::PlayStop;
+            const ImVec4 state = stop ? UiTokens::Danger : UiTokens::Success;
+            face = ImLerp(face, state, held ? 0.42f : hovered ? 0.62f : 0.52f);
+        }
         toolbar.CapsuleFace(face, static_cast<int>(icon), 3, 0.0f);
         const ImU32 iconColor = ImGui::ColorConvertFloat4ToU32(
             enabled ? UiTokens::Icon : UiTokens::IconSecondary);
@@ -5569,7 +5296,7 @@ void EditorApp::DrawPlayerModeUI() {
             ImGui::IsMouseReleased(ImGuiMouseButton_Left));
 
         Scene& scene = m_Engine->GetScene();
-        Entity* cameraEntity = ResolveActiveShotCameraEntity(m_IsPlaying || m_Engine->IsPlayerMode());
+        Entity* cameraEntity = scene.GetPrimaryCameraEntity();
         Camera activeCamera = m_FallbackGameCamera;
 
         if (cameraEntity) {
@@ -5633,7 +5360,7 @@ void EditorApp::DrawGameViewPanel(bool maximized) {
     if (viewportPanelSize.x > 0.0f && viewportPanelSize.y > 0.0f) {
         Scene& scene = m_Engine->GetScene();
 
-        Entity* cameraEntity = ResolveActiveShotCameraEntity(m_IsPlaying || m_Engine->IsPlayerMode());
+        Entity* cameraEntity = scene.GetPrimaryCameraEntity();
         Camera activeCamera = m_FallbackGameCamera;
 
         if (cameraEntity) {
@@ -6269,7 +5996,9 @@ void EditorApp::DrawHierarchyEntityNode(Entity& entity) {
         ImGui::SetNextItemOpen(true, ImGuiCond_Always);
 
     const bool activeInHierarchy = scene.IsActiveInHierarchy(entity);
+    ImGui::PushStyleVar(ImGuiStyleVar_SelectableRounding, EditorTheme::ShapeCornerSmall);
     bool opened = ImGui::TreeNodeEx((void*)(uint64_t)entity.GetID(), flags, "%s", "");
+    ImGui::PopStyleVar();
     {
         const ImVec2 rowMin = ImGui::GetItemRectMin();
         const ImVec2 rowMax = ImGui::GetItemRectMax();
@@ -6278,10 +6007,8 @@ void EditorApp::DrawHierarchyEntityNode(Entity& entity) {
         const float centerY = (rowMin.y + rowMax.y) * 0.5f;
         const bool selected = IsEntitySelected(entity.GetID());
         ImDrawList* rowDraw = ImGui::GetWindowDrawList();
-        const ImVec4 iconTone = !activeInHierarchy ? UiTokens::IconTertiary
-                              : selected ? UiTokens::Icon : UiTokens::IconSecondary;
         DrawEntityIcon(entity, rowDraw, ImVec2(labelX + iconSize * 0.5f, centerY), iconSize,
-                       ImGui::GetColorU32(iconTone));
+                       !activeInHierarchy, selected);
         const ImVec2 textSize = ImGui::CalcTextSize(name.c_str());
         const ImVec2 textPos(labelX + iconSize + 6.0f, std::floor(centerY - textSize.y * 0.5f));
         rowDraw->PushClipRect(ImVec2(textPos.x, rowMin.y), rowMax, true);
@@ -6992,16 +6719,9 @@ void EditorApp::DrawInspectorPanel() {
             ImGui::BeginChild("##unity_object_header", ImVec2(-1.0f, 82.0f));
             const ImVec2 iconMin = ImGui::GetCursorScreenPos();
             ImGui::Dummy(ImVec2(36.0f, 36.0f));
-            {
-                // Object glyph on a rounded tile, matching Hierarchy icons.
-                ImDrawList* headerDraw = ImGui::GetWindowDrawList();
-                headerDraw->AddRectFilled(iconMin, ImVec2(iconMin.x + 30.0f, iconMin.y + 30.0f),
-                                          ImGui::GetColorU32(EditorTheme::SurfaceContainerHigh),
-                                          EditorTheme::ShapeCornerMedium);
-                DrawEntityIcon(*selectedEntity, headerDraw,
-                               ImVec2(iconMin.x + 15.0f, iconMin.y + 15.0f), 18.0f,
-                               ImGui::GetColorU32(UiTokens::Icon));
-            }
+            DrawEntityIcon(*selectedEntity, ImGui::GetWindowDrawList(),
+                           ImVec2(iconMin.x + 15.0f, iconMin.y + 15.0f), 27.0f,
+                           !m_Engine->GetScene().IsActiveInHierarchy(*selectedEntity), true);
             ImGui::SameLine();
             bool active = selectedEntity->IsActive();
             const bool activeMixed = std::any_of(
@@ -7214,25 +6934,12 @@ void EditorApp::DrawInspectorPanel() {
                     cameraChanged |= InspectorDragFloat("Near Clip", &cameraComp->camera.nearClip, 0.01f, 0.01f, 10.0f);
                     cameraChanged |= InspectorDragFloat("Far Clip (Draw Dist)", &cameraComp->camera.farClip, 0.5f, 1.0f, 500.0f);
 
-                    ImGui::Spacing();
-                    ImGui::TextDisabled("Far Clip Presets:");
-                    ImGui::SameLine();
-                    if (ImGui::SmallButton("20m (PS1 Low)")) { cameraComp->camera.farClip = 20.0f; cameraChanged = true; }
-                    ImGui::SameLine();
-                    if (ImGui::SmallButton("35m (PS1 Mid)")) { cameraComp->camera.farClip = 35.0f; cameraChanged = true; }
-                    ImGui::SameLine();
-                    if (ImGui::SmallButton("60m (PS1 High)")) { cameraComp->camera.farClip = 60.0f; cameraChanged = true; }
-                    ImGui::SameLine();
-                    if (ImGui::SmallButton("100m")) { cameraComp->camera.farClip = 100.0f; cameraChanged = true; }
-
                     char bgBuffer[512]{};
                     strncpy(bgBuffer, cameraComp->prerenderedBackgroundPath.c_str(), sizeof(bgBuffer) - 1);
                     if (InspectorInputText("Prerender BG", bgBuffer, sizeof(bgBuffer))) {
                         m_PrerenderedBackgroundTextures.clear();
                         m_SceneDirty = true;
                     }
-                    if (InspectorInputInt("Shot Priority", &cameraComp->shotPriority))
-                        m_SceneDirty = true;
                     if (cameraChanged)
                         SyncSelectedCameraFromTransform(selectedEntity);
                 }
@@ -7252,16 +6959,9 @@ void EditorApp::DrawInspectorPanel() {
                     changed |= InspectorCheckbox("Enabled", &distanceCullComp->enabled);
                     changed |= InspectorDragFloat("Cull Distance", &distanceCullComp->cullDistance, 0.5f, 1.0f, 200.0f);
 
-                    ImGui::Spacing();
-                    ImGui::TextDisabled("Distance Presets:");
-                    ImGui::SameLine();
-                    if (ImGui::SmallButton("15m (Close)")) { distanceCullComp->cullDistance = 15.0f; changed = true; }
-                    ImGui::SameLine();
-                    if (ImGui::SmallButton("30m (Normal)")) { distanceCullComp->cullDistance = 30.0f; changed = true; }
-                    ImGui::SameLine();
-                    if (ImGui::SmallButton("50m (Far)")) { distanceCullComp->cullDistance = 50.0f; changed = true; }
-                    ImGui::SameLine();
-                    if (ImGui::SmallButton("80m (Max)")) { distanceCullComp->cullDistance = 80.0f; changed = true; }
+                    changed |= InspectorPresets("Distance Presets:", distanceCullComp->cullDistance,
+                        {{"15m (Close)", 15.0f}, {"30m (Normal)", 30.0f},
+                         {"50m (Far)", 50.0f}, {"80m (Max)", 80.0f}});
 
                     ImGui::Spacing();
                     std::string targetLabel = "Self (This Entity / Camera)";
@@ -7275,7 +6975,7 @@ void EditorApp::DrawInspectorPanel() {
                             targetLabel = "Missing (ID: " + std::to_string(distanceCullComp->targetEntityId) + ")";
                         }
                     }
-                    if (EditorDropdown::BeginCombo("Target Center", targetLabel.c_str())) {
+                    if (BeginInspectorDropdown("Target Center", targetLabel.c_str())) {
                         if (EditorDropdown::Selectable("Self (This Entity / Camera)", distanceCullComp->targetEntityId == 0)) {
                             distanceCullComp->targetEntityId = 0;
                             changed = true;
@@ -7319,14 +7019,8 @@ void EditorApp::DrawInspectorPanel() {
                     changed |= InspectorCheckbox("Enabled", &frustumCullComp->enabled);
                     changed |= InspectorDragFloat("Margin", &frustumCullComp->margin, 0.1f, 0.0f, 10.0f);
 
-                    ImGui::Spacing();
-                    ImGui::TextDisabled("Margin Presets:");
-                    ImGui::SameLine();
-                    if (ImGui::SmallButton("0.5m (Tight)")) { frustumCullComp->margin = 0.5f; changed = true; }
-                    ImGui::SameLine();
-                    if (ImGui::SmallButton("1.5m (Standard)")) { frustumCullComp->margin = 1.5f; changed = true; }
-                    ImGui::SameLine();
-                    if (ImGui::SmallButton("3.0m (Safe)")) { frustumCullComp->margin = 3.0f; changed = true; }
+                    changed |= InspectorPresets("Margin Presets:", frustumCullComp->margin,
+                        {{"0.5m (Tight)", 0.5f}, {"1.5m (Standard)", 1.5f}, {"3.0m (Safe)", 3.0f}});
 
                     ImGui::Spacing();
                     changed |= InspectorCheckbox("Cull Static Meshes", &frustumCullComp->cullMeshRenderers);
@@ -7526,15 +7220,6 @@ void EditorApp::DrawInspectorPanel() {
                         }
                     }
                     DrawMaterialSlot(*skinnedComp);
-                    const char* renderTypes[] = {"Lit", "Unlit"};
-                    int renderType = static_cast<int>(skinnedComp->renderType);
-                    if (InspectorCombo("Render Type", &renderType, renderTypes, 2,
-                                       InspectorValuesMixed(&skinnedComp->renderType))) {
-                        RecordUndoSnapshot();
-                        skinnedComp->renderType = static_cast<RendererType>(renderType);
-                        PropagateInspectorValues(&skinnedComp->renderType);
-                        m_SceneDirty = true;
-                    }
 
                     const char* presetNames[] = {
                         "Prop", "Corridor", "Character", "ViewModel", "Floor"
@@ -7650,12 +7335,6 @@ void EditorApp::DrawInspectorPanel() {
                         RecordUndoSnapshot();
                     if (InspectorSliderFloat("Volume", &audioSource->volume, 0.0f, 1.0f))
                         RecordUndoSnapshot();
-                    ImGui::BeginDisabled(audioSource->clipPath.empty());
-                    if (ImGui::Button("Preview"))
-                        m_Engine->GetAudioSystem().Play(m_Engine->GetScene(), selectedEntity->GetID(), AssetManager::Get().GetProjectRoot());
-                    ImGui::SameLine();
-                    if (ImGui::Button("Stop")) m_Engine->GetAudioSystem().Stop(selectedEntity->GetID());
-                    ImGui::EndDisabled();
                 }
                 EndInspectableComponent(*audioSource, open);
                 if (removeComponent) {
@@ -7754,15 +7433,6 @@ void EditorApp::DrawInspectorPanel() {
                     const char* presetNames[] = {
                         "Prop", "Corridor", "Character", "ViewModel", "Floor"
                     };
-                    const char* renderTypes[] = {"Lit", "Unlit"};
-                    int renderType = static_cast<int>(meshRendererComp->renderType);
-                    if (InspectorCombo("Render Type", &renderType, renderTypes, 2,
-                                       InspectorValuesMixed(&meshRendererComp->renderType))) {
-                        RecordUndoSnapshot();
-                        meshRendererComp->renderType = static_cast<RendererType>(renderType);
-                        PropagateInspectorValues(&meshRendererComp->renderType);
-                        m_SceneDirty = true;
-                    }
                     int preset = static_cast<int>(meshRendererComp->typePreset);
                     if (InspectorCombo("Type Preset", &preset, presetNames,
                                        IM_ARRAYSIZE(presetNames),
@@ -7960,7 +7630,7 @@ void EditorApp::DrawInspectorPanel() {
                         const bool selected = brushMode == i;
                         if (selected)
                             ImGui::PushStyleColor(ImGuiCol_Button, EditorTheme::Accent);
-                        if (ImGui::Button(brushModes[i], ImVec2(tabWidth, 0.0f))) {
+                        if (InspectorActionButton(brushModes[i], ImVec2(tabWidth, 0.0f))) {
                             brushMode = i;
                             terrainComp->brushMode = static_cast<TerrainComponent::BrushMode>(std::clamp(brushMode, 0, 3));
                             terrainComp->brushEnabled = true;
@@ -8050,12 +7720,6 @@ void EditorApp::DrawInspectorPanel() {
                             InspectorDragFloat("Height", &collider->capsuleHeight, 0.01f, 0.01f, 50.0f);
                     }
                     InspectorCheckbox("Is Trigger", &collider->isTrigger);
-                    if (InspectorCheckbox("Camera Shot Trigger", &collider->cameraShotTrigger)) {
-                        if (collider->cameraShotTrigger)
-                            collider->isTrigger = true;
-                        ResetShotCameraState();
-                        m_SceneDirty = true;
-                    }
                 }
                 EndInspectableComponent(*collider, open);
                 if (removeComponent) {
@@ -8389,7 +8053,7 @@ void EditorApp::DrawInspectorPanel() {
                         const float removeWidth = 24.0f;
                         ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(),
                             ImGui::GetWindowContentRegionMax().x - removeWidth));
-                        if (ImGui::SmallButton("-") )
+                        if (InspectorActionButton("-", ImVec2(removeWidth, 0.0f)))
                             removeListener = static_cast<int>(listenerIndex);
 
                         Entity* target = listener.targetEntityId != 0
@@ -8451,7 +8115,7 @@ void EditorApp::DrawInspectorPanel() {
                         const std::string functionPreview = listener.methodName.empty()
                             ? "No Function" : listener.methodName;
                         ImGui::SetNextItemWidth(-1.0f);
-                        if (EditorDropdown::BeginCombo("##Function", functionPreview.c_str())) {
+                        if (BeginInspectorDropdown("##Function", functionPreview.c_str())) {
                             if (EditorDropdown::Selectable("No Function", listener.methodName.empty())) {
                                 RecordUndoSnapshot();
                                 listener.scriptPath.clear();
@@ -8667,6 +8331,7 @@ void EditorApp::DrawInspectorPanel() {
                                 }
 
                                 ImGui::PushID(static_cast<int>(i));
+                                PushInspectorFieldPadding();
                                 DrawInspectorPropertyRow(displayLabel.c_str(), [&] {
                                     const auto referenceAction =
                                         DrawInspectorObjectReferenceButton(label.c_str(), referenced != nullptr);
@@ -8722,6 +8387,7 @@ void EditorApp::DrawInspectorPanel() {
                                     }
                                     return false;
                                 });
+                                ImGui::PopStyleVar();
                                 ImGui::PopID();
                                 continue;
                             }
@@ -8844,9 +8510,13 @@ void EditorApp::DrawInspectorPanel() {
                 m_Engine->GetMipsRuntime().SyncEditSnapshot(m_Engine->GetScene());
                 m_SceneDirty = true;
             };
-            if (ImGui::Button("Add Component", ImVec2(-1, 0))) {
+            const ImVec2 componentButtonPadding = ImGui::GetStyle().FramePadding;
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
+                                ImVec2(componentButtonPadding.x, componentButtonPadding.y + 2.0f));
+            const bool openComponentPicker = ImGui::Button("Add Component", ImVec2(-1, 0));
+            ImGui::PopStyleVar();
+            if (openComponentPicker)
                 m_ComponentPicker.Open("AddComponentPopup");
-            }
 
             if (m_ComponentPicker.Begin("AddComponentPopup")) {
                 if (m_ComponentPicker.BeginCategory("Mesh")) {
@@ -9470,6 +9140,12 @@ void EditorApp::DrawMaterialAssetInspector(const std::string& projectRelPath) {
 
     ImGui::BeginDisabled(readOnly);
     bool changed = false;
+    const char* renderTypes[] = {"Lit", "Unlit"};
+    int renderType = mat.renderUnlit.value_or(false) ? 1 : 0;
+    if (InspectorCombo("Render Type", &renderType, renderTypes, IM_ARRAYSIZE(renderTypes))) {
+        mat.renderUnlit = renderType == 1;
+        changed = true;
+    }
     if (InspectorColorEdit4("Color", glm::value_ptr(mat.color)))
         changed = true;
 
@@ -9493,9 +9169,9 @@ void EditorApp::DrawMaterialAssetInspector(const std::string& projectRelPath) {
     }
 
     auto commitMaterial = [&]() {
-        AssetManager::Get().ApplyMaterialToSceneUsers(m_Engine->GetScene(), projectRelPath, mat);
         std::string err;
         if (Material::Save(AssetManager::Get().ToAbsolute(projectRelPath), mat, err)) {
+            AssetManager::Get().ApplyMaterialToSceneUsers(m_Engine->GetScene(), projectRelPath, mat);
             AssetThumbnail::Get().DropMaterialThumbnail(projectRelPath);
             MIPSYNC_INFO("Material saved: {}", projectRelPath);
         } else {

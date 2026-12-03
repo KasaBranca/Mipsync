@@ -792,6 +792,7 @@ std::shared_ptr<Texture> AssetThumbnail::LoadOrCreateMaterial(const std::string&
     FrameCameraForSphere(camera);
 
     renderer.BeginScene(camera, &fbo);
+    renderer.SetObjectUnlit(mat.renderUnlit.value_or(false));
     renderer.DrawMesh(PreviewSphere(), glm::mat4(1.0f), albedo, mat.color,
                       mat.mainTextureTiling, mat.mainTextureOffset);
     renderer.EndScene(&fbo);

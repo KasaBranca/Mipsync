@@ -1947,7 +1947,8 @@ Entity* Scene::DuplicateEntity(Entity& source) {
       dstSk.textureTiling = srcSk->textureTiling;
       dstSk.textureOffset = srcSk->textureOffset;
       dstSk.typePreset = srcSk->typePreset;
-      dstSk.renderType = srcSk->renderType;
+      dstSk.legacyRenderUnlit = srcSk->legacyRenderUnlit;
+      dstSk.materialRenderUnlit = srcSk->materialRenderUnlit;
       dstSk.color = srcSk->color;
       dstSk.ps1SeamFill = srcSk->ps1SeamFill;
       dstSk.SetModelFile(dstSk.modelPath);
@@ -1979,7 +1980,8 @@ Entity* Scene::DuplicateEntity(Entity& source) {
       dstMr.textureOffset = srcMr->textureOffset;
       dstMr.color = srcMr->color;
       dstMr.typePreset = srcMr->typePreset;
-      dstMr.renderType = srcMr->renderType;
+      dstMr.legacyRenderUnlit = srcMr->legacyRenderUnlit;
+      dstMr.materialRenderUnlit = srcMr->materialRenderUnlit;
       dstMr.ps1SeamFill = srcMr->ps1SeamFill;
       dstMr.ps1DepthBias = srcMr->ps1DepthBias;
       dstMr.texture = srcMr->texture;
@@ -2066,8 +2068,6 @@ Entity* Scene::DuplicateEntity(Entity& source) {
       dstCam.primary = false;
       dstCam.camera = srcCam->camera;
       dstCam.prerenderedBackgroundPath = srcCam->prerenderedBackgroundPath;
-      dstCam.shotTriggerEntityId = srcCam->shotTriggerEntityId;
-      dstCam.shotPriority = srcCam->shotPriority;
     }
 
     if (auto* srcCull = src->GetComponent<DistanceCullComponent>()) {
@@ -2110,8 +2110,6 @@ Entity* Scene::DuplicateEntity(Entity& source) {
       dstCol.capsuleHeight = srcCol->capsuleHeight;
       dstCol.convex = srcCol->convex;
       dstCol.isTrigger = srcCol->isTrigger;
-      dstCol.cameraShotTrigger = srcCol->cameraShotTrigger;
-      dstCol.cameraTargetEntityId = srcCol->cameraTargetEntityId;
     }
 
     if (auto* srcRb = src->GetComponent<RigidbodyComponent>()) {
@@ -2670,7 +2668,7 @@ void Scene::Render(Renderer& renderer, const Camera& camera, Framebuffer* target
         // it here so every creation and load path draws the same surface.
         AssetManager::Get().EnsureMeshRendererMaterial(*meshRenderer);
         const Mesh* drawMesh = meshRenderer->mesh.get();
-        renderer.SetObjectUnlit(meshRenderer->renderType == RendererType::Unlit);
+        renderer.SetObjectUnlit(meshRenderer->IsUnlit());
         float projectionDepthClamp = 0.0f;
         if (usePs1PreviewMeshes && meshRenderer->meshPrimitive == "File") {
             EnsurePs1PreviewMesh(*meshRenderer);
@@ -2767,7 +2765,7 @@ void Scene::Render(Renderer& renderer, const Camera& camera, Framebuffer* target
             continue;
 
         const int partIndex = ResolveSkinnedMeshPartIndex(*entity, *skinned, *skel);
-        renderer.SetObjectUnlit(skinned->renderType == RendererType::Unlit);
+        renderer.SetObjectUnlit(skinned->IsUnlit());
         if (partIndex == -2)
             continue;
 

@@ -485,7 +485,6 @@ int main(void) {
     /* Present the scene before blocking on CD -> SPU audio uploads. Large
        clips no longer leave the display black during startup. */
     for (int startup_frame = 0; startup_frame < 2; ++startup_frame) {
-        ps1_scene_begin_frame();
         ps1_render_frame(s_ot[db], &s_nextpri, s_packet[db] + PACKET_LEN);
         PresentFrame();
     }
@@ -548,7 +547,6 @@ int main(void) {
         ProcessDestroyRequests();
         ps1_audio_update();
         ps1_scene_resolve_hierarchy();
-        ps1_scene_begin_frame();
 
         ps1_render_frame(s_ot[db], &s_nextpri, s_packet[db] + PACKET_LEN);
 

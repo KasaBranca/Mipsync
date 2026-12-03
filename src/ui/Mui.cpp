@@ -1,12 +1,15 @@
 #include "Mui.h"
+#include "../mips/Bytecode.h"
 
 #include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <fstream>
+#include <functional>
 #include <map>
 #include <sstream>
+#include <set>
 
 namespace MipsyncEngine::Mui {
 namespace {
@@ -29,7 +32,8 @@ const std::vector<const char*> kAnchors = {"top-left", "top", "top-right", "left
 const std::vector<AttrSpec>& PlacementAttrs() {
     static const std::vector<AttrSpec> attrs = {
         {"id", Type::Text, "Entity name, for Scene.Find(\"id\") in Mips#. Unique in the file."},
-        {"visible", Type::Bool, "Initial active state.", "true"},
+        {"visible", Type::Text, "true, false, or a binding {Class.field} / {!Class.field} that shows the element while "
+                                "the script field is non-zero (or zero).", "true"},
         {"width", Type::Number, "Width in reference pixels. Defaults to the content size."},
         {"height", Type::Number, "Height in reference pixels. Defaults to the content size."},
         {"anchor", Type::Enum, "Corner, edge or centre of a Canvas/Panel/Image parent to attach to. "
@@ -78,7 +82,8 @@ const std::vector<ElementSpec>& Elements() {
              true, false, with({padding}, true, false)},
             {Kind::Column, "Column", "Stacks children top to bottom.", true, false, with({}, true, true)},
             {Kind::Row, "Row", "Stacks children left to right.", true, false, with({}, true, true)},
-            {Kind::Text, "Text", "Single-line text; the element content is the text.", false, true,
+            {Kind::Text, "Text", "Single-line text; the element content is the text. One {Class.field} in it shows that "
+                                 "script field as an integer, e.g. SCORE {GameFlow.score}.", false, true,
              with({{"size", Type::Number, "Font size in reference pixels.", "16"},
                    {"color", Type::Color, "#RGB, #RRGGBB, #RRGGBBAA or a name (white, black, red, ...).", "white"},
                    {"align", Type::Enum, "Horizontal alignment inside the box. Defaults to the side the box is placed on.", "auto", {"left", "center", "right"}}},
@@ -383,6 +388,23 @@ float EstimateTextWidth(const std::string& text, float size) {
     return std::ceil(width);
 }
 
+// {Class.field} or {!Class.field}; returns false when `text` is not exactly that.
+bool ParseBinding(const std::string& text, Node::Binding& out) {
+    if (text.size() < 5 || text.front() != '{' || text.back() != '}') return false;
+    std::string inner = text.substr(1, text.size() - 2);
+    out.invert = !inner.empty() && inner[0] == '!';
+    if (out.invert) inner.erase(0, 1);
+    const size_t dot = inner.find('.');
+    auto identifier = [](const std::string& s) {
+        return !s.empty() && !std::isdigit(static_cast<unsigned char>(s[0])) &&
+               std::all_of(s.begin(), s.end(), [](unsigned char c) { return std::isalnum(c) || c == '_'; });
+    };
+    if (dot == std::string::npos || !identifier(inner.substr(0, dot)) || !identifier(inner.substr(dot + 1))) return false;
+    out.script = inner.substr(0, dot);
+    out.field = inner.substr(dot + 1);
+    return true;
+}
+
 // ── Building and layout ──────────────────────────────────────────────────
 
 struct Build {
@@ -507,7 +529,12 @@ struct Build {
                 else ids[v] = {attr.line, attr.column};
                 node.name = v;
             }
-            else if (n == "visible") node.visible = v == "true";
+            else if (n == "visible") {
+                Node::Binding binding;
+                if (v == "true" || v == "false") node.visible = v == "true";
+                else if (ParseBinding(Trim(v), binding)) node.visibleBinding = binding;
+                else bad("true, false, {Class.field} or {!Class.field}");
+            }
             else if (n == "width") layout.width = number;
             else if (n == "height") layout.height = number;
             else if (n == "x") layout.x = number;
@@ -542,11 +569,27 @@ struct Build {
         const std::string text = CollapseSpace(x.text);
         if (spec->hasText) {
             if (!x.children.empty()) Error(x.children[0].line, x.children[0].column, "<" + x.name + "> contains only text.");
-            if (text.find('{') != std::string::npos)
-                Error(x.textLine, x.textColumn, "Bindings such as {Script.field} are not supported yet. Give the element an id "
-                      "and set it from Mips#: UI.SetText(Scene.Find(\"id\"), value).");
-            if (text.empty() && spec->kind == Kind::Button) Error(x.line, x.column, "<Button> needs a label, e.g. <Button>Start</Button>.");
             node.text = text;
+            const size_t open = text.find('{');
+            if (open != std::string::npos) {
+                const size_t close = text.find('}', open);
+                Node::Binding binding;
+                if (spec->kind != Kind::Text)
+                    Error(x.textLine, x.textColumn, "Only <Text> can show a script field; button labels are fixed.");
+                else if (close == std::string::npos || !ParseBinding(text.substr(open, close - open + 1), binding) || binding.invert)
+                    Error(x.textLine, x.textColumn, "Write a field binding as {Class.field}, e.g. SCORE {GameFlow.score}.");
+                else if (text.find('{', close) != std::string::npos)
+                    Error(x.textLine, x.textColumn, "A <Text> can show one field. Split the line into several <Text> elements.");
+                else {
+                    node.textBinding = binding;
+                    node.text = text.substr(0, open) + "{0}" + text.substr(close + 1);
+                    // PS1 dynamic text holds MIPSYNC_UI_TEXT_BYTES-1 bytes including the number.
+                    if (node.text.size() - 3 + 6 >= MIPSYNC_UI_TEXT_BYTES)
+                        Error(x.textLine, x.textColumn, "Bound text is too long for PS1 (" +
+                              std::to_string(MIPSYNC_UI_TEXT_BYTES - 1) + " bytes including the number).");
+                }
+            }
+            if (text.empty() && spec->kind == Kind::Button) Error(x.line, x.column, "<Button> needs a label, e.g. <Button>Start</Button>.");
         } else if (!text.empty()) {
             Error(x.textLine, x.textColumn, "<" + x.name + "> cannot contain text; wrap it in <Text>.");
         }
@@ -578,7 +621,9 @@ struct Build {
         glm::vec2 size{0.0f};
         switch (node.kind) {
         case Kind::Text:
-            size = {EstimateTextWidth(node.text, node.fontSize), std::round(node.fontSize * 1.25f)};
+            // Leave room for five digits where a number is shown.
+            size = {EstimateTextWidth(node.textBinding ? PreviewText(node) + "0000" : node.text, node.fontSize),
+                    std::round(node.fontSize * 1.25f)};
             break;
         case Kind::Button:
             size = {EstimateTextWidth(node.text, node.fontSize) + std::round(node.fontSize * 1.5f),
@@ -713,6 +758,15 @@ const char* TypeName(Type type) {
 
 size_t Document::ElementCount() const { return Count(root); }
 
+std::string PreviewText(const Node& node) {
+    std::string text = node.text;
+    if (node.textBinding) {
+        const size_t slot = text.find("{0}");
+        if (slot != std::string::npos) text.replace(slot, 3, "0");
+    }
+    return text;
+}
+
 Document Parse(const std::string& source) {
     Document document;
     XElem xml;
@@ -722,6 +776,28 @@ Document Parse(const std::string& source) {
     std::map<std::string, int> counts;
     if (!build.Convert(xml, document.root, layout, "", counts, nullptr)) return document;
     if (document.diagnostics.empty()) build.Place(document.root, layout, nullptr, nullptr, 0);
+    // Each bound Text is a PS1 dynamic UI element (MIPSYNC_UI_DYNAMIC_CAP).
+    size_t bound = 0, visibility = 0;
+    std::set<std::string> scripts;
+    std::function<void(const Node&)> countBound = [&](const Node& node) {
+        if (node.textBinding) {
+            ++bound;
+            scripts.insert(node.textBinding->script);
+        }
+        if (node.visibleBinding) {
+            ++visibility;
+            scripts.insert(node.visibleBinding->script);
+        }
+        for (const auto& child : node.children) countBound(child);
+    };
+    countBound(document.root);
+    if (bound > MIPSYNC_UI_DYNAMIC_CAP)
+        document.diagnostics.push_back({document.root.line, document.root.column,
+            std::to_string(bound) + " Text elements show script fields; PS1 can update at most " +
+            std::to_string(MIPSYNC_UI_DYNAMIC_CAP) + ".", {}});
+    else if ((bound + visibility) * 2 + scripts.size() + (bound != 0) > VM_FIELD_CAP)
+        document.diagnostics.push_back({document.root.line, document.root.column,
+            "These bindings exceed the PS1 script field limit. Split them across multiple .mui files.", {}});
     std::stable_sort(document.diagnostics.begin(), document.diagnostics.end(),
                      [](const Diagnostic& a, const Diagnostic& b) { return std::tie(a.line, a.column) < std::tie(b.line, b.column); });
     return document;
@@ -767,16 +843,19 @@ nlohmann::json Reference() {
         {"layout", "Column/Row/ButtonGroup stack their children (gap, padding, align, justify) and size themselves to fit. "
                    "Inside Canvas, Panel and Image, children attach with anchor plus x (right) and y (down). Sizes are in "
                    "reference pixels. Text width is estimated; set width for an exact box."},
-        {"scripts", "Give elements an id and change them from Mips#: UI.SetText(Scene.Find(\"score\"), \"10\"), "
-                    "UI.SetTextVisible, UI.SetImageVisible, UI.SetColor, Entity.SetActive. Buttons call onClick=\"Class.Method\"."},
+        {"scripts", "Bind instead of writing update code: <Text>SCORE {GameFlow.score}</Text> shows a public int/float/bool "
+                    "field as an integer, visible=\"{GameFlow.paused}\" or \"{!GameFlow.paused}\" shows an element while the field "
+                    "is non-zero or zero, and visible=\"false\" hides it at start. ui.apply generates a controller script for these "
+                    "(assets/scripts/ui/<Name>UI.mips), which works in Play and PS1 builds. Buttons call onClick=\"Class.Method\". "
+                    "Scripts can still use UI.SetText(Scene.Find(\"id\"), ...) and Entity.SetActive."},
         {"elements", elements},
         {"example",
          "<Canvas reference=\"320x240\">\n"
          "  <Column anchor=\"top-left\" x=\"8\" y=\"8\" gap=\"4\">\n"
-         "    <Text id=\"score\" size=\"16\">SCORE 0</Text>\n"
+         "    <Text id=\"score\" size=\"16\">SCORE {GameFlow.score}</Text>\n"
          "    <Text id=\"lives\" size=\"12\" color=\"#f6c522\">LIVES 3</Text>\n"
          "  </Column>\n"
-         "  <Panel id=\"gameOver\" visible=\"false\">\n"
+         "  <Panel id=\"gameOver\" visible=\"{GameFlow.isOver}\">\n"
          "    <Image color=\"#000000a0\" />\n"
          "    <Column anchor=\"center\" align=\"center\" gap=\"8\">\n"
          "      <Text size=\"24\">GAME OVER</Text>\n"

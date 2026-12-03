@@ -45,6 +45,10 @@ struct Node {
     std::string image;                   // Image texture, Button background, ButtonGroup cursor
     bool preserveAspect = false;
     std::string onClickScript, onClickMethod;
+    // Script bindings, resolved by MuiScene into a generated controller script.
+    struct Binding { std::string script, field; bool invert = false; };
+    std::optional<Binding> textBinding;   // `text` holds the format, e.g. "SCORE {0}"
+    std::optional<Binding> visibleBinding;
     // ButtonGroup
     std::optional<glm::vec2> cursorSize, cursorOffset;
     bool wrap = true;
@@ -57,6 +61,9 @@ struct Document {
     bool Ok() const { return diagnostics.empty(); }
     size_t ElementCount() const;
 };
+
+/// Text shown in the Editor for a bound Text before Play: the format with 0.
+std::string PreviewText(const Node& node);
 
 Document Parse(const std::string& source);
 Document Load(const std::filesystem::path& file);

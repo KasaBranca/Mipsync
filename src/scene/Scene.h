@@ -71,10 +71,11 @@ enum class MeshTypePreset : uint8_t {
     Viewmodel = 3,
     Floor = 4,
 };
-enum class RendererType : uint8_t { Lit = 0, Unlit = 1 };
 
 struct SkinnedMeshRendererComponent : public Component {
-    RendererType renderType = RendererType::Lit;
+    bool legacyRenderUnlit = false;
+    std::optional<bool> materialRenderUnlit;
+    bool IsUnlit() const { return materialRenderUnlit.value_or(legacyRenderUnlit); }
     using TypePreset = MeshTypePreset;
 
     enum class Ps1ExportMode : uint8_t {
@@ -147,7 +148,9 @@ struct AnimatorComponent : public Component {
 };
 
 struct MeshRendererComponent : public Component {
-    RendererType renderType = RendererType::Lit;
+    bool legacyRenderUnlit = false;
+    std::optional<bool> materialRenderUnlit;
+    bool IsUnlit() const { return materialRenderUnlit.value_or(legacyRenderUnlit); }
     using TypePreset = MeshTypePreset;
 
     std::shared_ptr<Mesh> mesh;
@@ -311,8 +314,6 @@ struct CameraComponent : public Component {
     bool primary = true;
     std::string prerenderedBackgroundPath;
     /// Optional trigger entity that selects this pre-rendered shot.
-    uint32_t shotTriggerEntityId = 0;
-    int shotPriority = 0;
 };
 
 /// Culls/hides distant meshes, characters, or lights beyond a specified radius.
@@ -365,8 +366,6 @@ struct ColliderComponent : public Component {
     /// Mesh only. When false, preserve the source triangles as a concave static collider.
     bool convex = true;
     bool isTrigger = false;
-    bool cameraShotTrigger = false;
-    uint32_t cameraTargetEntityId = 0;
 };
 
 enum class RigidbodyType : uint8_t {

@@ -575,6 +575,57 @@ CommandResult EditorCommandHost::ExecuteEditorCommand(const CommandRequest& requ
         return CommandResult::Ok({{"applied", true}, {"operations", patch.size()},
                                   {"entityCount", scene.GetEntities().size()}, {"dirty", editor.IsSceneDirty()}});
     }
+    if (request.command == "ui.preview") {
+        const auto input = PathUtf8::FromString(request.arguments.at("file").get<std::string>());
+        const auto file = input.is_absolute() ? input : PathUtf8::FromString(m_Engine.GetProjectPath()) / input;
+        std::ifstream in(file, std::ios::binary);
+        if (!in) return CommandResult::Fail("MIPSYNC_UI_FILE", "Cannot read " + PathUtf8::ToString(file));
+        std::ostringstream text;
+        text << in.rdbuf();
+        const Mui::Document document = Mui::Parse(text.str());
+        if (!document.Ok())
+            return CommandResult::Fail("MIPSYNC_UI_SYNTAX", "The UI file has errors; run ui.validate first.");
+        const glm::vec2 reference = document.root.reference;
+        const auto defaultSize = [](float dimension) { return static_cast<int>(std::clamp(dimension * 2.0f, 16.0f, 4096.0f)); };
+        const auto width = request.arguments.value("width", static_cast<int64_t>(defaultSize(reference.x)));
+        const auto height = request.arguments.value("height", static_cast<int64_t>(defaultSize(reference.y)));
+        if (width < 16 || width > 4096 || height < 16 || height > 4096)
+            return CommandResult::Fail("MIPSYNC_UI_PREVIEW", "Preview dimensions must be 16..4096.");
+        const std::string color = request.arguments.value("background", std::string{"#1f1f24"});
+        unsigned int rgb = 0;
+        if (color.size() != 7 || color[0] != '#')
+            return CommandResult::Fail("MIPSYNC_UI_PREVIEW", "Background colour must be #RRGGBB.");
+        const auto [end, status] = std::from_chars(color.data() + 1, color.data() + color.size(), rgb, 16);
+        if (status != std::errc{} || end != color.data() + color.size())
+            return CommandResult::Fail("MIPSYNC_UI_PREVIEW", "Background colour must be #RRGGBB.");
+        const glm::vec4 background{((rgb >> 16) & 255) / 255.0f, ((rgb >> 8) & 255) / 255.0f, (rgb & 255) / 255.0f, 1.0f};
+        Scene preview;
+        MuiScene::ApplyResult applied;
+        MuiScene::ApplyOptions options;
+        options.preview = true;
+        options.showHidden = request.arguments.value("show-hidden", false);
+        options.scriptScene = &scene;
+        if (request.arguments.contains("values")) {
+            const Json& values = request.arguments["values"];
+            if (!values.is_object())
+                return CommandResult::Fail("MIPSYNC_UI_VALUES", "values must be an object such as {\"GameFlow.paused\": 1}.");
+            for (auto it = values.begin(); it != values.end(); ++it) {
+                if (!it->is_number() && !it->is_boolean())
+                    return CommandResult::Fail("MIPSYNC_UI_VALUES", "values[" + it.key() + "] must be a number or boolean.");
+                options.values[it.key()] = it->is_boolean() ? (it->get<bool>() ? 1.0 : 0.0) : it->get<double>();
+            }
+        }
+        std::string error;
+        if (!MuiScene::Apply(preview, "preview", document, {}, applied, error, options))
+            return CommandResult::Fail("MIPSYNC_UI_APPLY", error);
+        const std::string out = request.arguments.at("image").get<std::string>();
+        const auto outPath = PathUtf8::FromString(out).is_absolute()
+            ? PathUtf8::FromString(out) : PathUtf8::FromString(m_Engine.GetProjectPath()) / PathUtf8::FromString(out);
+        if (!editor.CaptureUiScene(preview, PathUtf8::ToString(outPath), static_cast<int>(width), static_cast<int>(height), background, error))
+            return CommandResult::Fail("MIPSYNC_UI_PREVIEW", error);
+        return CommandResult::Ok({{"file", PathUtf8::ToString(outPath)}, {"width", width}, {"height", height},
+                                  {"elements", document.ElementCount()}});
+    }
     if (request.command == "ui.apply") {
         CommandResult blocked;
         if (!RequireEditMode(editor, blocked)) return blocked;
@@ -608,8 +659,10 @@ CommandResult EditorCommandHost::ExecuteEditorCommand(const CommandRequest& requ
         if (!MuiScene::Apply(scene, source, document, Mui::Hash(text.str()), applied, error))
             return CommandResult::Fail("MIPSYNC_UI_APPLY", error);
         m_Engine.GetMipsRuntime().SyncEditSnapshot(scene);
-        return CommandResult::Ok({{"source", source}, {"rootId", applied.rootId}, {"entities", applied.entities},
-                                  {"created", applied.created}, {"dirty", editor.IsSceneDirty()}});
+        Json value{{"source", source}, {"rootId", applied.rootId}, {"entities", applied.entities},
+                   {"created", applied.created}, {"dirty", editor.IsSceneDirty()}};
+        if (!applied.controller.empty()) value["controller"] = applied.controller;
+        return CommandResult::Ok(value);
     }
     if (request.command == "scene.save") {
         std::string error;
@@ -808,7 +861,7 @@ CommandResult EditorCommandHost::ExecuteEditorCommand(const CommandRequest& requ
             std::string display = primitive;
             display.front() = static_cast<char>(std::toupper(static_cast<unsigned char>(display.front())));
             renderer.SetPrimitive(display, 1.0f);
-            renderer.renderType=renderType=="unlit"?RendererType::Unlit:RendererType::Lit;
+            renderer.legacyRenderUnlit = renderType == "unlit";
             if (request.arguments.contains("material")) {
                 std::string materialError;
                 if (!ApplyMaterial(*entity, request.arguments.at("material").get<std::string>(), materialError)) {
@@ -995,7 +1048,7 @@ CommandResult EditorCommandHost::ExecuteEditorCommand(const CommandRequest& requ
         }
         if (request.arguments.contains("enabled")) renderer->enabled = request.arguments.at("enabled").get<bool>();
         if (request.arguments.contains("editor-only")) renderer->editorOnly = request.arguments.at("editor-only").get<bool>();
-        if (request.arguments.contains("render-type"))renderer->renderType=renderType=="unlit"?RendererType::Unlit:RendererType::Lit;
+        if (request.arguments.contains("render-type"))renderer->legacyRenderUnlit = renderType == "unlit";
         if (!preset.empty()) {
             if (preset == "prop") renderer->typePreset = MeshRendererComponent::TypePreset::Prop;
             else if (preset == "corridor") renderer->typePreset = MeshRendererComponent::TypePreset::Corridor;
@@ -1028,11 +1081,24 @@ CommandResult EditorCommandHost::ExecuteEditorCommand(const CommandRequest& requ
         const double a = request.arguments.value("a", 1.0);
         if (r < 0 || r > 1 || g < 0 || g > 1 || b < 0 || b > 1 || a < 0 || a > 1)
             return CommandResult::Fail("MIPSYNC_MATERIAL_COLOR", "Material color channels must be between 0 and 1.");
+        if (BuiltinAssets::IsBuiltinPath(relative))
+            return CommandResult::Fail("MIPSYNC_MATERIAL_PATH", "Built-in materials are read-only.");
         Material material;
+        const auto absolute = AssetManager::Get().ToAbsolute(relative);
+        if (request.arguments.contains("render-type")) {
+            const auto type = Lower(request.arguments.at("render-type").get<std::string>());
+            if (type != "lit" && type != "unlit")
+                return CommandResult::Fail("MIPSYNC_RENDER_TYPE", "render-type must be Lit or Unlit.");
+            material.renderUnlit = type == "unlit";
+        } else if (std::filesystem::exists(PathUtf8::FromString(absolute))) {
+            Material previous;
+            if (Material::Load(absolute, previous, materialError))
+                material.renderUnlit = previous.renderUnlit;
+        }
         material.color = {static_cast<float>(r), static_cast<float>(g), static_cast<float>(b), static_cast<float>(a)};
         if (request.arguments.contains("texture"))
             material.texturePath = request.arguments.at("texture").get<std::string>();
-        if (!Material::Save(AssetManager::Get().ToAbsolute(relative), material, materialError))
+        if (!Material::Save(absolute, material, materialError))
             return CommandResult::Fail("MIPSYNC_MATERIAL_SAVE", materialError);
         AssetManager::Get().ApplyMaterialToSceneUsers(scene, relative, material);
         editor.CommandMarkSceneDirty();

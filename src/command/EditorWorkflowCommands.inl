@@ -157,7 +157,7 @@ if(request.command=="promodeler.create"||request.command=="promodeler.set") {
         pm->RebuildMesh(*mr);
     }
     if(request.arguments.contains("material")){std::string error;if(!ApplyMaterial(*entity,request.arguments.at("material").get<std::string>(),error))throw std::runtime_error(error);}
-    if(create||request.arguments.contains("render-type"))mr->renderType=renderType=="unlit"?RendererType::Unlit:RendererType::Lit;
+    if(create||request.arguments.contains("render-type"))mr->legacyRenderUnlit = renderType == "unlit";
     if(parent)scene.SetParent(entity,parent);editor.CommandMarkSceneDirty();editor.CommandRevealEntity(entity->GetID(),create);
     auto value=DescribeEntity(*entity);value["shapeName"]=ProModelerShapes()["shapeEnum"].value(std::to_string(static_cast<int>(pm->shape)),std::string("unknown"));
     value["bounds"]=EntityRenderBounds(scene,*entity).ToJson();return CommandResult::Ok(value);

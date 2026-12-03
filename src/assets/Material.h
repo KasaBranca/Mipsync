@@ -1,11 +1,12 @@
 #pragma once
 // ─────────────────────────────────────────────────
 // Nostalty — Material asset
-// .nmat JSON: { color, texture, tiling, offset }
+// .nmat JSON: { color, texture, tiling, offset, renderType }
 // ─────────────────────────────────────────────────
 
 #include <glm/glm.hpp>
 #include <string>
+#include <optional>
 
 namespace MipsyncEngine {
 
@@ -18,6 +19,8 @@ struct Material {
     glm::vec2 mainTextureOffset = { 0.0f, 0.0f };
     /// Longest PS1 texture edge; larger textures reserve multiple VRAM cells.
     int ps1TextureMaxSize = 64;
+    /// Unset in legacy assets. A renderer can then retain its old lighting mode.
+    std::optional<bool> renderUnlit;
 
     /// Unity _MainTex_ST: (tiling.x, tiling.y, offset.x, offset.y).
     glm::vec4 MainTexST() const {

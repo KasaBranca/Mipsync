@@ -47,18 +47,66 @@ EditorIcon IconForComponent(const Component& component) {
     return EditorIcon::Model;
 }
 
+ImVec4 ComponentIconTint(EditorIcon icon) {
+    const bool dark = EditorTheme::IsDarkMode();
+    switch (icon) {
+    case EditorIcon::Transform:
+        return UiTokens::Hex(dark ? 0xA8BBDD : 0x4E6285);
+    case EditorIcon::Camera:
+        return UiTokens::Hex(dark ? 0x7BC8F2 : 0x246289);
+    case EditorIcon::Sun:
+    case EditorIcon::Bulb:
+    case EditorIcon::Spot:
+        return UiTokens::Hex(dark ? 0xF3CB70 : 0x825B12);
+    case EditorIcon::Audio:
+    case EditorIcon::Spectrum:
+        return UiTokens::Hex(dark ? 0xEEA282 : 0x9A462B);
+    case EditorIcon::Mesh:
+    case EditorIcon::Skinned:
+    case EditorIcon::Terrain:
+    case EditorIcon::Subdivide:
+    case EditorIcon::Model:
+        return UiTokens::Hex(dark ? 0x72CEBC : 0x216E61);
+    case EditorIcon::Script:
+        return UiTokens::Hex(dark ? 0xB2CC7F : 0x526B29);
+    case EditorIcon::Animator:
+    case EditorIcon::PostProcess:
+        return UiTokens::Hex(dark ? 0xD2A1ED : 0x75458F);
+    case EditorIcon::Rigidbody:
+    case EditorIcon::ColliderBox:
+    case EditorIcon::ColliderSphere:
+    case EditorIcon::ColliderCapsule:
+    case EditorIcon::ColliderMesh:
+    case EditorIcon::Cull:
+        return UiTokens::Hex(dark ? 0xDAA5B0 : 0x8A4355);
+    case EditorIcon::Canvas:
+    case EditorIcon::Text:
+    case EditorIcon::Image:
+    case EditorIcon::Button:
+    case EditorIcon::ButtonGroup:
+        return UiTokens::Hex(dark ? 0xB0B5F3 : 0x525E9F);
+    default:
+        return EditorTheme::TextSecondary;
+    }
+}
+
+void DrawTintedComponentIcon(const Component& component, ImDrawList* dl,
+                             ImVec2 center, float size, bool muted) {
+    const auto icon = IconForComponent(component);
+    ImVec4 tint = ComponentIconTint(icon);
+    if (muted || !component.enabled)
+        tint.w *= 0.48f;
+    DrawEditorIcon(dl, icon, center, size, ImGui::GetColorU32(tint));
+}
+
 } // namespace
 
 void DrawComponentIcon(const Component& component, ImDrawList* dl, ImVec2 center, float size) {
-    DrawComponentIcon(component, dl, center, size, ImGui::GetColorU32(UiTokens::IconSecondary));
+    DrawTintedComponentIcon(component, dl, center, size, false);
 }
 
-void DrawComponentIcon(const Component& component, ImDrawList* dl, ImVec2 center, float size,
-                       ImU32 color) {
-    DrawEditorIcon(dl, IconForComponent(component), center, size, color);
-}
-
-void DrawEntityIcon(Entity& entity, ImDrawList* dl, ImVec2 center, float size, ImU32 color) {
+void DrawEntityIcon(Entity& entity, ImDrawList* dl, ImVec2 center, float size,
+                    bool muted, bool selected) {
     // Most descriptive component first, mirroring how users name objects.
     const Component* primary = nullptr;
     auto pick = [&](const Component* component) {
@@ -78,9 +126,12 @@ void DrawEntityIcon(Entity& entity, ImDrawList* dl, ImVec2 center, float size, I
     pick(entity.GetComponent<ColliderComponent>());
     pick(entity.GetComponent<MipsScriptComponent>());
     if (primary)
-        DrawComponentIcon(*primary, dl, center, size, color);
-    else
-        DrawEditorIcon(dl, EditorIcon::Empty, center, size, color);
+        DrawTintedComponentIcon(*primary, dl, center, size, muted);
+    else {
+        ImVec4 tone = selected ? EditorTheme::TextPrimary : EditorTheme::TextSecondary;
+        if (muted) tone.w *= 0.48f;
+        DrawEditorIcon(dl, EditorIcon::Empty, center, size, ImGui::GetColorU32(tone));
+    }
 }
 
 void DrawToolbarIcon(ToolbarIcon icon, ImDrawList* dl, ImVec2 center, float size, ImU32 color) {

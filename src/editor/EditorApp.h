@@ -97,6 +97,9 @@ public:
     void CommandStopPlayMode() { StopPlayMode(); }
     bool CaptureGameView(const std::string& file, std::string& error);
     bool CaptureSceneView(const std::string& file, const Camera& camera, int width, int height, bool sceneView, std::string& error);
+    /// Render only the UI of `uiScene` (e.g. a ui.preview copy) over a solid background.
+    bool CaptureUiScene(Scene& uiScene, const std::string& file, int width, int height,
+                        const glm::vec4& background, std::string& error);
     Camera CommandSceneCamera() const { return m_SceneCamera.GetCamera(); }
     void CommandSetPreview(bool enabled) { m_CommandPreview = enabled; }
     void CommandMarkSceneDirty() {
@@ -200,8 +203,6 @@ private:
     void DrawPlayerModeUI();
     void StartPlayMode(bool saveConfirmed = false);
     void StopPlayMode();
-    Entity* ResolveActiveShotCameraEntity(bool allowShotSelection);
-    void ResetShotCameraState();
     void DrawGameViewToolbar();
     void DrawGameViewGizmos(const ImVec2& imageMin, const ImVec2& imageSize,
                             const Camera& camera, uint32_t activeCameraId);
@@ -387,10 +388,6 @@ private:
     int m_PreCaptureMouseFlags = 0;
     void SetMouseCaptureUI(bool captured);
     bool m_PlayShortcutSuppressUntilRelease = false;
-    uint32_t m_ActiveShotCameraEntityID = 0;
-    bool m_ShotCameraStatePrimed = false;
-    std::unordered_map<uint32_t, bool> m_ShotTriggerOverlap;
-    std::unordered_map<uint32_t, glm::vec3> m_ShotTargetPreviousCenters;
 
     std::string m_SceneFilePath; // absolute path under project root
     void SaveScene();

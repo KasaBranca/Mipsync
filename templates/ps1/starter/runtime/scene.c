@@ -21,20 +21,15 @@ unsigned int ps1_scene_runtime_revision(void) { return s_runtime_revision; }
 static int16_t s_runtime_lookup[4096];
 static const ps1_mesh* s_meshes = 0;
 static unsigned int s_mesh_count = 0;
-static int s_active_camera_index = -1;
 /* Keep immutable scene arrays and cached indices stable; dead entities are
  * tombstones, excluded by the public scene accessors on every runtime path. */
 static uint8_t s_destroy_state[4096];
 /* Entities that completed destruction this scene; 0 lets per-frame UI and
  * trigger checks skip the linear entity scan entirely. */
 static unsigned int s_destroyed_count;
-static int s_pending_camera_index = -1;
-static uint8_t s_pending_camera_frames = 0;
 
 static void rotate_scaled_vec(const ps1_entity* e, const fix16_t local_scaled[3], fix16_t out[3]);
 static void inverse_rotate_vec(const fix16_t rotation[3], const fix16_t world[3], fix16_t out[3]);
-static void rotate_half_extents(const ps1_entity* e, fix16_t half[3]);
-static fix16_t abs_fix(fix16_t v);
 static void select_vertex_clip(ps1_entity* e, uint16_t active_trigger, int aiming, int moving);
 static void select_rigid_clip(ps1_entity* e, uint16_t active_trigger, int aiming, int moving);
 static uint16_t vertex_locomotion_first(const ps1_entity* e, int aiming, int moving);
@@ -110,81 +105,6 @@ static void sample_transform_animation(ps1_entity* e, uint32_t time_q16) {
     }
 }
 
-static void get_entity_aabb(const ps1_entity* e, fix16_t min_out[3], fix16_t max_out[3]) {
-    fix16_t center[3];
-    fix16_t half[3];
-    const fix16_t scale_x = e ? abs_fix(e->scale[0]) : 0;
-    const fix16_t scale_y = e ? abs_fix(e->scale[1]) : 0;
-    const fix16_t scale_z = e ? abs_fix(e->scale[2]) : 0;
-
-    if (!e || e->collider_shape == -1) {
-        fix16_t x = e ? e->position[0] : 0;
-        fix16_t y = e ? e->position[1] : 0;
-        fix16_t z = e ? e->position[2] : 0;
-        min_out[0] = max_out[0] = x;
-        min_out[1] = max_out[1] = y;
-        min_out[2] = max_out[2] = z;
-        return;
-    }
-
-    center[0] = fix16_add(e->position[0], fix16_mul(e->collider_center[0], e->scale[0]));
-    center[1] = fix16_add(e->position[1], fix16_mul(e->collider_center[1], e->scale[1]));
-    center[2] = fix16_add(e->position[2], fix16_mul(e->collider_center[2], e->scale[2]));
-
-    if (e->collider_shape == 0) {
-        half[0] = fix16_mul(e->collider_half_extents[0], scale_x);
-        half[1] = fix16_mul(e->collider_half_extents[1], scale_y);
-        half[2] = fix16_mul(e->collider_half_extents[2], scale_z);
-    } else if (e->collider_shape == 1) {
-        fix16_t r = fix16_mul(e->collider_radius, scale_x);
-        half[0] = half[1] = half[2] = r;
-    } else if (e->collider_shape == 2) {
-        fix16_t r = fix16_mul(e->collider_radius, scale_x);
-        fix16_t h = fix16_mul(e->collider_capsule_height, scale_y);
-        half[0] = half[2] = r;
-        half[1] = fix16_add(r, fix16_div(h, FIX16_FROM_INT(2)));
-    } else {
-        half[0] = fix16_mul(e->collider_half_extents[0], scale_x);
-        half[1] = fix16_mul(e->collider_half_extents[1], scale_y);
-        half[2] = fix16_mul(e->collider_half_extents[2], scale_z);
-    }
-
-    {
-        fix16_t local_center[3];
-        fix16_t rotated_center[3];
-        local_center[0] = fix16_mul(e->collider_center[0], e->scale[0]);
-        local_center[1] = fix16_mul(e->collider_center[1], e->scale[1]);
-        local_center[2] = fix16_mul(e->collider_center[2], e->scale[2]);
-        rotate_scaled_vec(e, local_center, rotated_center);
-        center[0] = fix16_add(e->position[0], rotated_center[0]);
-        center[1] = fix16_add(e->position[1], rotated_center[1]);
-        center[2] = fix16_add(e->position[2], rotated_center[2]);
-    }
-    if (e->collider_shape != 1) {
-        rotate_half_extents(e, half);
-    }
-
-    min_out[0] = fix16_sub(center[0], half[0]);
-    max_out[0] = fix16_add(center[0], half[0]);
-    min_out[1] = fix16_sub(center[1], half[1]);
-    max_out[1] = fix16_add(center[1], half[1]);
-    min_out[2] = fix16_sub(center[2], half[2]);
-    max_out[2] = fix16_add(center[2], half[2]);
-}
-
-static int aabb_overlap(const ps1_entity* a, const ps1_entity* b) {
-    fix16_t min_a[3], max_a[3], min_b[3], max_b[3];
-    get_entity_aabb(a, min_a, max_a);
-    get_entity_aabb(b, min_b, max_b);
-    return min_a[0] < max_b[0] && max_a[0] > min_b[0] &&
-           min_a[1] < max_b[1] && max_a[1] > min_b[1] &&
-           min_a[2] < max_b[2] && max_a[2] > min_b[2];
-}
-
-static fix16_t abs_fix(fix16_t v) {
-    return v < 0 ? -v : v;
-}
-
 static void rotate_scaled_vec(const ps1_entity* e, const fix16_t local_scaled[3], fix16_t out[3]) {
     const fix16_t p = fix16_div(e->rotation[0], FIX16_FROM_INT(360));
     const fix16_t y = fix16_div(e->rotation[1], FIX16_FROM_INT(360));
@@ -248,38 +168,6 @@ static void inverse_rotate_vec(const fix16_t rotation[3], const fix16_t world[3]
                        fix16_mul(world[2], forward[2]));
 }
 
-static void rotate_half_extents(const ps1_entity* e, fix16_t half[3]) {
-    const fix16_t p = fix16_div(e->rotation[0], FIX16_FROM_INT(360));
-    const fix16_t y = fix16_div(e->rotation[1], FIX16_FROM_INT(360));
-    const fix16_t r = fix16_div(e->rotation[2], FIX16_FROM_INT(360));
-    const fix16_t sp = fix16_sin(p);
-    const fix16_t cp = fix16_cos(p);
-    const fix16_t sy = fix16_sin(y);
-    const fix16_t cy = fix16_cos(y);
-    const fix16_t sr = fix16_sin(r);
-    const fix16_t cr = fix16_cos(r);
-
-    const fix16_t right_x = fix16_add(fix16_mul(cy, cr), fix16_mul(fix16_mul(sy, sp), sr));
-    const fix16_t right_y = fix16_mul(cp, sr);
-    const fix16_t right_z = fix16_sub(fix16_mul(fix16_mul(cy, sp), sr), fix16_mul(sy, cr));
-    const fix16_t up_x = fix16_sub(fix16_mul(fix16_mul(sy, sp), cr), fix16_mul(cy, sr));
-    const fix16_t up_y = fix16_mul(cp, cr);
-    const fix16_t up_z = fix16_add(fix16_mul(sy, sr), fix16_mul(fix16_mul(cy, sp), cr));
-    const fix16_t forward_x = fix16_neg(fix16_mul(sy, cp));
-    const fix16_t forward_y = sp;
-    const fix16_t forward_z = fix16_neg(fix16_mul(cy, cp));
-
-    const fix16_t hx = half[0];
-    const fix16_t hy = half[1];
-    const fix16_t hz = half[2];
-    half[0] = fix16_add(fix16_add(fix16_mul(abs_fix(right_x), hx), fix16_mul(abs_fix(up_x), hy)),
-                        fix16_mul(abs_fix(forward_x), hz));
-    half[1] = fix16_add(fix16_add(fix16_mul(abs_fix(right_y), hx), fix16_mul(abs_fix(up_y), hy)),
-                        fix16_mul(abs_fix(forward_y), hz));
-    half[2] = fix16_add(fix16_add(fix16_mul(abs_fix(right_z), hx), fix16_mul(abs_fix(up_z), hy)),
-                        fix16_mul(abs_fix(forward_z), hz));
-}
-
 void ps1_scene_init(void) {
     ++s_runtime_revision;
     unsigned int entity_count = g_ps1_scene.entity_count;
@@ -302,8 +190,7 @@ void ps1_scene_init(void) {
                    src->rigid_idle_frame_count > 0 || src->rigid_walk_frame_count > 0 ||
                    src->rigid_aim_frame_count > 0 || src->transform_anim_key_count > 0) {
             need_runtime = 1;
-        } else if (src->has_camera || src->collider_camera_shot_trigger ||
-                   src->parent_entity_index >= 0) {
+        } else if (src->has_camera || src->parent_entity_index >= 0) {
             need_runtime = 1;
         } else {
             for (unsigned int bi = 0; bi < g_ps1_scene.binding_count; ++bi) {
@@ -341,10 +228,6 @@ void ps1_scene_init(void) {
     }
     s_meshes = g_ps1_scene.meshes;
     s_mesh_count = g_ps1_scene.mesh_count;
-    s_active_camera_index = g_ps1_scene.camera_entity_index;
-    s_pending_camera_index = -1;
-    s_pending_camera_frames = 0;
-    ps1_scene_begin_frame();
 }
 
 void ps1_scene_resolve_hierarchy(void) {
@@ -1010,64 +893,24 @@ int ps1_scene_source_id_destroyed(uint32_t source_id) {
     return 0;
 }
 
-void ps1_scene_begin_frame(void) {
-    int best = -1;
-    int best_priority = -32768;
-
-    for (unsigned int trigger_idx = 0; trigger_idx < s_runtime_count; ++trigger_idx) {
-        const ps1_entity* trigger = &s_runtime_entities[trigger_idx];
-        int target_camera_idx;
-        const ps1_entity* target_camera;
-        if (ps1_scene_source_id_destroyed(trigger->source_entity_id) || trigger->collider_shape == -1 ||
-            !trigger->collider_camera_shot_trigger ||
-            trigger->collider_camera_target_index < 0)
-            continue;
-        target_camera_idx = trigger->collider_camera_target_index;
-        if ((unsigned int)target_camera_idx >= g_ps1_scene.entity_count)
-            continue;
-        target_camera = ps1_scene_entity((unsigned int)target_camera_idx);
-        if (!target_camera || !target_camera->has_camera)
-            continue;
-
-        for (unsigned int bi = 0; bi < g_ps1_scene.binding_count; ++bi) {
-            const unsigned int target_idx = g_ps1_scene.bindings[bi].entity_index;
-            if (target_idx >= g_ps1_scene.entity_count)
-                continue;
-            const ps1_entity* target_ent = ps1_scene_entity(target_idx);
-            if (!target_ent || !aabb_overlap(target_ent, trigger))
-                continue;
-
-            if (target_camera->camera_shot_priority > best_priority) {
-                best = target_camera_idx;
-                best_priority = target_camera->camera_shot_priority;
-            }
-            break;
+int ps1_scene_source_id_inactive(uint32_t source_id) {
+    unsigned int i, depth;
+    if (!source_id) return 0;
+    for (i = 0; i < ps1_scene_entity_count(); ++i) {
+        const ps1_entity* entity = ps1_scene_entity(i);
+        if (!entity || entity->source_entity_id != source_id) continue;
+        /* Inactive self or ancestor; ancestors may start inactive in the build. */
+        for (depth = 0; entity && depth < 64; ++depth) {
+            if (entity->inactive) return 1;
+            entity = entity->parent_entity_index >= 0 ? ps1_scene_entity((unsigned)entity->parent_entity_index) : 0;
         }
+        return 0;
     }
-
-    if (best < 0 || best == s_active_camera_index) {
-        s_pending_camera_index = -1;
-        s_pending_camera_frames = 0;
-        return;
-    }
-
-    if (s_pending_camera_index != best) {
-        s_pending_camera_index = best;
-        s_pending_camera_frames = 1;
-        return;
-    }
-
-    if (s_pending_camera_frames < 2)
-        ++s_pending_camera_frames;
-    if (s_pending_camera_frames >= 2) {
-        s_active_camera_index = best;
-        s_pending_camera_index = -1;
-        s_pending_camera_frames = 0;
-    }
+    return 0;
 }
 
 int ps1_scene_camera_index(void) {
-    return s_active_camera_index;
+    return g_ps1_scene.camera_entity_index;
 }
 
 const ps1_mesh* ps1_scene_meshes(void) { return s_meshes; }

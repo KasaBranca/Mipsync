@@ -7,6 +7,8 @@
 #include <cmath>
 #include <stdexcept>
 #include <array>
+static uint32_t lastUiSourceId;
+static std::string lastUiText;
 extern "C" {
 #include "vm.h"
 #include "scene.h"
@@ -29,7 +31,12 @@ int32_t ps1_input_look_delta_x_q16(){return 0;} int32_t ps1_input_look_delta_y_q
 int ps1_audio_play(unsigned){return 0;} void ps1_audio_stop(unsigned){} void ps1_audio_pause(unsigned){}
 void ps1_audio_unpause(unsigned){} int ps1_audio_is_playing(unsigned){return 0;} void ps1_audio_apply_entity(unsigned){}
 int ps1_ui_set_text_visible(uint32_t,int){return 0;} int ps1_ui_set_image_visible(uint32_t,int){return 0;}
-int ps1_ui_set_text(uint32_t,const char*){return 0;} int ps1_ui_set_color(uint32_t,uint8_t,uint8_t,uint8_t,uint8_t){return 0;}
+int ps1_ui_set_text(uint32_t id, const char* text) {
+    lastUiSourceId = id;
+    lastUiText = text;
+    return 1;
+}
+int ps1_ui_set_color(uint32_t,uint8_t,uint8_t,uint8_t,uint8_t){return 0;}
 int ps1_scene_request_load_path(const char*){return 0;} int ps1_scene_request_load_index(int){return 0;}
 }
 #include "Ps1SaveTestBackend.h"
@@ -41,7 +48,14 @@ static std::array<ps1_entity,150> makeEntities(){
     std::array<ps1_entity,150> result{};
     for(unsigned i=0;i<150;++i)result[i]=makeEntity(i+2,"Static map",0,0);
     result[0]=makeEntity(1,"Owner",10*FIX16_ONE,0);
-    result[149]=makeEntity(2,"Target",13*FIX16_ONE,4*FIX16_ONE);return result;
+    result[149]=makeEntity(2,"Target",13*FIX16_ONE,4*FIX16_ONE);
+    result[149].source_entity_id = 180;
+    result[148].parent_entity_index = 149;
+    result[148].source_entity_id = 181;
+    result[147].parent_entity_index = 149;
+    result[147].source_entity_id = 182;
+    result[147].inactive = 1;
+    return result;
 }
 static const auto entities=makeEntities();
 static ps1_scene makeScene(){ps1_scene s{};s.entities=entities.data();s.entity_count=150;s.camera_entity_index=-1;return s;}
@@ -90,6 +104,14 @@ int main(int argc,char** argv){try{
     check(value("referencesOK")==1 && value("health")==7,"PS1 lookup/null/equality/GetComponent mismatch");
     check(value("prefabNullOK")==1,"PS1 Prefab asset reference null comparison mismatch");
     check(std::abs(value("before")-5)<.001 && std::abs(value("after")-10)<.001,"PS1 distance/transform mismatch");
+    check(vm_run_method(&vm, &decoded[0], &instances[0], mbc_find_method(&decoded[0], "UpdateHud")),
+          "PS1 HUD update failed");
+    check(lastUiSourceId == 180 && lastUiText == "SCORE -12", "PS1 formatted text did not resolve the UI source ID");
+    check(ps1_scene_source_id_inactive(181), "PS1 UI ignored an inactive parent");
+    check(vm_run_method(&vm, &decoded[0], &instances[0], mbc_find_method(&decoded[0], "ShowHud")),
+          "PS1 HUD restore failed");
+    check(!ps1_scene_source_id_inactive(181) && ps1_scene_source_id_inactive(182),
+          "PS1 parent visibility overwrote a child's local state");
     auto* owner=ps1_scene_mutable_entity(0);auto* target=ps1_scene_mutable_entity(149);
     check(target!=nullptr,"late static target was not promoted to a mutable slot");
     owner->collider_shape=target->collider_shape=0;

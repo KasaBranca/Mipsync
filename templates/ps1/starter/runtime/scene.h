@@ -146,8 +146,6 @@ typedef struct ps1_entity {
     fix16_t     camera_near;
     fix16_t     camera_far;
     uint8_t     camera_background_texture_index;
-    int16_t     camera_shot_trigger_index;
-    int16_t     camera_shot_priority;
     int16_t     collider_shape;
     fix16_t     collider_center[3];
     fix16_t     collider_half_extents[3];
@@ -156,8 +154,6 @@ typedef struct ps1_entity {
     uint8_t     collider_is_trigger;
     uint8_t     collider_convex;
     uint16_t    collider_mesh_index;
-    uint8_t     collider_camera_shot_trigger;
-    int16_t     collider_camera_target_index;
     uint8_t     audio_clip_index;
     uint8_t     audio_enabled;
     uint8_t     audio_play_on_awake;
@@ -355,9 +351,10 @@ int ps1_scene_destroy_pending(unsigned int index);
 int ps1_scene_next_destroy(void);
 void ps1_scene_finish_destroy(unsigned int index);
 int ps1_scene_source_id_destroyed(uint32_t source_id);
+/* 1 when the entity or an ancestor is inactive (scene state, SetActive, pools). */
+int ps1_scene_source_id_inactive(uint32_t source_id);
 /* Apply runtime parent transform deltas to flattened descendants. */
 void ps1_scene_resolve_hierarchy(void);
-void ps1_scene_begin_frame(void);
 void ps1_scene_update_vertex_anims(fix16_t delta_time);
 fix16_t ps1_scene_animator_normalized_time(unsigned root_index, const char* state_name);
 void ps1_scene_set_animator_float(unsigned int root_index, const char* name, fix16_t value);

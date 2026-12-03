@@ -1,5 +1,6 @@
 #pragma once
 #include "EditorSurface.h"
+#include "EditorTheme.h"
 
 namespace MipsyncEngine::EditorSurface {
 enum class ReferenceAction { None, Select, Pick };
@@ -10,11 +11,32 @@ enum class ReferenceAction { None, Select, Pick };
 inline ReferenceAction ObjectReferenceButton(const char* display, bool hasReference,
                                               float width = -1.0f, ImTextureID icon = 0,
                                               ImU32 tint = 0) {
-    const bool pressed = ImGui::Button("##object_reference", ImVec2(width, 0.0f));
+    const float height = ImGui::GetTextLineHeight() + 2.0f * EditorTheme::FramePaddingY;
+    const bool pressed = ImGui::InvisibleButton("##object_reference", ImVec2(width, height),
+                                                ImGuiButtonFlags_EnableNav);
     const ImVec2 min = ImGui::GetItemRectMin(), max = ImGui::GetItemRectMax();
+    if (!ImGui::IsItemVisible()) return ReferenceAction::None;
+
+    auto* draw = ImGui::GetWindowDrawList();
+    const bool hovered = ImGui::IsItemHovered();
+    const ImVec4 fill = ImGui::GetStyleColorVec4(hovered ? ImGuiCol_FrameBgHovered : ImGuiCol_FrameBg);
+    const ImVec4 shadow = ImLerp(fill, ImVec4(0, 0, 0, fill.w), 0.34f);
+    const ImVec4 base = ImLerp(fill, ImVec4(0, 0, 0, fill.w), 0.08f);
+    const float rounding = ImGui::GetStyle().FrameRounding;
+    const int first = draw->VtxBuffer.Size;
+    draw->AddRectFilled(min, max, ImGui::GetColorU32(fill), rounding);
+    ImGui::ShadeVertsLinearColorGradientKeepAlpha(draw, first, draw->VtxBuffer.Size,
+        min, ImVec2(min.x, max.y), ImGui::GetColorU32(shadow), ImGui::GetColorU32(base));
+
+    const ImVec2 rimMin(min.x + 0.5f, min.y + 0.5f);
+    const ImVec2 rimMax(max.x - 0.5f, max.y - 0.5f);
+    const int rimStart = draw->VtxBuffer.Size;
+    draw->AddRect(rimMin, rimMax, ImGui::GetColorU32(ImVec4(1, 1, 1, 0.34f)),
+                  std::max(0.0f, rounding - 0.5f));
+    ImGui::ShadeVertsLinearColorGradientKeepAlpha(draw, rimStart, draw->VtxBuffer.Size,
+        min, ImVec2(min.x, max.y), IM_COL32(0, 0, 0, 255), IM_COL32(191, 211, 233, 255));
     ImGui::RenderTextClipped(ImVec2(min.x + 5.0f, min.y), ImVec2(max.x - 20.0f, max.y),
                              display, nullptr, nullptr, ImVec2(0.0f, 0.5f));
-    auto* draw = ImGui::GetWindowDrawList();
     const ImVec2 center(max.x - 10.0f, (min.y + max.y) * 0.5f);
     const ImU32 color = tint ? tint : ImGui::GetColorU32(ImGuiCol_Text);
     if (icon) {

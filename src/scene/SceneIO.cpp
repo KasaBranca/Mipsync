@@ -134,20 +134,6 @@ MeshTypePreset MeshRendererPresetFromJson(
     return defaultPreset;
 }
 
-bool IsCameraTriggerTag(const json& ent) {
-    std::string tag;
-    if (ent.contains("unityTag") && ent["unityTag"].is_string())
-        tag = ent["unityTag"].get<std::string>();
-    else if (ent.contains("tag") && ent["tag"].is_string())
-        tag = ent["tag"].get<std::string>();
-    std::transform(tag.begin(), tag.end(), tag.begin(),
-                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    return tag == "mipsynccameratrigger" ||
-           tag == "mipsyncshottrigger" ||
-           tag == "cameratrigger" ||
-           tag == "shottrigger";
-}
-
 bool AssetFileExists(const AssetManager& assets, const std::string& projectRelPath) {
     if (projectRelPath.empty())
         return false;
@@ -288,7 +274,8 @@ json EntityComponentsToJson(const Entity& entity) {
         mr["primitive"] = mesh->meshPrimitive;
         mr["size"] = mesh->meshSize;
         mr["typePreset"] = MeshRendererPresetName(mesh->typePreset);
-        mr["renderType"] = mesh->renderType == RendererType::Unlit ? "Unlit" : "Lit";
+        if (mesh->legacyRenderUnlit)
+            mr["renderType"] = "Unlit";
         // Always written: an empty string is an explicit "None (Material)",
         // distinct from pre-reference scenes that omit the key.
         mr["material"] = mesh->materialPath;
@@ -385,7 +372,8 @@ json EntityComponentsToJson(const Entity& entity) {
             sm["enabled"] = false;
         sm["color"] = Vec4ToJson(skinned->color);
         sm["typePreset"] = MeshRendererPresetName(skinned->typePreset);
-        sm["renderType"] = skinned->renderType == RendererType::Unlit ? "Unlit" : "Lit";
+        if (skinned->legacyRenderUnlit)
+            sm["renderType"] = "Unlit";
         if (!skinned->modelPath.empty()) sm["model"] = skinned->modelPath;
         if (!skinned->materialPath.empty()) sm["material"] = skinned->materialPath;
         if (skinned->meshPartIndex >= 0) sm["meshPart"] = skinned->meshPartIndex;
@@ -445,12 +433,6 @@ json EntityComponentsToJson(const Entity& entity) {
         };
         if (!camera->prerenderedBackgroundPath.empty())
             camJson["prerenderedBackground"] = camera->prerenderedBackgroundPath;
-        if (camera->shotTriggerEntityId != 0 || camera->shotPriority != 0) {
-            camJson["shot"] = {
-                { "trigger", camera->shotTriggerEntityId },
-                { "priority", camera->shotPriority },
-            };
-        }
         if (!camera->enabled)
             camJson["enabled"] = false;
         ent["camera"] = camJson;
@@ -527,10 +509,6 @@ json EntityComponentsToJson(const Entity& entity) {
         colJson["capsuleHeight"] = col->capsuleHeight;
         colJson["convex"] = col->convex;
         colJson["isTrigger"] = col->isTrigger;
-        if (col->cameraShotTrigger)
-            colJson["cameraTrigger"] = true;
-        if (col->cameraTargetEntityId != 0)
-            colJson["cameraTarget"] = col->cameraTargetEntityId;
         ent["collider"] = colJson;
     }
 
@@ -777,7 +755,7 @@ void ApplyEntityJson(Entity& entity, const json& ent, const std::string& name) {
         meshComp.meshPath     = mr.value("mesh",     std::string{});
         meshComp.meshPartIndex = mr.value("meshPart", -1);
         meshComp.typePreset   = MeshRendererPresetFromJson(mr);
-        meshComp.renderType = mr.value("renderType", std::string{"Lit"}) == "Unlit" ? RendererType::Unlit : RendererType::Lit;
+        meshComp.legacyRenderUnlit = mr.value("renderType", std::string{"Lit"}) == "Unlit";
         meshComp.editorOnly   = mr.value("editorOnly", false);
         meshComp.prerenderOccluder = mr.value("prerenderOccluder", false);
         meshComp.ps1SeamFill  = mr.value("ps1SeamFill", false);
@@ -955,7 +933,7 @@ void ApplyEntityJson(Entity& entity, const json& ent, const std::string& name) {
         skinComp.materialPath = ResolveAssetPathWithAssetsFallback(
             assets, sm.value("material", std::string{}));
         skinComp.meshPartIndex = sm.value("meshPart", -1);
-        skinComp.renderType = sm.value("renderType", std::string{"Lit"}) == "Unlit" ? RendererType::Unlit : RendererType::Lit;
+        skinComp.legacyRenderUnlit = sm.value("renderType", std::string{"Lit"}) == "Unlit";
         skinComp.typePreset = MeshRendererPresetFromJson(
             sm, SkinnedMeshRendererComponent::TypePreset::Character);
         skinComp.ps1ExportMode = static_cast<SkinnedMeshRendererComponent::Ps1ExportMode>(
@@ -1098,11 +1076,6 @@ void ApplyEntityJson(Entity& entity, const json& ent, const std::string& name) {
         cameraComp.camera.nearClip = cam.value("nearClip", 0.1f);
         cameraComp.camera.farClip  = cam.value("farClip", 100.0f);
         cameraComp.prerenderedBackgroundPath = cam.value("prerenderedBackground", std::string{});
-        if (cam.contains("shot") && cam["shot"].is_object()) {
-            const json& shot = cam["shot"];
-            cameraComp.shotTriggerEntityId = shot.value("trigger", 0u);
-            cameraComp.shotPriority = shot.value("priority", 0);
-        }
         if (auto* transform = entity.GetComponent<TransformComponent>())
             cameraComp.camera.SyncFromTransform(transform->position, transform->rotation);
     }
@@ -1183,11 +1156,6 @@ void ApplyEntityJson(Entity& entity, const json& ent, const std::string& name) {
         col.capsuleHeight = colJson.value("capsuleHeight", col.capsuleHeight);
         col.convex = colJson.value("convex", true);
         col.isTrigger = colJson.value("isTrigger", false);
-        col.cameraShotTrigger =
-            colJson.value("cameraTrigger", colJson.value("shotTrigger", IsCameraTriggerTag(ent)));
-        col.cameraTargetEntityId = colJson.value("cameraTarget", 0u);
-        if (col.cameraShotTrigger)
-            col.isTrigger = true;
     }
 
     if (ent.contains("rigidbody")) {
