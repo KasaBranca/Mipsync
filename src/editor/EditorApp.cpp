@@ -4743,12 +4743,24 @@ void EditorApp::DrawProModelerWindow() {
     }
     ImGui::SetNextWindowSize(ImVec2(kPanelWidth, 0.0f), ImGuiCond_Always);
     // With multi-viewports, ImGui moves a dragged window into its own platform
-    // window and merges it back on release. The overlay is clamped to the Scene
-    // View anyway, so keep it in the Scene View's window: a temporary OS window
-    // drew its contents stretched and snapped back on every drag.
+    // window and merges it back on release; on macOS that temporary OS window
+    // drew the contents stretched. Keep the overlay in the Scene View's window.
     // The Scene View's window may have closed since (undocked, then re-docked).
     const ImGuiViewport* sceneViewport = ImGui::FindViewportByID(m_SceneViewViewportId);
-    ImGui::SetNextWindowViewport((sceneViewport ? sceneViewport : ImGui::GetMainViewport())->ID);
+    if (!sceneViewport) sceneViewport = ImGui::GetMainViewport();
+    ImGui::SetNextWindowViewport(sceneViewport->ID);
+    // It can move anywhere in that window. Keep last frame's rect inside its
+    // work area before Begin, so contents never lay out at one position and
+    // draw at another.
+    if (const ImGuiWindow* previous = ImGui::FindWindowByName("ProModeler###ProModelerOverlay")) {
+        const ImVec2 lo = sceneViewport->WorkPos;
+        const ImVec2 hi(lo.x + sceneViewport->WorkSize.x - previous->Size.x,
+                        lo.y + sceneViewport->WorkSize.y - previous->Size.y);
+        const ImVec2 pos = previous->Pos;
+        const ImVec2 clamped(std::max(lo.x, std::min(pos.x, hi.x)), std::max(lo.y, std::min(pos.y, hi.y)));
+        if (!previous->Appearing && (clamped.x != pos.x || clamped.y != pos.y))
+            ImGui::SetNextWindowPos(clamped, ImGuiCond_Always);
+    }
     // Never taller than the Scene View; overflow scrolls inside the panel.
     const float maxPanelHeight = m_SceneViewImageValid
         ? std::max(120.0f, m_SceneViewImageSize.y - 20.0f) : FLT_MAX;
@@ -4764,16 +4776,6 @@ void EditorApp::DrawProModelerWindow() {
     const bool panelOpen = ImGui::Begin("ProModeler###ProModelerOverlay", nullptr, flags);
     ImGui::PopStyleColor(2);
     ImGui::PopStyleVar(3);
-    // Keep the overlay inside the Scene View when it is dragged or the dock resizes.
-    if (m_SceneViewImageValid) {
-        const ImVec2 size = ImGui::GetWindowSize();
-        const ImVec2 lo(m_SceneViewImageMin.x + 4.0f, m_SceneViewImageMin.y + 4.0f);
-        const ImVec2 hi(m_SceneViewImageMin.x + m_SceneViewImageSize.x - size.x - 4.0f,
-                        m_SceneViewImageMin.y + m_SceneViewImageSize.y - size.y - 4.0f);
-        const ImVec2 pos = ImGui::GetWindowPos();
-        const ImVec2 clamped(std::max(lo.x, std::min(pos.x, hi.x)), std::max(lo.y, std::min(pos.y, hi.y)));
-        if (clamped.x != pos.x || clamped.y != pos.y) ImGui::SetWindowPos(clamped);
-    }
     if (!panelOpen) {
         ImGui::End();
         return;
