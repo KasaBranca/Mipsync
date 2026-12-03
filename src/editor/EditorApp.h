@@ -353,6 +353,9 @@ private:
     /// return to when leaving Paint.
     bool m_TerrainSettingsTab = false;
     int m_TerrainSculptMode = 0;
+    /// Terrain brush stroke in progress (left button held after a press on the terrain).
+    bool m_TerrainStrokeActive = false;
+    glm::vec3 m_TerrainStrokeLast{ 0.0f };
     /// Where the ProModeler overlay was last left, relative to the Scene View image.
     ImVec2 m_ProModelerOverlayOffset{ 0.0f, 0.0f };
     bool m_ProModelerOverlayPlaced = false;

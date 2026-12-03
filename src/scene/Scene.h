@@ -238,10 +238,10 @@ struct TerrainComponent : public Component {
     std::vector<float> heights;
     std::vector<glm::vec4> paintColors;
 
-    bool brushEnabled = false;
+    bool brushEnabled = true; // new terrains open with Raise or Lower selected
     BrushMode brushMode = BrushMode::Raise;
     float brushRadius = 2.0f;
-    float brushStrength = 0.35f;
+    float brushStrength = 10.0f; // Opacity, 0..10
     glm::vec4 brushColor = { 0.42f, 0.30f, 0.16f, 1.0f };
     int brushShape = 0; // index into BrushShapeName / BrushFalloff
 
@@ -253,7 +253,9 @@ struct TerrainComponent : public Component {
     float SampleHeight(float localX, float localZ) const;
 
     void EnsureData();
-    bool ApplyBrush(const glm::vec3& localPoint);
+    /// One brush dab at `localPoint`. `amount` scales the effect; the Editor
+    /// passes elapsed seconds × 2 so a held or dragged brush works at a steady rate.
+    bool ApplyBrush(const glm::vec3& localPoint, float amount = 1.0f);
     void ResetProcedural();
     void ClearPaint();
     void RebuildMesh(MeshRendererComponent& renderer);

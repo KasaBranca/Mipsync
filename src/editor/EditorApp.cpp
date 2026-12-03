@@ -4327,17 +4327,25 @@ bool EditorApp::DrawProModelerSubobjectGizmo(const ImVec2& imageMin, const ImVec
 }
 
 bool EditorApp::HandleTerrainBrush(const ImVec2& imageMin, const ImVec2& imageSize, bool viewportHovered) {
+    ImGuiIO& io = ImGui::GetIO();
+    if (!io.MouseDown[ImGuiMouseButton_Left])
+        m_TerrainStrokeActive = false;
     Entity* selected = GetSelectedEntity();
-    if (!selected || !viewportHovered)
+    // A stroke keeps going while the button is held, even when ImGui stops
+    // reporting the Scene View as hovered mid-drag.
+    if (!selected || (!viewportHovered && !m_TerrainStrokeActive)) {
+        m_TerrainStrokeActive = false;
         return false;
+    }
 
     auto* terrain = selected->GetComponent<TerrainComponent>();
     auto* meshRenderer = selected->GetComponent<MeshRendererComponent>();
     auto* transform = selected->GetComponent<TransformComponent>();
-    if (!terrain || !meshRenderer || !transform || !terrain->brushEnabled)
+    if (!terrain || !meshRenderer || !transform || !terrain->brushEnabled) {
+        m_TerrainStrokeActive = false;
         return false;
+    }
 
-    ImGuiIO& io = ImGui::GetIO();
     if (Input::IsKeyPressed(GLFW_KEY_LEFT_ALT) || Input::IsKeyPressed(GLFW_KEY_RIGHT_ALT))
         return false;
     if (ImGuizmo::IsUsing())
@@ -4350,25 +4358,38 @@ bool EditorApp::HandleTerrainBrush(const ImVec2& imageMin, const ImVec2& imageSi
     const glm::mat4 viewProjection = camera.GetProjectionMatrix() * camera.GetViewMatrix();
     glm::vec3 local(0.0f);
     if (!EditorTerrainBrush::Pick(*terrain, world, viewProjection, io.MousePos, imageMin, imageSize, local))
-        return false;
+        return m_TerrainStrokeActive;
 
     const bool shiftDown = Input::IsKeyPressed(GLFW_KEY_LEFT_SHIFT) || Input::IsKeyPressed(GLFW_KEY_RIGHT_SHIFT);
     EditorTerrainBrush::DrawPreview(ImGui::GetWindowDrawList(), *terrain, world, viewProjection, imageMin,
                                     imageSize, local, shiftDown);
 
-    const bool painting = io.MouseDown[ImGuiMouseButton_Left] && !ImGui::IsAnyItemActive();
-    if (!painting)
+    // A press starts the stroke; it continues while the button stays down.
+    if (io.MouseClicked[ImGuiMouseButton_Left] && !ImGui::IsAnyItemActive()) {
+        m_TerrainStrokeActive = true;
+        m_TerrainStrokeLast = local;
+        RecordUndoSnapshot();
+    }
+    if (!m_TerrainStrokeActive)
         return true;
     m_PointerEditGesture = (uint64_t(2) << 32) | selected->GetID();
-
-    if (io.MouseClicked[ImGuiMouseButton_Left])
-        RecordUndoSnapshot();
 
     const TerrainComponent::BrushMode savedMode = terrain->brushMode;
     if (shiftDown && terrain->brushMode == TerrainComponent::BrushMode::Raise)
         terrain->brushMode = TerrainComponent::BrushMode::Lower;
-    const bool applied = terrain->ApplyBrush(local);
+    // Dabs spaced a quarter of the brush apart along the mouse path, so a fast
+    // drag leaves a continuous stroke; together they apply one frame's worth.
+    const glm::vec2 from(m_TerrainStrokeLast.x, m_TerrainStrokeLast.z), to(local.x, local.z);
+    const float spacing = std::max(0.02f, terrain->brushRadius * 0.25f);
+    const int dabs = std::clamp(static_cast<int>(std::ceil(glm::length(to - from) / spacing)), 1, 256);
+    const float amount = std::min(Time::GetDeltaTime(), 0.1f) * 2.0f / static_cast<float>(dabs);
+    bool applied = false;
+    for (int i = 1; i <= dabs; ++i) {
+        const glm::vec2 p = glm::mix(from, to, static_cast<float>(i) / static_cast<float>(dabs));
+        applied |= terrain->ApplyBrush(glm::vec3(p.x, local.y, p.y), amount);
+    }
     terrain->brushMode = savedMode;
+    m_TerrainStrokeLast = local;
 
     if (applied) {
         terrain->RebuildMesh(*meshRenderer);

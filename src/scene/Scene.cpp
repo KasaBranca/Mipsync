@@ -435,7 +435,7 @@ float TerrainComponent::SampleHeight(float localX, float localZ) const {
     return glm::mix(glm::mix(h(x0, z0), h(x0 + 1, z0), tx), glm::mix(h(x0, z0 + 1), h(x0 + 1, z0 + 1), tx), tz);
 }
 
-bool TerrainComponent::ApplyBrush(const glm::vec3& localPoint) {
+bool TerrainComponent::ApplyBrush(const glm::vec3& localPoint, float amount) {
     EnsureData();
 
     const float half = size * 0.5f;
@@ -447,7 +447,7 @@ bool TerrainComponent::ApplyBrush(const glm::vec3& localPoint) {
     const int row = subdivisions + 1;
     const float step = size / static_cast<float>(subdivisions);
     const float radius = std::max(0.05f, brushRadius);
-    const float strength = std::clamp(brushStrength, 0.0f, 10.0f);
+    const float strength = std::clamp(brushStrength, 0.0f, 10.0f) * std::max(0.0f, amount);
     bool touched = false;
 
     if (brushMode == BrushMode::Smooth) {
