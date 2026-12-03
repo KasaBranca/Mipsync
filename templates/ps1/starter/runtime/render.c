@@ -837,7 +837,8 @@ static uint8_t s_viewmodel_light_valid = 0;
 static int32_t s_rigid_screen_cache[PS1_RIGID_VERTEX_CACHE_MAX];
 static int32_t s_rigid_depth_cache[PS1_RIGID_VERTEX_CACHE_MAX];
 static int32_t s_static_screen_cache[PS1_STATIC_VERTEX_CACHE_TOTAL];
-static int32_t s_static_depth_cache[PS1_STATIC_VERTEX_CACHE_TOTAL];
+/* The GTE SZ FIFO stores unsigned 16-bit screen depth. */
+static uint16_t s_static_depth_cache[PS1_STATIC_VERTEX_CACHE_TOTAL];
 /* Unclamped camera-space coordinates are shared by near-plane clipping and
  * conservative frustum rejection. GTE screen/depth output alone loses signed
  * Z and saturates XY for the large triangles adjacent to the camera. */
@@ -3248,11 +3249,12 @@ static void cache_world_vertex_scalar(const ps1_mesh* mesh, unsigned offset,
     gte_ldv0(&mesh->verts[index]);
     gte_rtps();
     gte_stsxy(&s_static_screen_cache[slot]);
-    gte_stsz(&s_static_depth_cache[slot]);
+    /* Let the MFC2 load complete before storing the halfword. */
+    __asm__ volatile("mfc2 %0,$19\nnop\n" : "=r"(z));
+    s_static_depth_cache[slot] = (uint16_t)z;
     gte_stlvnl(&s_static_camera_cache[slot]);
     s_static_vertex_flags[slot] |= PS1_STATIC_VERTEX_CAMERA_VALID;
     xy = s_static_screen_cache[slot];
-    z = s_static_depth_cache[slot];
     const int sx = (int16_t)xy, sy = (int16_t)(xy >> 16);
     s_static_clip_codes[slot] = camera_outcode(&s_static_camera_cache[slot], near_z) |
         (ps1_projection_vertex_needs_clip(xy, z, near_z, INT32_MAX, s_geom_screen)
