@@ -3256,6 +3256,9 @@ static void cache_world_vertex_scalar(const ps1_mesh* mesh, unsigned offset,
     s_static_fog_cache[slot] = scene_fog_amount_q8(z);
 }
 
+#if defined(PS1_RENDER_FAST_WORLD_VISIBILITY) && defined(__GNUC__) && !defined(__clang__)
+__attribute__((optimize("O3")))
+#endif
 static void __attribute__((noinline)) cache_world_visibility(
         const ps1_entity* ent, const ps1_mesh* m,
         ps1_static_entity_cache* static_cache, int entity_near_z, const MATRIX* composed) {
