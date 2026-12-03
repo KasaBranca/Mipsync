@@ -1227,6 +1227,17 @@ bool DrawInspectorPropertyRow(const char* label, DrawControl&& drawControl) {
     return changed;
 }
 
+// Foldout inside a component (Post Process: Sky, Fog...). Grey like other
+// controls: the theme's Header color is the blue list selection.
+bool InspectorSection(const char* label) {
+    ImGui::PushStyleColor(ImGuiCol_Header, EditorTheme::SurfaceContainerHigh);
+    ImGui::PushStyleColor(ImGuiCol_HeaderHovered, EditorTheme::SurfaceHover);
+    ImGui::PushStyleColor(ImGuiCol_HeaderActive, EditorTheme::BorderDark);
+    const bool open = ImGui::CollapsingHeader(label, ImGuiTreeNodeFlags_DefaultOpen);
+    ImGui::PopStyleColor(3);
+    return open;
+}
+
 bool InspectorCheckbox(const char* label, bool* value, bool forceMixed = false) {
     return DrawInspectorPropertyRow(label, [&] {
         const bool mixed = forceMixed || InspectorValuesMixed(value);
@@ -7090,7 +7101,7 @@ void EditorApp::DrawInspectorPanel() {
                     ImGui::TextColored(EditorTheme::TextMuted,
                         "Highest enabled priority volume drives the scene post-process.");
 
-                    if (ImGui::CollapsingHeader("Sky", ImGuiTreeNodeFlags_DefaultOpen)) {
+                    if (InspectorSection("Sky")) {
                         if (InspectorCheckbox("Procedural Sky", &postProcess->skyboxEnabled))
                             RecordUndoSnapshot();
                         if (ImGui::IsItemHovered())
@@ -7106,7 +7117,7 @@ void EditorApp::DrawInspectorPanel() {
                         ImGui::EndDisabled();
                     }
 
-                    if (ImGui::CollapsingHeader("Fog", ImGuiTreeNodeFlags_DefaultOpen)) {
+                    if (InspectorSection("Fog")) {
                         if (InspectorCheckbox("Enable Fog", &postProcess->fogEnabled))
                             RecordUndoSnapshot();
                         ImGui::BeginDisabled(!postProcess->fogEnabled);
@@ -7121,7 +7132,7 @@ void EditorApp::DrawInspectorPanel() {
                         ImGui::EndDisabled();
                     }
 
-                    if (ImGui::CollapsingHeader("Color Grading", ImGuiTreeNodeFlags_DefaultOpen)) {
+                    if (InspectorSection("Color Grading")) {
                         if (InspectorCheckbox("Enable Color Grading", &postProcess->colorGradingEnabled))
                             RecordUndoSnapshot();
                         ImGui::BeginDisabled(!postProcess->colorGradingEnabled);
@@ -7136,7 +7147,7 @@ void EditorApp::DrawInspectorPanel() {
                         ImGui::EndDisabled();
                     }
 
-                    if (ImGui::CollapsingHeader("Vignette", ImGuiTreeNodeFlags_DefaultOpen)) {
+                    if (InspectorSection("Vignette")) {
                         if (InspectorCheckbox("Enable Vignette", &postProcess->vignetteEnabled))
                             RecordUndoSnapshot();
                         ImGui::BeginDisabled(!postProcess->vignetteEnabled);
