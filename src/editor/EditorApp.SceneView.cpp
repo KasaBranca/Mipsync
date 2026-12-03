@@ -79,14 +79,8 @@ glm::vec3 ExtractYXZEulerDegrees(const glm::mat4& transform,
 } // namespace
 
 void EditorApp::DrawGizmoToolbar() {
+    // Move/Rotate/Scale live in the Scene View's tool strip (DrawSceneToolStrip).
     EditorToolbar toolbar;
-
-    DrawGizmoIconButton(GizmoIcon::Translate, ImGuizmo::TRANSLATE, m_GizmoOperation, m_GizmoOperation);
-    toolbar.Item();
-    DrawGizmoIconButton(GizmoIcon::Rotate, ImGuizmo::ROTATE, m_GizmoOperation, m_GizmoOperation);
-    toolbar.Item();
-    DrawGizmoIconButton(GizmoIcon::Scale, ImGuizmo::SCALE, m_GizmoOperation, m_GizmoOperation);
-    toolbar.Item();
 
     const bool worldMode = m_GizmoMode == ImGuizmo::WORLD;
     const float spaceWidth = std::max(EditorToolbar::IconButtonWidth("Local"), EditorToolbar::IconButtonWidth("World"));
@@ -99,6 +93,86 @@ void EditorApp::DrawGizmoToolbar() {
                           worldMode ? "World" : "Local");
 
     DrawRenderModeSelector(toolbar);
+}
+
+bool EditorApp::DrawSceneToolStrip(ImVec2 imageMin, ImVec2 imageSize) {
+    struct Tool { GizmoIcon icon; ImGuizmo::OPERATION operation; const char* tooltip; };
+    static constexpr Tool kTools[] = {
+        { GizmoIcon::Translate, ImGuizmo::TRANSLATE, "Move (W)" },
+        { GizmoIcon::Rotate, ImGuizmo::ROTATE, "Rotate (E)" },
+        { GizmoIcon::Scale, ImGuizmo::SCALE, "Scale (R)" },
+    };
+    constexpr int kToolCount = static_cast<int>(sizeof(kTools) / sizeof(kTools[0]));
+
+    const float button = std::round(ImGui::GetFrameHeight() + 4.0f);
+    const float pad = 4.0f, gap = 2.0f, grip = 12.0f;
+    const ImVec2 size(button + pad * 2.0f, pad + grip + kToolCount * button + (kToolCount - 1) * gap + pad);
+
+    // Keep the strip inside the image, also after the dock shrinks.
+    const ImVec2 maxOffset(std::max(0.0f, imageSize.x - size.x), std::max(0.0f, imageSize.y - size.y));
+    m_SceneToolStripOffset.x = std::clamp(m_SceneToolStripOffset.x, 0.0f, maxOffset.x);
+    m_SceneToolStripOffset.y = std::clamp(m_SceneToolStripOffset.y, 0.0f, maxOffset.y);
+    const ImVec2 min(std::round(imageMin.x + m_SceneToolStripOffset.x), std::round(imageMin.y + m_SceneToolStripOffset.y));
+    const ImVec2 max(min.x + size.x, min.y + size.y);
+    m_SceneToolStripRight = max.x - imageMin.x;
+
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    auto u32 = [](const ImVec4& c) { return ImGui::ColorConvertFloat4ToU32(c); };
+    draw->AddRectFilled(ImVec2(min.x, min.y + 1.0f), ImVec2(max.x, max.y + 2.0f), IM_COL32(0, 0, 0, 70),
+                        EditorTheme::ShapeCornerMedium);
+    draw->AddRectFilled(min, max, u32(UiTokens::Rgba(0x232323, 0xF2)), EditorTheme::ShapeCornerMedium);
+    draw->AddRect(min, max, u32(UiTokens::Border), EditorTheme::ShapeCornerMedium);
+
+    const ImVec2 savedCursor = ImGui::GetCursorScreenPos();
+    ImGui::PushID("SceneToolStrip");
+
+    // Grip: two short lines; drag to move the strip around the Scene View.
+    ImGui::SetCursorScreenPos(ImVec2(min.x, min.y));
+    ImGui::InvisibleButton("##grip", ImVec2(size.x, pad + grip));
+    const bool gripHovered = ImGui::IsItemHovered(), gripHeld = ImGui::IsItemActive();
+    if (gripHeld && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0.0f)) {
+        const ImVec2 delta = ImGui::GetIO().MouseDelta;
+        m_SceneToolStripOffset.x = std::clamp(m_SceneToolStripOffset.x + delta.x, 0.0f, maxOffset.x);
+        m_SceneToolStripOffset.y = std::clamp(m_SceneToolStripOffset.y + delta.y, 0.0f, maxOffset.y);
+    }
+    if (gripHovered || gripHeld) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
+    const ImU32 gripColor = u32(gripHovered || gripHeld ? UiTokens::Icon : UiTokens::IconSecondary);
+    const float gripY = min.y + pad + grip * 0.5f;
+    for (float dy : { -1.5f, 1.5f })
+        draw->AddLine(ImVec2(min.x + size.x * 0.5f - 7.0f, std::floor(gripY + dy) + 0.5f),
+                      ImVec2(min.x + size.x * 0.5f + 7.0f, std::floor(gripY + dy) + 0.5f), gripColor, 1.0f);
+
+    // Tools: square plates stacked vertically; the active one uses the brand plate.
+    float y = min.y + pad + grip;
+    for (const Tool& tool : kTools) {
+        const ImVec2 bmin(min.x + pad, y), bmax(min.x + pad + button, y + button);
+        ImGui::SetCursorScreenPos(bmin);
+        ImGui::PushID(static_cast<int>(tool.operation));
+        if (ImGui::InvisibleButton("##tool", ImVec2(button, button)))
+            m_GizmoOperation = tool.operation;
+        const bool hovered = ImGui::IsItemHovered(), held = ImGui::IsItemActive();
+        ImGui::PopID();
+        const bool active = m_GizmoOperation == tool.operation;
+        const ImVec4 face = active ? UiTokens::BgSelectedStrong
+                          : held   ? UiTokens::BgPressed
+                          : hovered ? UiTokens::BgHover
+                                    : UiTokens::BgTertiary;
+        draw->AddRectFilled(bmin, bmax, u32(face), EditorTheme::ShapeCornerExtraSmall);
+        if (!active)
+            draw->AddLine(ImVec2(bmin.x + 2.0f, bmin.y + 0.5f), ImVec2(bmax.x - 2.0f, bmin.y + 0.5f),
+                          IM_COL32(255, 255, 255, 18));
+        DrawGizmoIcon(tool.icon, draw, ImVec2((bmin.x + bmax.x) * 0.5f, (bmin.y + bmax.y) * 0.5f),
+                      std::round(ImGui::GetFontSize() * 1.25f),
+                      u32(active ? UiTokens::TextOnBrand : hovered ? UiTokens::Icon : UiTokens::IconSecondary));
+        if (hovered) ImGui::SetTooltip("%s", tool.tooltip);
+        y += button + gap;
+    }
+
+    ImGui::PopID();
+    ImGui::SetCursorScreenPos(savedCursor);
+    const ImVec2 mouse = ImGui::GetIO().MousePos;
+    return gripHeld || (ImGui::IsWindowHovered() &&
+                        mouse.x >= min.x && mouse.x < max.x && mouse.y >= min.y && mouse.y < max.y);
 }
 
 void EditorApp::DrawRenderModeSelector(EditorToolbar& toolbar) {

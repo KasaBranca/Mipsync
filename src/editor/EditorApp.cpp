@@ -4736,7 +4736,9 @@ void EditorApp::DrawProModelerWindow() {
     // viewport's top-left corner and can be dragged anywhere afterwards.
     constexpr float kPanelWidth = 300.0f;
     if (m_SceneViewImageValid) {
-        ImGui::SetNextWindowPos(ImVec2(m_SceneViewImageMin.x + 10.0f, m_SceneViewImageMin.y + 10.0f),
+        // Open beside the tool strip rather than over it.
+        ImGui::SetNextWindowPos(ImVec2(m_SceneViewImageMin.x + std::max(10.0f, m_SceneToolStripRight + 8.0f),
+                                       m_SceneViewImageMin.y + 10.0f),
                                 ImGuiCond_Appearing);
     } else {
         ImGui::SetNextWindowPos(ImVec2(24.0f, 118.0f), ImGuiCond_FirstUseEver);
@@ -5200,15 +5202,20 @@ void EditorApp::DrawSceneViewPanel() {
         // and future gizmo is confined to the rendered image by default.
         ScopedDrawListClipRect viewportClip(sceneDrawList, imageMin, imageMax);
 
+        // Gizmos draw first and the tool strip on top. Last frame's hover keeps
+        // the gizmo from grabbing a click meant for the strip.
+        ImGuizmo::Enable(!m_SceneToolStripHovered || ImGuizmo::IsUsing());
         DrawGizmoControls(imageMin, imageSize, m_SceneCamera.GetCamera());
+        ImGuizmo::Enable(true);
         DrawViewportGizmos(imageMin, imageSize, m_SceneCamera.GetCamera());
+        m_SceneToolStripHovered = DrawSceneToolStrip(imageMin, imageSize);
 
         ImGuiIO& io = ImGui::GetIO();
         bool windowHovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows);
         bool mouseInViewport =
             io.MousePos.x >= imageMin.x && io.MousePos.x < imageMax.x &&
             io.MousePos.y >= imageMin.y && io.MousePos.y < imageMax.y;
-        bool viewportHovered = windowHovered && mouseInViewport;
+        bool viewportHovered = windowHovered && mouseInViewport && !m_SceneToolStripHovered;
         m_SceneViewHovered = viewportHovered;
         const bool terrainBrushConsumed = HandleTerrainBrush(imageMin, imageSize, viewportHovered);
         const bool proModelerConsumed = terrainBrushConsumed ? false : HandleProModelerSubobjectPick(imageMin, imageSize, viewportHovered);

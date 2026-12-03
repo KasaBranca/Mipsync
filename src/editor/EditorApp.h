@@ -266,6 +266,10 @@ private:
     const Texture* ResolvePrerenderedBackgroundTexture(uint32_t cameraEntityId);
     void HandleSceneViewControls(bool viewportHovered);
     void DrawGizmoToolbar();
+    /// Vertical transform-tool strip floating over the Scene View (Unity-style
+    /// overlay). Returns true while the mouse is over it, so the scene below
+    /// neither picks nor starts a gizmo drag.
+    bool DrawSceneToolStrip(ImVec2 imageMin, ImVec2 imageSize);
     void DrawRenderModeSelector(EditorToolbar& toolbar);
     void DrawGizmoControls(const ImVec2& imageMin, const ImVec2& imageSize, const Camera& camera);
     void DrawCameraFrustumGizmo(const ImVec2& imageMin, const ImVec2& imageSize,
@@ -336,6 +340,11 @@ private:
     std::vector<uint32_t> m_HierarchyClipboardEntityIDs;
     std::unique_ptr<EditorComponentClipboard> m_ComponentClipboard;
     ImGuizmo::OPERATION m_GizmoOperation = ImGuizmo::TRANSLATE;
+    /// Tool strip position relative to the Scene View image; dragged by its grip.
+    ImVec2 m_SceneToolStripOffset{ 8.0f, 8.0f };
+    /// Right edge of the strip last frame, so other overlays open beside it.
+    float m_SceneToolStripRight = 0.0f;
+    bool m_SceneToolStripHovered = false;
     ImGuizmo::MODE m_GizmoMode = ImGuizmo::LOCAL;
     int m_ProModelerEditMode = 0; // 0=object, 1=vertex, 2=edge, 3=face
     uint32_t m_ProModelerSelectionEntityID = 0;

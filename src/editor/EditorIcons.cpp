@@ -104,29 +104,5 @@ void DrawGizmoIcon(GizmoIcon icon, ImDrawList* drawList, ImVec2 center, float si
     }
 }
 
-bool DrawGizmoIconButton(GizmoIcon icon, ImGuizmo::OPERATION operation, ImGuizmo::OPERATION current, ImGuizmo::OPERATION& selected) {
-    const float side = ImGui::GetFrameHeight();
-    const ImVec2 buttonSize{ side + 2.0f, side };
-    const bool active = current == operation;
-
-    ImGui::PushID(static_cast<int>(operation));
-    // Active tool: translucent-blue plate with a white glyph (Figma tool state).
-    ImGui::PushStyleColor(ImGuiCol_Button, active ? UiTokens::BgSelected : ImVec4(0, 0, 0, 0));
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, active ? UiTokens::BgSelected : UiTokens::BgRowHover);
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive, active ? UiTokens::BgSelected : UiTokens::BgPressed);
-    const bool pressed = ImGui::Button("##gizmo", buttonSize);
-    const ImVec2 rectMin = ImGui::GetItemRectMin();
-    const ImVec2 rectMax = ImGui::GetItemRectMax();
-    const ImVec2 center{ (rectMin.x + rectMax.x) * 0.5f, (rectMin.y + rectMax.y) * 0.5f };
-    const ImU32 iconColor = ImGui::ColorConvertFloat4ToU32(
-        active ? UiTokens::TextOnBrand : ImGui::IsItemHovered() ? UiTokens::Icon : UiTokens::IconSecondary);
-    DrawGizmoIcon(icon, ImGui::GetWindowDrawList(), center, std::round(ImGui::GetFontSize() * 1.25f), iconColor);
-    ImGui::PopStyleColor(3);
-    ImGui::PopID();
-
-    if (pressed)
-        selected = operation;
-    return pressed;
-}
 
 } // namespace MipsyncEngine
