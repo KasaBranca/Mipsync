@@ -3,11 +3,14 @@
 #include <imgui_internal.h>
 #include <cstdio>
 #include <stdexcept>
+#include <filesystem>
 #include <string>
 
+// Font resource lookup only; the picker draws with the production theme and icons.
+namespace MipsyncEngine {
+std::filesystem::path GetBundledResourcesDirectory() { return std::filesystem::current_path() / "resources"; }
+}
 using namespace MipsyncEngine;
-ImVec4 EditorTheme::PanelFace = UiTokens::BgSecondary;
-ImVec4 EditorTheme::Selection = UiTokens::Brand;
 static void Require(bool value, const char* message) {
     if (!value) throw std::runtime_error(message);
 }
@@ -77,15 +80,15 @@ static void CheckPicker(float scale, bool bottom, float clickFraction, bool scro
         if (picker.Begin("picker")) {
             ++begun;
             picker.BeginCategory("Animation");
-            picker.Add("Animator", [&] { ++added; ImGui::CloseCurrentPopup(); });
+            picker.Add("Animator", EditorIcon::Animator, [&] { ++added; ImGui::CloseCurrentPopup(); });
             picker.EndCategory();
             picker.BeginCategory("Audio");
-            picker.Add("Audio Source", [&] { ++added; ImGui::CloseCurrentPopup(); });
+            picker.Add("Audio Source", EditorIcon::Audio, [&] { ++added; ImGui::CloseCurrentPopup(); });
             picker.EndCategory();
             picker.BeginCategory("Scripts");
             for (int i = 0; i < 40; ++i) {
                 const std::string label = "Script " + std::to_string(i);
-                picker.Add(label.c_str(), [&] { ++added; ImGui::CloseCurrentPopup(); });
+                picker.Add(label.c_str(), EditorIcon::Script, [&] { ++added; ImGui::CloseCurrentPopup(); });
             }
             picker.EndCategory();
             picker.AddCreateScript();

@@ -4,6 +4,7 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <algorithm>
+#include <cmath>
 #include <cctype>
 #include <sstream>
 
@@ -84,17 +85,17 @@ bool EditorComponentPicker::BeginCategory(const char* label) {
 void EditorComponentPicker::EndCategory() {
     if (!m_CategoryStack.empty()) m_CategoryStack.pop_back();
 }
-void EditorComponentPicker::Add(const char* label, std::function<void()> action, bool enabled,
+void EditorComponentPicker::Add(const char* label, EditorIcon icon, std::function<void()> action, bool enabled,
                                 const std::string& detail) {
     std::string category;
     for (const auto& part : m_CategoryStack) {
         if (!category.empty()) category += '/';
         category += part;
     }
-    m_Entries.push_back({category, label, detail, std::move(action), enabled, false});
+    m_Entries.push_back({category, label, detail, icon, std::move(action), enabled, false});
 }
 void EditorComponentPicker::AddCreateScript() {
-    Add("New Script", {});
+    Add("New Script", EditorIcon::Script, {});
     m_Entries.back().createScript = true;
 }
 
@@ -236,8 +237,14 @@ void EditorComponentPicker::Draw(const std::function<void(const char*)>& drawCre
             const float right = start.x + ImGui::GetContentRegionAvail().x;
             const ImVec4 clip(start.x, start.y, right - 18 * scale, start.y + rowHeight);
             draw = ImGui::GetWindowDrawList();
+            // Every row reserves the icon column so labels line up; categories leave it empty.
+            const float iconSide = std::round(ImGui::GetFontSize() * 1.25f);
+            if (row.entry && row.entry->icon != EditorIcon::Count)
+                DrawEditorComponentIcon(draw, row.entry->icon,
+                    ImVec2(start.x + 9 * scale + iconSide * 0.5f, start.y + rowHeight * 0.5f), iconSide,
+                    enabled ? IM_COL32_WHITE : IM_COL32(255, 255, 255, 110));
             draw->AddText(ImGui::GetFont(), ImGui::GetFontSize(),
-                           ImVec2(start.x + 9 * scale, start.y + textInsetY),
+                           ImVec2(start.x + 9 * scale + iconSide + 6 * scale, start.y + textInsetY),
                            ImGui::GetColorU32(enabled ? ImGuiCol_Text : ImGuiCol_TextDisabled),
                            row.label.c_str(), nullptr, 0, &clip);
             if (!row.entry || row.entry->createScript)

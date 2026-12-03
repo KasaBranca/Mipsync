@@ -8521,7 +8521,7 @@ void EditorApp::DrawInspectorPanel() {
             if (m_ComponentPicker.Begin("AddComponentPopup")) {
                 if (m_ComponentPicker.BeginCategory("Mesh")) {
                   if (!allInspectorEntitiesHave.operator()<MeshRendererComponent>()) {
-                    m_ComponentPicker.Add("Mesh Renderer", [&] {
+                    m_ComponentPicker.Add("Mesh Renderer", EditorIcon::Mesh, [&] {
                         RecordUndoSnapshot();
                         addMissingInspectorComponents.operator()<MeshRendererComponent>(
                             [](Entity&, MeshRendererComponent& mr) {
@@ -8531,7 +8531,7 @@ void EditorApp::DrawInspectorPanel() {
                     });
                 }
                 if (!allInspectorEntitiesHave.operator()<SkinnedMeshRendererComponent>()) {
-                    m_ComponentPicker.Add("Skinned Mesh Renderer", [&] {
+                    m_ComponentPicker.Add("Skinned Mesh Renderer", EditorIcon::Skinned, [&] {
                         RecordUndoSnapshot();
                         addMissingInspectorComponents.operator()<SkinnedMeshRendererComponent>(
                             [](Entity&, SkinnedMeshRendererComponent&) {});
@@ -8539,7 +8539,7 @@ void EditorApp::DrawInspectorPanel() {
                     });
                 }
                 if (!allInspectorEntitiesHave.operator()<TerrainComponent>()) {
-                    m_ComponentPicker.Add("Terrain", [&] {
+                    m_ComponentPicker.Add("Terrain", EditorIcon::Terrain, [&] {
                         RecordUndoSnapshot();
                         addMissingInspectorComponents.operator()<TerrainComponent>(
                             [](Entity& entity, TerrainComponent& terrain) {
@@ -8552,7 +8552,7 @@ void EditorApp::DrawInspectorPanel() {
                     });
                 }
                 if (!allInspectorEntitiesHave.operator()<ProModelerComponent>()) {
-                    m_ComponentPicker.Add("ProModeler Mesh", [&] {
+                    m_ComponentPicker.Add("ProModeler Mesh", EditorIcon::Mesh, [&] {
                         RecordUndoSnapshot();
                         addMissingInspectorComponents.operator()<ProModelerComponent>(
                             [&](Entity& entity, ProModelerComponent& pb) {
@@ -8572,7 +8572,7 @@ void EditorApp::DrawInspectorPanel() {
                         [](Entity* entity) {
                             return entity->HasComponent<MeshRendererComponent>();
                         });
-                    m_ComponentPicker.Add("Mesh Subdivider", [&] {
+                    m_ComponentPicker.Add("Mesh Subdivider", EditorIcon::Subdivide, [&] {
                         RecordUndoSnapshot();
                         addMissingInspectorComponents.operator()<MeshSubdividerComponent>(
                             [](Entity&, MeshSubdividerComponent&) {});
@@ -8584,7 +8584,7 @@ void EditorApp::DrawInspectorPanel() {
 
                 if (m_ComponentPicker.BeginCategory("Animation")) {
                   if (!allInspectorEntitiesHave.operator()<AnimatorComponent>()) {
-                    m_ComponentPicker.Add("Animator", [&] {
+                    m_ComponentPicker.Add("Animator", EditorIcon::Animator, [&] {
                         RecordUndoSnapshot();
                         addMissingInspectorComponents.operator()<AnimatorComponent>(
                             [](Entity& entity, AnimatorComponent& anim) {
@@ -8601,7 +8601,7 @@ void EditorApp::DrawInspectorPanel() {
 
                 if (m_ComponentPicker.BeginCategory("Rendering")) {
                   if (!allInspectorEntitiesHave.operator()<CameraComponent>()) {
-                    m_ComponentPicker.Add("Camera", [&] {
+                    m_ComponentPicker.Add("Camera", EditorIcon::Camera, [&] {
                         RecordUndoSnapshot();
                         addMissingInspectorComponents.operator()<CameraComponent>(
                             [&](Entity& entity, CameraComponent&) {
@@ -8611,7 +8611,7 @@ void EditorApp::DrawInspectorPanel() {
                     });
                 }
                 if (!allInspectorEntitiesHave.operator()<DistanceCullComponent>()) {
-                    m_ComponentPicker.Add("Distance Cull", [&] {
+                    m_ComponentPicker.Add("Distance Cull", EditorIcon::Cull, [&] {
                         RecordUndoSnapshot();
                         addMissingInspectorComponents.operator()<DistanceCullComponent>(
                             [](Entity&, DistanceCullComponent&) {});
@@ -8619,7 +8619,7 @@ void EditorApp::DrawInspectorPanel() {
                     });
                 }
                 if (!allInspectorEntitiesHave.operator()<FrustumCullComponent>()) {
-                    m_ComponentPicker.Add("Frustum Cull", [&] {
+                    m_ComponentPicker.Add("Frustum Cull", EditorIcon::Cull, [&] {
                         RecordUndoSnapshot();
                         addMissingInspectorComponents.operator()<FrustumCullComponent>(
                             [](Entity&, FrustumCullComponent&) {});
@@ -8627,7 +8627,7 @@ void EditorApp::DrawInspectorPanel() {
                     });
                 }
                 if (!allInspectorEntitiesHave.operator()<PostProcessVolumeComponent>()) {
-                    m_ComponentPicker.Add("Post Process Volume", [&] {
+                    m_ComponentPicker.Add("Post Process Volume", EditorIcon::PostProcess, [&] {
                         RecordUndoSnapshot();
                         addMissingInspectorComponents.operator()<PostProcessVolumeComponent>(
                             [](Entity&, PostProcessVolumeComponent&) {});
@@ -8636,7 +8636,7 @@ void EditorApp::DrawInspectorPanel() {
                 }
                 if (!allInspectorEntitiesHave.operator()<LightComponent>()) {
                     if (m_ComponentPicker.BeginCategory("Light")) {
-                        m_ComponentPicker.Add("Directional", [&] {
+                        m_ComponentPicker.Add("Directional", EditorIcon::Sun, [&] {
                             RecordUndoSnapshot();
                             addMissingInspectorComponents.operator()<LightComponent>(
                                 [](Entity&, LightComponent& light) {
@@ -8644,7 +8644,7 @@ void EditorApp::DrawInspectorPanel() {
                                 });
                             ImGui::CloseCurrentPopup();
                         });
-                        m_ComponentPicker.Add("Point", [&] {
+                        m_ComponentPicker.Add("Point", EditorIcon::Bulb, [&] {
                             RecordUndoSnapshot();
                             addMissingInspectorComponents.operator()<LightComponent>(
                                 [](Entity&, LightComponent& light) {
@@ -8652,7 +8652,7 @@ void EditorApp::DrawInspectorPanel() {
                                 });
                             ImGui::CloseCurrentPopup();
                         });
-                        m_ComponentPicker.Add("Spot", [&] {
+                        m_ComponentPicker.Add("Spot", EditorIcon::Spot, [&] {
                             RecordUndoSnapshot();
                             addMissingInspectorComponents.operator()<LightComponent>(
                                 [](Entity&, LightComponent& light) {
@@ -8668,7 +8668,7 @@ void EditorApp::DrawInspectorPanel() {
 
                 if (m_ComponentPicker.BeginCategory("Audio")) {
                   if (!allInspectorEntitiesHave.operator()<AudioSourceComponent>()) {
-                    m_ComponentPicker.Add("Audio Source", [&] {
+                    m_ComponentPicker.Add("Audio Source", EditorIcon::Audio, [&] {
                         RecordUndoSnapshot();
                         addMissingInspectorComponents.operator()<AudioSourceComponent>(
                             [](Entity&, AudioSourceComponent&) {});
@@ -8696,15 +8696,15 @@ void EditorApp::DrawInspectorPanel() {
                             });
                         ImGui::CloseCurrentPopup();
                     };
-                    m_ComponentPicker.Add("Box", [&, addCollider] { addCollider(ColliderShape::Box); });
-                    m_ComponentPicker.Add("Sphere", [&, addCollider] { addCollider(ColliderShape::Sphere); });
-                    m_ComponentPicker.Add("Capsule", [&, addCollider] { addCollider(ColliderShape::Capsule); });
-                    m_ComponentPicker.Add("Mesh Collider", [&, addCollider] { addCollider(ColliderShape::Mesh); });
+                    m_ComponentPicker.Add("Box", EditorIcon::ColliderBox, [&, addCollider] { addCollider(ColliderShape::Box); });
+                    m_ComponentPicker.Add("Sphere", EditorIcon::ColliderSphere, [&, addCollider] { addCollider(ColliderShape::Sphere); });
+                    m_ComponentPicker.Add("Capsule", EditorIcon::ColliderCapsule, [&, addCollider] { addCollider(ColliderShape::Capsule); });
+                    m_ComponentPicker.Add("Mesh Collider", EditorIcon::ColliderMesh, [&, addCollider] { addCollider(ColliderShape::Mesh); });
                     m_ComponentPicker.EndCategory();
                     }
                 }
                 if (!allInspectorEntitiesHave.operator()<RigidbodyComponent>()) {
-                    m_ComponentPicker.Add("Rigidbody", [&] {
+                    m_ComponentPicker.Add("Rigidbody", EditorIcon::Rigidbody, [&] {
                         RecordUndoSnapshot();
                         addMissingInspectorComponents.operator()<RigidbodyComponent>(
                             [](Entity&, RigidbodyComponent&) {});
@@ -8716,7 +8716,7 @@ void EditorApp::DrawInspectorPanel() {
 
                 if (m_ComponentPicker.BeginCategory("UI")) {
                   if (!allInspectorEntitiesHave.operator()<CanvasComponent>()) {
-                    m_ComponentPicker.Add("Canvas", [&] {
+                    m_ComponentPicker.Add("Canvas", EditorIcon::Canvas, [&] {
                         RecordUndoSnapshot();
                         addMissingInspectorComponents.operator()<CanvasComponent>(
                             [](Entity& entity, CanvasComponent&) {
@@ -8731,7 +8731,7 @@ void EditorApp::DrawInspectorPanel() {
                     });
                 }
                 if (!allInspectorEntitiesHave.operator()<RectTransformComponent>()) {
-                    m_ComponentPicker.Add("Rect Transform", [&] {
+                    m_ComponentPicker.Add("Rect Transform", EditorIcon::Canvas, [&] {
                         RecordUndoSnapshot();
                         addMissingInspectorComponents.operator()<RectTransformComponent>(
                             [](Entity&, RectTransformComponent&) {});
@@ -8739,7 +8739,7 @@ void EditorApp::DrawInspectorPanel() {
                     });
                 }
                 if (!allInspectorEntitiesHave.operator()<UIImageComponent>()) {
-                    m_ComponentPicker.Add("Image", [&] {
+                    m_ComponentPicker.Add("Image", EditorIcon::Image, [&] {
                         RecordUndoSnapshot();
                         addMissingInspectorComponents.operator()<UIImageComponent>(
                             [](Entity&, UIImageComponent&) {});
@@ -8747,7 +8747,7 @@ void EditorApp::DrawInspectorPanel() {
                     });
                 }
                 if (!allInspectorEntitiesHave.operator()<UITextComponent>()) {
-                    m_ComponentPicker.Add("Text", [&] {
+                    m_ComponentPicker.Add("Text", EditorIcon::Text, [&] {
                         RecordUndoSnapshot();
                         addMissingInspectorComponents.operator()<UITextComponent>(
                             [](Entity&, UITextComponent&) {});
@@ -8755,7 +8755,7 @@ void EditorApp::DrawInspectorPanel() {
                     });
                 }
                 if (!allInspectorEntitiesHave.operator()<UIButtonGroupComponent>()) {
-                    m_ComponentPicker.Add("Button Group", [&] {
+                    m_ComponentPicker.Add("Button Group", EditorIcon::ButtonGroup, [&] {
                         RecordUndoSnapshot();
                         Scene& scene = m_Engine->GetScene();
                         addMissingInspectorComponents.operator()<UIButtonGroupComponent>(
@@ -8775,7 +8775,7 @@ void EditorApp::DrawInspectorPanel() {
                     });
                 }
                 if (!allInspectorEntitiesHave.operator()<UIButtonComponent>()) {
-                    m_ComponentPicker.Add("Button", [&] {
+                    m_ComponentPicker.Add("Button", EditorIcon::Button, [&] {
                         RecordUndoSnapshot();
                         Scene& scene = m_Engine->GetScene();
                         addMissingInspectorComponents.operator()<UIButtonComponent>(
@@ -8810,7 +8810,7 @@ void EditorApp::DrawInspectorPanel() {
                     });
                 }
                 if (!allInspectorEntitiesHave.operator()<UIAudioSpectrumComponent>()) {
-                    m_ComponentPicker.Add("Audio Spectrum", [&] {
+                    m_ComponentPicker.Add("Audio Spectrum", EditorIcon::Spectrum, [&] {
                         RecordUndoSnapshot();
                         addMissingInspectorComponents.operator()<UIAudioSpectrumComponent>(
                             [](Entity& entity, UIAudioSpectrumComponent&) {
@@ -8825,7 +8825,7 @@ void EditorApp::DrawInspectorPanel() {
                 if (m_ComponentPicker.BeginCategory("Scripts")) {
                     for (const std::string& path : CollectProjectScripts()) {
                         const std::string label = PathUtf8::ToString(PathUtf8::FromString(path).stem());
-                        m_ComponentPicker.Add(label.c_str(), [&, path] {
+                        m_ComponentPicker.Add(label.c_str(), EditorIcon::Script, [&, path] {
                             RecordUndoSnapshot();
                             for (Entity* entity : inspectorEntities) {
                                 auto& script = entity->AddComponent<MipsScriptComponent>();
@@ -8838,7 +8838,7 @@ void EditorApp::DrawInspectorPanel() {
                             ImGui::CloseCurrentPopup();
                         }, true, path);
                     }
-                    m_ComponentPicker.Add("Empty Script", [&] {
+                    m_ComponentPicker.Add("Empty Script", EditorIcon::Script, [&] {
                         RecordUndoSnapshot();
                         for (Entity* entity : inspectorEntities) {
                             auto& script = entity->AddComponent<MipsScriptComponent>();

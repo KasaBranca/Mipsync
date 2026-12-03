@@ -478,16 +478,24 @@ add_test(NAME MipsyncInput COMMAND MipsyncInputTests)
 add_test(NAME MipsyncMipsVM COMMAND MipsyncEngine --test-mips-runtime
     "${CMAKE_SOURCE_DIR}/tests/mips/ArraysCoroutines.mips")
 add_executable(MipsyncComponentPickerTests
-    ${CMAKE_SOURCE_DIR}/tests/EditorComponentPickerTests.cpp editor/EditorComponentPicker.cpp editor/EditorMenu.cpp)
+    ${CMAKE_SOURCE_DIR}/tests/EditorComponentPickerTests.cpp editor/EditorComponentPicker.cpp editor/EditorMenu.cpp
+    editor/EditorTheme.cpp editor/EditorIconSet.cpp
+    "${CMAKE_BINARY_DIR}/generated/EditorIconSvgs.h" "${CMAKE_BINARY_DIR}/generated/EditorAssetIconSvgs.h"
+    "${CMAKE_BINARY_DIR}/generated/EditorComponentIconSvgs.h")
 target_compile_features(MipsyncComponentPickerTests PRIVATE cxx_std_20)
-target_include_directories(MipsyncComponentPickerTests PRIVATE ${CMAKE_SOURCE_DIR}/src)
-target_link_libraries(MipsyncComponentPickerTests PRIVATE imgui_lib)
+target_include_directories(MipsyncComponentPickerTests PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/extern/glad/include
+    ${CMAKE_BINARY_DIR}/generated)
+target_link_libraries(MipsyncComponentPickerTests PRIVATE imgui_lib glad nanosvg nlohmann_json::nlohmann_json glm::glm)
+if(WIN32)
+    target_link_libraries(MipsyncComponentPickerTests PRIVATE user32 gdi32)
+endif()
 add_test(NAME MipsyncComponentPicker COMMAND MipsyncComponentPickerTests)
 add_executable(MipsyncPreferencesTests
     ${CMAKE_SOURCE_DIR}/tests/EditorPreferencesTests.cpp
     editor/EditorPreferences.cpp editor/EditorDropdown.cpp editor/EditorMenu.cpp
     editor/EditorSlider.cpp editor/EditorTheme.cpp editor/EditorIconSet.cpp
-    "${CMAKE_BINARY_DIR}/generated/EditorIconSvgs.h" "${CMAKE_BINARY_DIR}/generated/EditorAssetIconSvgs.h")
+    "${CMAKE_BINARY_DIR}/generated/EditorIconSvgs.h" "${CMAKE_BINARY_DIR}/generated/EditorAssetIconSvgs.h"
+    "${CMAKE_BINARY_DIR}/generated/EditorComponentIconSvgs.h")
 target_compile_features(MipsyncPreferencesTests PRIVATE cxx_std_20)
 target_include_directories(MipsyncPreferencesTests PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/extern/glad/include
     ${CMAKE_BINARY_DIR}/generated)
@@ -508,7 +516,8 @@ if(WIN32)
         ${CMAKE_SOURCE_DIR}/tests/EditorPreferencesNativeTests.cpp
         editor/EditorPreferences.cpp editor/EditorDropdown.cpp editor/EditorMenu.cpp
         editor/EditorSlider.cpp editor/EditorTheme.cpp editor/EditorIconSet.cpp
-        "${CMAKE_BINARY_DIR}/generated/EditorIconSvgs.h" "${CMAKE_BINARY_DIR}/generated/EditorAssetIconSvgs.h")
+        "${CMAKE_BINARY_DIR}/generated/EditorIconSvgs.h" "${CMAKE_BINARY_DIR}/generated/EditorAssetIconSvgs.h"
+    "${CMAKE_BINARY_DIR}/generated/EditorComponentIconSvgs.h")
     target_compile_features(MipsyncPreferencesNativeTests PRIVATE cxx_std_20)
     target_include_directories(MipsyncPreferencesNativeTests PRIVATE
         ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/extern/glad/include ${CMAKE_BINARY_DIR}/generated)

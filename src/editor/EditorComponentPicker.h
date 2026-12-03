@@ -1,5 +1,7 @@
 #pragma once
 
+#include "EditorIconSet.h"
+
 #include <functional>
 #include <string>
 #include <vector>
@@ -12,7 +14,8 @@ public:
     bool Begin(const char* popupId);
     bool BeginCategory(const char* label);
     void EndCategory();
-    void Add(const char* label, std::function<void()> action, bool enabled = true,
+    /// `icon` is the component icon shown before the label (EditorIcon::Count for none).
+    void Add(const char* label, EditorIcon icon, std::function<void()> action, bool enabled = true,
              const std::string& detail = {});
     void AddCreateScript();
     void Draw(const std::function<void(const char*)>& drawCreateScript);
@@ -21,6 +24,7 @@ public:
 private:
     struct Entry {
         std::string category, label, detail;
+        EditorIcon icon = EditorIcon::Count;
         std::function<void()> action;
         bool enabled = true;
         bool createScript = false;
