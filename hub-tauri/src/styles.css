@@ -109,12 +109,14 @@ select:focus-visible,
   border-bottom: 1px solid var(--border);
 }
 
+/* The editor icon's Liquid Glass bars without its tile (hub-tauri/public/brand-mark.png). */
 .brand-mark {
   width: 36px;
   height: 36px;
   flex: 0 0 auto;
-  fill: currentColor;
-  shape-rendering: crispEdges;
+  object-fit: contain;
+  user-select: none;
+  -webkit-user-drag: none;
 }
 
 .brand-title {
