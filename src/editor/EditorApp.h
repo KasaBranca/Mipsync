@@ -344,7 +344,11 @@ private:
     ImVec2 m_SceneToolStripOffset{ 8.0f, 8.0f };
     /// Right edge of the strip last frame, so other overlays open beside it.
     float m_SceneToolStripRight = 0.0f;
+    /// Mouse over a Scene View overlay (tool strip or orientation gizmo).
     bool m_SceneToolStripHovered = false;
+    /// Orientation-gizmo view change, eased over a few frames.
+    struct ViewSnap { bool active = false; float t = 0.0f, fromYaw = 0.0f, fromPitch = 0.0f, toYaw = 0.0f, toPitch = 0.0f; };
+    ViewSnap m_ViewSnap;
     /// Where the ProModeler overlay was last left, relative to the Scene View image.
     ImVec2 m_ProModelerOverlayOffset{ 0.0f, 0.0f };
     bool m_ProModelerOverlayPlaced = false;

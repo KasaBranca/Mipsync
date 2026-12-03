@@ -37,6 +37,7 @@
 #include "../core/Win32AppIcon.h"
 #include "../core/Log.h"
 #include "../core/Time.h"
+#include "EditorOrientationGizmo.h"
 #include "../core/Input.h"
 #include "../ps1/Ps1ColorGrading.h"
 #include "../scene/Scene.h"
@@ -5177,6 +5178,15 @@ void EditorApp::DrawSceneViewPanel() {
     m_SceneViewFocused =
         ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
 
+    if (m_ViewSnap.active) {
+        m_ViewSnap.t = std::min(1.0f, m_ViewSnap.t + Time::GetDeltaTime() / 0.22f);
+        const float e = m_ViewSnap.t * m_ViewSnap.t * (3.0f - 2.0f * m_ViewSnap.t);
+        m_SceneCamera.SetOrbitState(m_SceneCamera.GetPivot(), m_SceneCamera.GetDistance(),
+                                    m_ViewSnap.fromYaw + (m_ViewSnap.toYaw - m_ViewSnap.fromYaw) * e,
+                                    m_ViewSnap.fromPitch + (m_ViewSnap.toPitch - m_ViewSnap.fromPitch) * e);
+        m_ViewSnap.active = m_ViewSnap.t < 1.0f;
+    }
+
     DrawGizmoToolbar();
 
     ImVec2 viewportPanelSize = ImGui::GetContentRegionAvail();
@@ -5216,6 +5226,26 @@ void EditorApp::DrawSceneViewPanel() {
         ImGuizmo::Enable(true);
         DrawViewportGizmos(imageMin, imageSize, m_SceneCamera.GetCamera());
         m_SceneToolStripHovered = DrawSceneToolStrip(imageMin, imageSize);
+        {
+            // Orientation gizmo in the top-right corner; a cone click eases the
+            // camera to look down that axis.
+            const float radius = 34.0f;
+            const ImVec2 center(std::round(imageMax.x - 14.0f - radius * 1.35f),
+                                std::round(imageMin.y + 10.0f + radius * 1.35f));
+            const auto orientation = EditorOrientationGizmo::Draw(
+                sceneDrawList, center, radius, m_SceneCamera.GetCamera().GetViewMatrix(),
+                ImGui::IsWindowHovered() && !ImGuizmo::IsUsing() && !m_SceneToolStripHovered);
+            m_SceneToolStripHovered = m_SceneToolStripHovered || orientation.hovered;
+            if (orientation.clickedAxis >= 0) {
+                float yaw = 0.0f, pitch = 0.0f;
+                const float fromYaw = m_SceneCamera.GetOrbitYaw();
+                EditorOrientationGizmo::ViewAngles(orientation.clickedAxis, fromYaw, yaw, pitch);
+                float delta = std::fmod(yaw - fromYaw, 360.0f);
+                if (delta > 180.0f) delta -= 360.0f;
+                if (delta < -180.0f) delta += 360.0f;
+                m_ViewSnap = { true, 0.0f, fromYaw, m_SceneCamera.GetOrbitPitch(), fromYaw + delta, pitch };
+            }
+        }
 
         ImGuiIO& io = ImGui::GetIO();
         bool windowHovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows);

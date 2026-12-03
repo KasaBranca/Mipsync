@@ -82,6 +82,7 @@ set(MIPSYNC_ENGINE_SOURCES
     editor/EditorAssetIcons.cpp
     editor/EditorBuildSettings.cpp
     editor/EditorCameraGizmo.cpp
+    editor/EditorOrientationGizmo.cpp
     editor/EditorCanvasGizmo.cpp
     editor/EditorColliderGizmo.cpp
     editor/EditorIcons.cpp
