@@ -190,8 +190,9 @@ void DrawPreview(ImDrawList* draw, const TerrainComponent& terrain, const glm::m
     }
     std::sort(quads.begin(), quads.end(), [](const Quad& x, const Quad& y) { return x.depth > y.depth; });
 
-    const glm::vec3 base = terrain.brushMode == TerrainComponent::BrushMode::Paint
-        ? glm::clamp(glm::vec3(terrain.brushColor) * 0.75f + 0.25f, 0.0f, 1.0f)
+    const bool paint = terrain.brushMode == TerrainComponent::BrushMode::Paint;
+    const glm::vec3 base = paint && lowering ? glm::vec3(0.95f)  // Shift erases paint
+        : paint ? glm::clamp(glm::vec3(terrain.brushColor) * 0.75f + 0.25f, 0.0f, 1.0f)
         : glm::vec3(0.45f, 0.58f, 1.0f);
     const glm::vec3 light = glm::normalize(glm::vec3(-0.35f, 1.0f, 0.45f));
     const ImVec2 uv = ImGui::GetFontTexUvWhitePixel();

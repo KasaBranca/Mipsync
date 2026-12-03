@@ -349,10 +349,6 @@ private:
     /// Orientation-gizmo view change, eased over a few frames.
     struct ViewSnap { bool active = false; float t = 0.0f, fromYaw = 0.0f, fromPitch = 0.0f, toYaw = 0.0f, toPitch = 0.0f; };
     ViewSnap m_ViewSnap;
-    /// Terrain Inspector: the Settings tab (brush off) and the sculpt tool to
-    /// return to when leaving Paint.
-    bool m_TerrainSettingsTab = false;
-    int m_TerrainSculptMode = 0;
     /// Terrain brush stroke in progress (left button held after a press on the terrain).
     bool m_TerrainStrokeActive = false;
     glm::vec3 m_TerrainStrokeLast{ 0.0f };

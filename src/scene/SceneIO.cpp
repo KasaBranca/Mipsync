@@ -314,6 +314,10 @@ json EntityComponentsToJson(const Entity& entity) {
         terrainJson["brushRadius"] = terrain->brushRadius;
         terrainJson["brushStrength"] = terrain->brushStrength;
         terrainJson["brushShape"] = terrain->brushShape;
+        terrainJson["paintLayer"] = terrain->paintLayer;
+        terrainJson["paintLayers"] = json::array();
+        for (const glm::vec4& layer : terrain->paintLayers)
+            terrainJson["paintLayers"].push_back(Vec4ToJson(layer));
         terrainJson["brushColor"] = Vec4ToJson(terrain->brushColor);
         if (!terrain->heights.empty()) {
             terrainJson["heights"] = json::array();
@@ -830,6 +834,16 @@ void ApplyEntityJson(Entity& entity, const json& ent, const std::string& name) {
                                         TerrainComponent::kBrushShapeCount - 1);
         if (tj.contains("brushColor"))
             Vec4FromJson(tj["brushColor"], terrain.brushColor);
+        if (tj.contains("paintLayers") && tj["paintLayers"].is_array() && !tj["paintLayers"].empty()) {
+            terrain.paintLayers.clear();
+            for (const auto& layer : tj["paintLayers"]) {
+                glm::vec4 color(1.0f);
+                Vec4FromJson(layer, color);
+                terrain.paintLayers.push_back(color);
+            }
+        }
+        terrain.paintLayer = std::clamp(tj.value("paintLayer", 0), 0,
+                                        static_cast<int>(terrain.paintLayers.size()) - 1);
         if (tj.contains("heights") && tj["heights"].is_array()) {
             terrain.heights.clear();
             terrain.heights.reserve(tj["heights"].size());

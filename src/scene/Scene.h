@@ -244,6 +244,14 @@ struct TerrainComponent : public Component {
     float brushStrength = 10.0f; // Opacity, 0..10
     glm::vec4 brushColor = { 0.42f, 0.30f, 0.16f, 1.0f };
     int brushShape = 0; // index into BrushShapeName / BrushFalloff
+    /// Paint Texture layers (tint colors); brushColor follows the selected one.
+    std::vector<glm::vec4> paintLayers = {
+        { 0.42f, 0.30f, 0.16f, 1.0f }, // dirt
+        { 0.36f, 0.56f, 0.24f, 1.0f }, // grass
+        { 0.55f, 0.55f, 0.52f, 1.0f }, // rock
+        { 0.86f, 0.78f, 0.56f, 1.0f }, // sand
+    };
+    int paintLayer = 0;
 
     static constexpr int kBrushShapeCount = 7;
     static const char* BrushShapeName(int shape);

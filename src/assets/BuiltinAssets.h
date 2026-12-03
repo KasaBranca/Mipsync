@@ -23,6 +23,8 @@ inline constexpr const char* kDisplayName = "Built-in Resources";
 /// Material every new MeshRenderer starts with (checkerboard).
 inline constexpr const char* kDefaultMaterial = "builtin/default.nmat";
 inline constexpr const char* kDefaultTexture = "builtin/default.png";
+/// Material new terrains start with: a finer checkerboard sized for large ground.
+inline constexpr const char* kTerrainMaterial = "builtin/terrain.nmat";
 
 /// True for "builtin" itself and anything below it ('/' or '\\' separated).
 bool IsBuiltinPath(std::string_view projectRelPath);

@@ -4375,8 +4375,11 @@ bool EditorApp::HandleTerrainBrush(const ImVec2& imageMin, const ImVec2& imageSi
     m_PointerEditGesture = (uint64_t(2) << 32) | selected->GetID();
 
     const TerrainComponent::BrushMode savedMode = terrain->brushMode;
+    const glm::vec4 savedColor = terrain->brushColor;
     if (shiftDown && terrain->brushMode == TerrainComponent::BrushMode::Raise)
         terrain->brushMode = TerrainComponent::BrushMode::Lower;
+    if (shiftDown && terrain->brushMode == TerrainComponent::BrushMode::Paint)
+        terrain->brushColor = glm::vec4(1.0f); // erase back to unpainted
     // Dabs spaced a quarter of the brush apart along the mouse path, so a fast
     // drag leaves a continuous stroke; together they apply one frame's worth.
     const glm::vec2 from(m_TerrainStrokeLast.x, m_TerrainStrokeLast.z), to(local.x, local.z);
@@ -4389,6 +4392,7 @@ bool EditorApp::HandleTerrainBrush(const ImVec2& imageMin, const ImVec2& imageSi
         applied |= terrain->ApplyBrush(glm::vec3(p.x, local.y, p.y), amount);
     }
     terrain->brushMode = savedMode;
+    terrain->brushColor = savedColor;
     m_TerrainStrokeLast = local;
 
     if (applied) {
@@ -5593,6 +5597,7 @@ void EditorApp::DrawHierarchyContextMenu(Entity* parentForNew) {
             RecordUndoSnapshot();
             auto* entity = scene.CreateEntity("Terrain");
             auto& mr = entity->AddComponent<MeshRendererComponent>();
+            mr.materialPath = BuiltinAssets::kTerrainMaterial;
             auto& terrain = entity->AddComponent<TerrainComponent>();
             terrain.RebuildMesh(mr);
             if (auto* tr = entity->GetComponent<TransformComponent>())
@@ -7682,67 +7687,32 @@ void EditorApp::DrawInspectorPanel() {
                     ImDrawList* dl = ImGui::GetWindowDrawList();
                     const auto col = [](const ImVec4& c) { return ImGui::GetColorU32(c); };
 
-                    // Tool tabs (Unity style): Sculpt, Paint, Settings. Clicking the
-                    // active tab again puts the terrain tools away.
-                    enum { kTabNone = -1, kTabSculpt, kTabPaint, kTabSettings };
-                    const bool paintMode = terrainComp->brushMode == BrushMode::Paint;
-                    int tab = terrainComp->brushEnabled ? (paintMode ? kTabPaint : kTabSculpt)
-                                                        : (m_TerrainSettingsTab ? kTabSettings : kTabNone);
-                    struct TerrainTab { EditorIcon icon; const char* tooltip; };
-                    static constexpr TerrainTab kTabs[] = {
-                        { EditorIcon::TerrainSculpt, "Sculpt" },
-                        { EditorIcon::TerrainPaint, "Paint" },
-                        { EditorIcon::TerrainSettings, "Terrain Settings" },
-                    };
-                    const float tabW = std::round(ImGui::GetFrameHeight() * 1.7f);
-                    const float tabH = std::round(ImGui::GetFrameHeight() * 1.15f);
-                    ImGui::Dummy(ImVec2(0.0f, 2.0f));
-                    const ImVec2 rowStart = ImGui::GetCursorScreenPos();
-                    const float rowW = tabW * IM_ARRAYSIZE(kTabs);
-                    const ImVec2 rowMin(std::round(rowStart.x + std::max(0.0f, (ImGui::GetContentRegionAvail().x - rowW) * 0.5f)),
-                                        rowStart.y);
+                    // One dropdown picks the tool (Unity's tool tabs and tool list in one).
+                    // Terrain Settings turns the Scene View brush off.
+                    enum { kRaiseLower, kSmooth, kPaint, kSettings };
+                    static const char* kTools[] = { "Raise or Lower Terrain", "Smooth Height", "Paint Texture", "Terrain Settings" };
+                    int tool = !terrainComp->brushEnabled ? kSettings
+                             : terrainComp->brushMode == BrushMode::Paint ? kPaint
+                             : terrainComp->brushMode == BrushMode::Smooth ? kSmooth : kRaiseLower;
                     const float corner = EditorTheme::ShapeCornerExtraSmall;
-                    dl->AddRectFilled(rowMin, ImVec2(rowMin.x + rowW, rowMin.y + tabH), col(UiTokens::BgTertiary), corner);
-                    int clickedTab = kTabNone - 1;
-                    for (int i = 0; i < IM_ARRAYSIZE(kTabs); ++i) {
-                        const ImVec2 bmin(rowMin.x + tabW * i, rowMin.y), bmax(bmin.x + tabW, bmin.y + tabH);
-                        ImGui::SetCursorScreenPos(bmin);
-                        ImGui::PushID(i);
-                        if (ImGui::InvisibleButton("##terrainTab", ImVec2(tabW, tabH)))
-                            clickedTab = i;
-                        const bool hovered = ImGui::IsItemHovered(), held = ImGui::IsItemActive();
-                        ImGui::PopID();
-                        const bool active = tab == i;
-                        const ImDrawFlags corners = i == 0 ? ImDrawFlags_RoundCornersLeft
-                            : i == IM_ARRAYSIZE(kTabs) - 1 ? ImDrawFlags_RoundCornersRight : ImDrawFlags_RoundCornersNone;
-                        if (active || hovered)
-                            dl->AddRectFilled(bmin, bmax, col(active ? UiTokens::WithAlpha(UiTokens::Brand, 0.42f)
-                                                              : held ? UiTokens::BgPressed : UiTokens::BgHover), corner, corners);
-                        if (i > 0)
-                            dl->AddLine(ImVec2(bmin.x + 0.5f, bmin.y + 1.0f), ImVec2(bmin.x + 0.5f, bmax.y - 1.0f), col(UiTokens::Border));
-                        DrawEditorIcon(dl, kTabs[i].icon, ImVec2((bmin.x + bmax.x) * 0.5f, (bmin.y + bmax.y) * 0.5f),
-                                       std::round(ImGui::GetFontSize() * 1.3f),
-                                       col(active ? UiTokens::TextOnBrand : hovered ? UiTokens::Icon : UiTokens::IconSecondary));
-                        if (hovered)
-                            ImGui::SetTooltip("%s", kTabs[i].tooltip);
+                    ImGui::Dummy(ImVec2(0.0f, 2.0f));
+                    ImGui::SetNextItemWidth(-FLT_MIN);
+                    if (ImGui::BeginCombo("##terrainTool", kTools[tool])) {
+                        for (int i = 0; i < IM_ARRAYSIZE(kTools); ++i) {
+                            if (i == kSettings)
+                                ImGui::Separator();
+                            if (ImGui::Selectable(kTools[i], i == tool) && i != tool) {
+                                tool = i;
+                                terrainComp->brushEnabled = i != kSettings;
+                                if (i == kRaiseLower) terrainComp->brushMode = BrushMode::Raise;
+                                if (i == kSmooth) terrainComp->brushMode = BrushMode::Smooth;
+                                if (i == kPaint) terrainComp->brushMode = BrushMode::Paint;
+                                brushSettingsChanged = true;
+                            }
+                        }
+                        ImGui::EndCombo();
                     }
-                    dl->AddRect(rowMin, ImVec2(rowMin.x + rowW, rowMin.y + tabH), col(UiTokens::BorderHighlight), corner);
-                    ImGui::SetCursorScreenPos(ImVec2(rowStart.x, rowMin.y + tabH));
-                    ImGui::Dummy(ImVec2(0.0f, 6.0f));
-                    if (clickedTab >= kTabNone) {
-                        const int next = clickedTab == tab ? kTabNone : clickedTab;
-                        if (tab == kTabSculpt)
-                            m_TerrainSculptMode = static_cast<int>(terrainComp->brushMode);
-                        terrainComp->brushEnabled = next == kTabSculpt || next == kTabPaint;
-                        m_TerrainSettingsTab = next == kTabSettings;
-                        if (next == kTabSculpt)
-                            terrainComp->brushMode = m_TerrainSculptMode == static_cast<int>(BrushMode::Smooth)
-                                ? BrushMode::Smooth : BrushMode::Raise;
-                        else if (next == kTabPaint)
-                            terrainComp->brushMode = BrushMode::Paint;
-                        tab = next;
-                        brushSettingsChanged = true;
-                    }
+                    ImGui::Dummy(ImVec2(0.0f, 2.0f));
 
                     // Grey box with wrapped lines, like Unity's tool description.
                     const auto infoBox = [&](const char* text) {
@@ -7757,98 +7727,75 @@ void EditorApp::DrawInspectorPanel() {
                                     text, nullptr, width - pad.x * 2.0f);
                         ImGui::Dummy(ImVec2(width, bmax.y - bmin.y));
                     };
-
-                    if (tab == kTabNone) {
-                        infoBox("Select a tool above to sculpt or paint this terrain in the Scene View.");
-                    } else if (tab == kTabSculpt || tab == kTabPaint) {
-                        // Tool dropdown.
-                        static const char* kSculptTools[] = { "Raise or Lower Terrain", "Smooth Height" };
-                        static const char* kPaintTools[] = { "Paint Color" };
-                        const bool sculpt = tab == kTabSculpt;
-                        const int toolCount = sculpt ? 2 : 1;
-                        const char* const* tools = sculpt ? kSculptTools : kPaintTools;
-                        int tool = sculpt && terrainComp->brushMode == BrushMode::Smooth ? 1 : 0;
-                        ImGui::SetNextItemWidth(-FLT_MIN);
-                        if (ImGui::BeginCombo("##terrainTool", tools[tool])) {
-                            for (int i = 0; i < toolCount; ++i) {
-                                if (ImGui::Selectable(tools[i], i == tool) && sculpt) {
-                                    terrainComp->brushMode = i == 1 ? BrushMode::Smooth : BrushMode::Raise;
-                                    m_TerrainSculptMode = static_cast<int>(terrainComp->brushMode);
-                                    brushSettingsChanged = true;
-                                }
-                            }
-                            ImGui::EndCombo();
+                    // Section title with an optional small button on the right.
+                    const auto sectionHeader = [&](const char* title, const char* button) {
+                        ImGui::Dummy(ImVec2(0.0f, 6.0f));
+                        ImGui::AlignTextToFramePadding();
+                        ImGui::TextUnformatted(title);
+                        bool clicked = false;
+                        if (button) {
+                            const float w = ImGui::CalcTextSize(button).x + ImGui::GetStyle().FramePadding.x * 2.0f;
+                            ImGui::SameLine(std::max(0.0f, ImGui::GetContentRegionMax().x - w));
+                            clicked = InspectorActionButton(button, ImVec2(w, 0.0f));
                         }
                         ImGui::Dummy(ImVec2(0.0f, 2.0f));
-                        infoBox(!sculpt ? "Left click to paint the layer color onto the terrain."
-                                : terrainComp->brushMode == BrushMode::Smooth ? "Left click to smooth the terrain height."
-                                : "Left click to raise.\n\nHold Shift and left click to lower.");
-
-                        // Brushes: the selected one large on the left, the rest in a grid.
-                        ImGui::Dummy(ImVec2(0.0f, 6.0f));
-                        ImGui::TextUnformatted("Brushes");
-                        ImGui::Dummy(ImVec2(0.0f, 2.0f));
-                        const float avail = ImGui::GetContentRegionAvail().x;
-                        const float big = std::round(ImGui::GetFrameHeight() * 3.6f);
-                        const float cell = std::round(ImGui::GetFrameHeight() * 1.9f);
-                        const float gridX = 8.0f + big;
-                        const float gridW = std::max(cell, avail - gridX);
-                        const int perRow = std::max(1, static_cast<int>((gridW - 8.0f) / cell));
-                        const int rows = (TerrainComponent::kBrushShapeCount + perRow - 1) / perRow;
-                        const float gridH = std::max(big, rows * cell + 8.0f);
+                        return clicked;
+                    };
+                    // A row of square cells on a dark well; returns the clicked cell or -1.
+                    const auto cellGrid = [&](const char* id, int count, int selected, float cell, float x, float width,
+                                              const std::function<void(int, ImVec2, ImVec2)>& drawCell,
+                                              const std::function<void(int)>& hoveredCell, float minHeight) {
+                        const int perRow = std::max(1, static_cast<int>((width - 8.0f) / cell));
+                        const int rows = std::max(1, (count + perRow - 1) / perRow);
                         const ImVec2 origin = ImGui::GetCursorScreenPos();
-                        const ImVec2 bigMax(origin.x + big, origin.y + big);
-                        dl->AddRectFilled(origin, bigMax, IM_COL32(0, 0, 0, 255), corner);
-                        dl->AddImage(EditorTerrainBrush::Thumbnail(terrainComp->brushShape), ImVec2(origin.x + 4, origin.y + 4),
-                                     ImVec2(bigMax.x - 4, bigMax.y - 4));
-                        dl->AddRect(origin, bigMax, col(UiTokens::Border), corner);
-                        const ImVec2 gridMin(origin.x + gridX, origin.y), gridMax(origin.x + gridX + gridW, origin.y + gridH);
-                        dl->AddRectFilled(gridMin, gridMax, col(UiTokens::Bg), corner);
-                        dl->AddRect(gridMin, gridMax, col(UiTokens::Border), corner);
-                        for (int shape = 0; shape < TerrainComponent::kBrushShapeCount; ++shape) {
-                            const ImVec2 cmin(gridMin.x + 4.0f + (shape % perRow) * cell, gridMin.y + 4.0f + (shape / perRow) * cell);
+                        const ImVec2 gmin(origin.x + x, origin.y);
+                        const ImVec2 gmax(gmin.x + width, gmin.y + std::max(minHeight, rows * cell + 8.0f));
+                        dl->AddRectFilled(gmin, gmax, col(UiTokens::Bg), corner);
+                        dl->AddRect(gmin, gmax, col(UiTokens::Border), corner);
+                        int clicked = -1;
+                        ImGui::PushID(id);
+                        for (int i = 0; i < count; ++i) {
+                            const ImVec2 cmin(gmin.x + 4.0f + (i % perRow) * cell, gmin.y + 4.0f + (i / perRow) * cell);
                             const ImVec2 cmax(cmin.x + cell, cmin.y + cell);
                             ImGui::SetCursorScreenPos(cmin);
-                            ImGui::PushID(shape);
-                            if (ImGui::InvisibleButton("##brushShape", ImVec2(cell, cell))) {
-                                terrainComp->brushShape = shape;
-                                brushSettingsChanged = true;
-                            }
+                            ImGui::PushID(i);
+                            if (ImGui::InvisibleButton("##cell", ImVec2(cell, cell)))
+                                clicked = i;
                             const bool hovered = ImGui::IsItemHovered();
-                            ImGui::PopID();
-                            if (terrainComp->brushShape == shape)
+                            if (selected == i)
                                 dl->AddRectFilled(cmin, cmax, col(UiTokens::WithAlpha(UiTokens::Brand, 0.42f)), corner);
                             else if (hovered)
                                 dl->AddRectFilled(cmin, cmax, col(UiTokens::BgHover), corner);
-                            dl->AddImage(EditorTerrainBrush::Thumbnail(shape), ImVec2(cmin.x + 4, cmin.y + 4), ImVec2(cmax.x - 4, cmax.y - 4));
-                            if (hovered)
-                                ImGui::SetTooltip("%s", TerrainComponent::BrushShapeName(shape));
+                            drawCell(i, cmin, cmax);
+                            if (hovered && hoveredCell)
+                                hoveredCell(i);
+                            ImGui::PopID();
                         }
-                        ImGui::SetCursorScreenPos(ImVec2(origin.x, origin.y + gridH));
-                        ImGui::Dummy(ImVec2(0.0f, 6.0f));
+                        ImGui::PopID();
+                        ImGui::SetCursorScreenPos(ImVec2(origin.x, gmax.y));
+                        return clicked;
+                    };
 
-                        // Slider plus a number field you can type into (Unity style).
-                        const auto sliderWithField = [&](const char* label, float* value, float min, float max) {
-                            return DrawInspectorPropertyRow(label, [&] {
-                                const float field = std::round(ImGui::GetFrameHeight() * 2.6f);
-                                const float spacing = ImGui::GetStyle().ItemSpacing.x;
-                                ImGui::SetNextItemWidth(std::max(20.0f, ImGui::GetContentRegionAvail().x - field - spacing));
-                                bool edited = EditorTheme::SliderFloat("##slider", value, min, max, "");
-                                ImGui::SameLine(0.0f, spacing);
-                                ImGui::SetNextItemWidth(field);
-                                edited |= ImGui::InputFloat("##field", value, 0.0f, 0.0f, "%.2f");
-                                *value = std::clamp(*value, min, max);
-                                if (edited)
-                                    PropagateInspectorValues(value);
-                                return edited;
-                            });
-                        };
-                        brushSettingsChanged |= sliderWithField("Brush Size", &terrainComp->brushRadius, 0.05f, 64.0f);
-                        brushSettingsChanged |= sliderWithField("Opacity", &terrainComp->brushStrength, 0.0f, 10.0f);
-                        if (!sculpt)
-                            brushSettingsChanged |= InspectorColorEdit4("Layer Color", glm::value_ptr(terrainComp->brushColor));
-                    } else {
-                        changed |= InspectorDragFloat("Size", &terrainComp->size, 0.25f, 0.1f, 512.0f);
+                    // Slider plus a number field you can type into (Unity style).
+                    const auto sliderWithField = [&](const char* label, float* value, float min, float max) {
+                        return DrawInspectorPropertyRow(label, [&] {
+                            const float field = std::round(ImGui::GetFrameHeight() * 2.6f);
+                            const float spacing = ImGui::GetStyle().ItemSpacing.x;
+                            ImGui::SetNextItemWidth(std::max(20.0f, ImGui::GetContentRegionAvail().x - field - spacing));
+                            bool edited = EditorTheme::SliderFloat("##slider", value, min, max, "");
+                            ImGui::SameLine(0.0f, spacing);
+                            ImGui::SetNextItemWidth(field);
+                            edited |= ImGui::InputFloat("##field", value, 0.0f, 0.0f, "%.2f");
+                            *value = std::clamp(*value, min, max);
+                            if (edited)
+                                PropagateInspectorValues(value);
+                            return edited;
+                        });
+                    };
+                    if (tool == kSettings) {
+                        infoBox("Terrain size and resolution. Pick a brush tool above to edit the terrain in the Scene View.");
+                        ImGui::Dummy(ImVec2(0.0f, 4.0f));
+                        changed |= sliderWithField("Size", &terrainComp->size, 1.0f, 512.0f);
                         const int oldSubdivisions = terrainComp->subdivisions;
                         changed |= InspectorSliderInt("Resolution", &terrainComp->subdivisions, 1, 128);
                         if (changed)
@@ -7856,16 +7803,9 @@ void EditorApp::DrawInspectorPanel() {
                         if (oldSubdivisions != terrainComp->subdivisions)
                             terrainComp->ResetProcedural();
                         ImGui::Dummy(ImVec2(0.0f, 4.0f));
-                        const float half = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
-                        if (InspectorActionButton("Flatten", ImVec2(half, 0.0f))) {
+                        if (InspectorActionButton("Flatten Terrain", ImVec2(-FLT_MIN, 0.0f))) {
                             RecordUndoSnapshot();
                             terrainComp->ResetProcedural();
-                            changed = true;
-                        }
-                        ImGui::SameLine();
-                        if (InspectorActionButton("Clear Paint", ImVec2(half, 0.0f))) {
-                            RecordUndoSnapshot();
-                            terrainComp->ClearPaint();
                             changed = true;
                         }
                         ImGui::Dummy(ImVec2(0.0f, 2.0f));
@@ -7873,6 +7813,101 @@ void EditorApp::DrawInspectorPanel() {
                             terrainComp->subdivisions + 1,
                             terrainComp->subdivisions + 1,
                             terrainComp->subdivisions * terrainComp->subdivisions * 2);
+                    } else {
+                        const bool paint = tool == kPaint;
+                        infoBox(paint ? "Left click to paint the selected layer.\n\nHold Shift and left click to erase paint."
+                                : tool == kSmooth ? "Left click to smooth the terrain height."
+                                : "Left click to raise.\n\nHold Shift and left click to lower.");
+
+                        const float cell = std::round(ImGui::GetFrameHeight() * 1.9f);
+                        if (paint) {
+                            // Layers: the colors this terrain is painted with.
+                            auto& layers = terrainComp->paintLayers;
+                            if (layers.empty())
+                                layers.push_back(terrainComp->brushColor);
+                            terrainComp->paintLayer = std::clamp(terrainComp->paintLayer, 0, static_cast<int>(layers.size()) - 1);
+                            if (sectionHeader("Layers", layers.size() < 16 ? "Add Layer" : nullptr)) {
+                                layers.push_back(layers[static_cast<size_t>(terrainComp->paintLayer)]);
+                                terrainComp->paintLayer = static_cast<int>(layers.size()) - 1;
+                                brushSettingsChanged = true;
+                            }
+                            int removeLayer = -1;
+                            const int picked = cellGrid("layers", static_cast<int>(layers.size()), terrainComp->paintLayer, cell, 0.0f,
+                                ImGui::GetContentRegionAvail().x,
+                                [&](int i, ImVec2 cmin, ImVec2 cmax) {
+                                    const ImVec2 a(cmin.x + 5, cmin.y + 5), b(cmax.x - 5, cmax.y - 5);
+                                    dl->AddRectFilled(a, b, ImGui::ColorConvertFloat4ToU32(
+                                        ImVec4(layers[i].r, layers[i].g, layers[i].b, 1.0f)), corner);
+                                    dl->AddRect(a, b, IM_COL32(0, 0, 0, 90), corner);
+                                },
+                                [&](int i) {
+                                    ImGui::SetTooltip("Layer %d (right-click for options)", i + 1);
+                                    if (ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+                                        terrainComp->paintLayer = i;
+                                        ImGui::OpenPopup("##layerMenu");
+                                    }
+                                }, 0.0f);
+                            if (picked >= 0) {
+                                terrainComp->paintLayer = picked;
+                                brushSettingsChanged = true;
+                            }
+                            if (ImGui::BeginPopup("##layerMenu")) {
+                                if (EditorMenu::MenuItem("Fill Terrain With Layer")) {
+                                    RecordUndoSnapshot();
+                                    terrainComp->EnsureData();
+                                    const glm::vec4 fill = layers[static_cast<size_t>(terrainComp->paintLayer)];
+                                    std::fill(terrainComp->paintColors.begin(), terrainComp->paintColors.end(), glm::vec4(glm::vec3(fill), 1.0f));
+                                    changed = true;
+                                }
+                                ImGui::BeginDisabled(layers.size() <= 1);
+                                if (EditorMenu::MenuItem("Remove Layer"))
+                                    removeLayer = terrainComp->paintLayer;
+                                ImGui::EndDisabled();
+                                ImGui::EndPopup();
+                            }
+                            if (removeLayer >= 0) {
+                                layers.erase(layers.begin() + removeLayer);
+                                terrainComp->paintLayer = std::min(terrainComp->paintLayer, static_cast<int>(layers.size()) - 1);
+                                brushSettingsChanged = true;
+                            }
+                            ImGui::Dummy(ImVec2(0.0f, 2.0f));
+                            glm::vec4& layerColor = layers[static_cast<size_t>(terrainComp->paintLayer)];
+                            brushSettingsChanged |= InspectorColorEdit4("Layer Color", glm::value_ptr(layerColor));
+                            layerColor.a = 1.0f;
+                            terrainComp->brushColor = layerColor;
+                        }
+
+                        // Brushes: the selected one large on the left, the rest in a grid.
+                        sectionHeader("Brushes", nullptr);
+                        const float big = std::round(ImGui::GetFrameHeight() * 3.6f);
+                        const ImVec2 origin = ImGui::GetCursorScreenPos();
+                        const ImVec2 bigMax(origin.x + big, origin.y + big);
+                        dl->AddRectFilled(origin, bigMax, IM_COL32(0, 0, 0, 255), corner);
+                        dl->AddImage(EditorTerrainBrush::Thumbnail(terrainComp->brushShape), ImVec2(origin.x + 4, origin.y + 4),
+                                     ImVec2(bigMax.x - 4, bigMax.y - 4));
+                        dl->AddRect(origin, bigMax, col(UiTokens::Border), corner);
+                        const float gridX = big + 8.0f;
+                        const int shape = cellGrid("brushes", TerrainComponent::kBrushShapeCount, terrainComp->brushShape, cell, gridX,
+                            std::max(cell + 8.0f, ImGui::GetContentRegionAvail().x - gridX),
+                            [&](int i, ImVec2 cmin, ImVec2 cmax) {
+                                dl->AddImage(EditorTerrainBrush::Thumbnail(i), ImVec2(cmin.x + 4, cmin.y + 4), ImVec2(cmax.x - 4, cmax.y - 4));
+                            },
+                            [&](int i) { ImGui::SetTooltip("%s", TerrainComponent::BrushShapeName(i)); }, big);
+                        if (shape >= 0) {
+                            terrainComp->brushShape = shape;
+                            brushSettingsChanged = true;
+                        }
+                        ImGui::Dummy(ImVec2(0.0f, 6.0f));
+                        brushSettingsChanged |= sliderWithField("Brush Size", &terrainComp->brushRadius, 0.05f, 64.0f);
+                        brushSettingsChanged |= sliderWithField("Opacity", &terrainComp->brushStrength, 0.0f, 10.0f);
+                        if (paint) {
+                            ImGui::Dummy(ImVec2(0.0f, 4.0f));
+                            if (InspectorActionButton("Clear Paint", ImVec2(-FLT_MIN, 0.0f))) {
+                                RecordUndoSnapshot();
+                                terrainComp->ClearPaint();
+                                changed = true;
+                            }
+                        }
                     }
 
                     if (brushSettingsChanged)
@@ -8763,8 +8798,10 @@ void EditorApp::DrawInspectorPanel() {
                         addMissingInspectorComponents.operator()<TerrainComponent>(
                             [](Entity& entity, TerrainComponent& terrain) {
                                 auto* mr = entity.GetComponent<MeshRendererComponent>();
-                                if (!mr)
+                                if (!mr) {
                                     mr = &entity.AddComponent<MeshRendererComponent>();
+                                    mr->materialPath = BuiltinAssets::kTerrainMaterial;
+                                }
                                 terrain.RebuildMesh(*mr);
                             });
                         ImGui::CloseCurrentPopup();
