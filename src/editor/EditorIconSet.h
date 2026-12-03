@@ -41,6 +41,14 @@ enum class EditorIcon {
 void DrawEditorIcon(ImDrawList* drawList, EditorIcon icon, ImVec2 center, float size,
                     ImU32 color);
 
+/// Full-color component icons (resources/icons/components, 16 px grid), drawn
+/// in the Hierarchy and Inspector. Each category has one hue (see the README
+/// there); `currentColor` parts follow the theme. Icons without a full-color
+/// file fall back to the line icon tinted with the theme's secondary text.
+/// `tint` multiplies the colors; lower its alpha for disabled components.
+void DrawEditorComponentIcon(ImDrawList* drawList, EditorIcon icon, ImVec2 center, float size,
+                             ImU32 tint = IM_COL32_WHITE);
+
 /// Full-color Project window icons (resources/icons/assets, 64 px grid).
 /// Unlike EditorIcon these keep their authored colors: they label files in
 /// the asset grid, where a tinted line glyph would read as UI chrome.

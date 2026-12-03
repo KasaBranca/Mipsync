@@ -1,6 +1,8 @@
 #include "EditorIconSet.h"
 #include "EditorIconSvgs.h"
 #include "EditorAssetIconSvgs.h"
+#include "EditorComponentIconSvgs.h"
+#include "EditorTheme.h"
 
 #include <glad/glad.h>
 // The bundled glad is trimmed to the symbols the renderer uses.
@@ -57,7 +59,9 @@ static_assert(sizeof(kAssetIconNames) / sizeof(kAssetIconNames[0]) ==
                   static_cast<size_t>(EditorAssetIcon::Count),
               "kAssetIconNames must list every EditorAssetIcon");
 
-// Key: bit 31 = full-color asset set, bits 16..30 = icon index, bits 0..15 = pixels.
+enum class IconSet : uint32_t { Mask = 0, Asset = 1, Component = 2 };
+
+// Key: bits 30..31 = set, bit 29 = dark theme, bits 16..28 = icon index, bits 0..15 = pixels.
 std::unordered_map<uint32_t, GLuint> s_IconTextures;
 
 template <typename Entries>
@@ -70,14 +74,14 @@ const char* FindSvg(const Entries& entries, std::string_view name) {
 // Rasterizes an SVG. Mask icons become a white image whose alpha is the
 // coverage (tinted by ImGui's vertex color); full-color icons keep their
 // authored RGBA. Returns 0 if the SVG is missing or invalid.
-GLuint RasterizeIcon(const char* source, int pixels, bool keepColor) {
+GLuint RasterizeIcon(const char* source, int pixels, bool keepColor, const char* neutral) {
     // No GL context (headless UI tests): draw nothing rather than crash.
     if (!source || !glad_glGenTextures) return 0;
     std::string svg(source);
-    // nanosvg does not resolve currentColor; any opaque color works for mask
-    // icons because only coverage is kept.
+    // nanosvg does not resolve currentColor. Mask icons keep only coverage, so
+    // any opaque color works; full-color icons use it for theme-neutral parts.
     for (size_t at = svg.find("currentColor"); at != std::string::npos; at = svg.find("currentColor", at))
-        svg.replace(at, 12, "#ffffff");
+        svg.replace(at, 12, neutral);
 
     const std::unique_ptr<NSVGimage, decltype(&nsvgDelete)> image(
         nsvgParse(svg.data(), "px", 96.0f), nsvgDelete);
@@ -110,40 +114,65 @@ GLuint RasterizeIcon(const char* source, int pixels, bool keepColor) {
     return texture;
 }
 
-GLuint IconTexture(bool assetSet, int index, int pixels) {
-    const uint32_t key = (assetSet ? 0x80000000u : 0u) | (static_cast<uint32_t>(index) << 16) |
-                         static_cast<uint32_t>(pixels);
+const char* IconSource(IconSet set, int index) {
+    switch (set) {
+    case IconSet::Asset: return FindSvg(EditorAssetIconSvg::kEntries, kAssetIconNames[index]);
+    case IconSet::Component: return FindSvg(EditorComponentIconSvg::kEntries, kIconNames[index]);
+    case IconSet::Mask: break;
+    }
+    return FindSvg(EditorIconSvg::kEntries, kIconNames[index]);
+}
+
+GLuint IconTexture(IconSet set, int index, int pixels) {
+    const bool dark = set == IconSet::Component && EditorTheme::IsDarkMode();
+    const uint32_t key = (static_cast<uint32_t>(set) << 30) | (dark ? 1u << 29 : 0u) |
+                         (static_cast<uint32_t>(index) << 16) | static_cast<uint32_t>(pixels);
     const auto it = s_IconTextures.find(key);
     if (it != s_IconTextures.end()) return it->second;
-    const char* source = assetSet ? FindSvg(EditorAssetIconSvg::kEntries, kAssetIconNames[index])
-                                  : FindSvg(EditorIconSvg::kEntries, kIconNames[index]);
-    const GLuint texture = RasterizeIcon(source, pixels, assetSet);
+    const char* neutral = set != IconSet::Component ? "#ffffff" : dark ? "#d2d2d2" : "#4a4a4a";
+    const GLuint texture = RasterizeIcon(IconSource(set, index), pixels, set != IconSet::Mask, neutral);
     if (texture) s_IconTextures.emplace(key, texture);
     return texture;
 }
 
-void DrawIconTexture(ImDrawList* drawList, bool assetSet, int index, ImVec2 center, float size,
+// Rasterizes at the framebuffer's resolution so icons stay sharp on Retina
+// displays, then draws at `size` in UI units on the pixel grid.
+void DrawIconTexture(ImDrawList* drawList, IconSet set, int index, ImVec2 center, float size,
                      ImU32 color) {
-    const int pixels = std::max(8, std::min(512, static_cast<int>(std::lround(size))));
-    const GLuint texture = IconTexture(assetSet, index, pixels);
+    const float scale = std::max(1.0f, ImGui::GetIO().DisplayFramebufferScale.x);
+    const float side = std::max(8.0f, std::round(size));
+    const int pixels = std::min(1024, static_cast<int>(std::lround(side * scale)));
+    const GLuint texture = IconTexture(set, index, pixels);
     if (!texture) return;
-    const ImVec2 min(std::floor(center.x - pixels * 0.5f + 0.5f),
-                     std::floor(center.y - pixels * 0.5f + 0.5f));
+    const ImVec2 min(std::floor(center.x - side * 0.5f + 0.5f),
+                     std::floor(center.y - side * 0.5f + 0.5f));
     drawList->AddImage(static_cast<ImTextureID>(static_cast<intptr_t>(texture)), min,
-                       ImVec2(min.x + pixels, min.y + pixels), ImVec2(0, 0), ImVec2(1, 1), color);
+                       ImVec2(min.x + side, min.y + side), ImVec2(0, 0), ImVec2(1, 1), color);
 }
 
 } // namespace
 
 void DrawEditorIcon(ImDrawList* drawList, EditorIcon icon, ImVec2 center, float size, ImU32 color) {
     if (!drawList || icon >= EditorIcon::Count || !(color & IM_COL32_A_MASK)) return;
-    DrawIconTexture(drawList, false, static_cast<int>(icon), center, size, color);
+    DrawIconTexture(drawList, IconSet::Mask, static_cast<int>(icon), center, size, color);
+}
+
+void DrawEditorComponentIcon(ImDrawList* drawList, EditorIcon icon, ImVec2 center, float size,
+                             ImU32 tint) {
+    if (!drawList || icon >= EditorIcon::Count || !(tint & IM_COL32_A_MASK)) return;
+    if (IconSource(IconSet::Component, static_cast<int>(icon))) {
+        DrawIconTexture(drawList, IconSet::Component, static_cast<int>(icon), center, size, tint);
+        return;
+    }
+    ImVec4 color = EditorTheme::TextSecondary;
+    color.w *= ImGui::ColorConvertU32ToFloat4(tint).w;
+    DrawEditorIcon(drawList, icon, center, size, ImGui::GetColorU32(color));
 }
 
 void DrawEditorAssetIcon(ImDrawList* drawList, EditorAssetIcon icon, ImVec2 center, float size,
                          ImU32 tint) {
     if (!drawList || icon >= EditorAssetIcon::Count || !(tint & IM_COL32_A_MASK)) return;
-    DrawIconTexture(drawList, true, static_cast<int>(icon), center, size, tint);
+    DrawIconTexture(drawList, IconSet::Asset, static_cast<int>(icon), center, size, tint);
 }
 
 void ReleaseEditorIconTextures() {

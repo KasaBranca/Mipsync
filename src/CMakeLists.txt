@@ -3,6 +3,8 @@ embed_editor_icons("${CMAKE_SOURCE_DIR}/resources/icons/ui"
     "${CMAKE_BINARY_DIR}/generated/EditorIconSvgs.h")
 embed_editor_icons("${CMAKE_SOURCE_DIR}/resources/icons/assets"
     "${CMAKE_BINARY_DIR}/generated/EditorAssetIconSvgs.h" EditorAssetIconSvg)
+embed_editor_icons("${CMAKE_SOURCE_DIR}/resources/icons/components"
+    "${CMAKE_BINARY_DIR}/generated/EditorComponentIconSvgs.h" EditorComponentIconSvg)
 
 add_library(MipsyncAssetFiles STATIC core/AssetFiles.cpp)
 add_library(MipsyncSkinnedSurfaceReduction STATIC
