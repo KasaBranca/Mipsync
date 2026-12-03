@@ -320,6 +320,8 @@ private:
     ImVec2 m_SceneViewImageMin{ 0.0f, 0.0f };
     ImVec2 m_SceneViewImageSize{ 0.0f, 0.0f };
     bool m_SceneViewImageValid = false;
+    /// Platform window hosting the Scene View; the ProModeler overlay stays in it.
+    ImGuiID m_SceneViewViewportId = 0;
     uint32_t m_SelectedEntityID = 0;
     uint32_t m_PendingReferenceEntityID = 0;
     std::string m_PendingReferenceAssetPath;

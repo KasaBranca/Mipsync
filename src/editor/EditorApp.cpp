@@ -4742,6 +4742,13 @@ void EditorApp::DrawProModelerWindow() {
         ImGui::SetNextWindowPos(ImVec2(24.0f, 118.0f), ImGuiCond_FirstUseEver);
     }
     ImGui::SetNextWindowSize(ImVec2(kPanelWidth, 0.0f), ImGuiCond_Always);
+    // With multi-viewports, ImGui moves a dragged window into its own platform
+    // window and merges it back on release. The overlay is clamped to the Scene
+    // View anyway, so keep it in the Scene View's window: a temporary OS window
+    // drew its contents stretched and snapped back on every drag.
+    // The Scene View's window may have closed since (undocked, then re-docked).
+    const ImGuiViewport* sceneViewport = ImGui::FindViewportByID(m_SceneViewViewportId);
+    ImGui::SetNextWindowViewport((sceneViewport ? sceneViewport : ImGui::GetMainViewport())->ID);
     // Never taller than the Scene View; overflow scrolls inside the panel.
     const float maxPanelHeight = m_SceneViewImageValid
         ? std::max(120.0f, m_SceneViewImageSize.y - 20.0f) : FLT_MAX;
@@ -5179,6 +5186,7 @@ void EditorApp::DrawSceneViewPanel() {
         m_SceneViewImageMin = imageMin;
         m_SceneViewImageSize = imageSize;
         m_SceneViewImageValid = true;
+        m_SceneViewViewportId = ImGui::GetWindowViewport()->ID;
         ImDrawList* sceneDrawList = ImGui::GetWindowDrawList();
         sceneDrawList->AddImage(
             (ImTextureID)(intptr_t)textureID,
