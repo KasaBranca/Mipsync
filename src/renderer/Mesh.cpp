@@ -359,7 +359,7 @@ Mesh Mesh::CreateTerrainFromData(float size, int subdivisions,
                                  const std::vector<float>& heights,
                                  const std::vector<glm::vec4>& colors,
                                  bool cpuOnly,
-                                 const std::vector<uint8_t>& cellGroups) {
+                                 const std::vector<uint8_t>& layerWeights) {
     size = std::max(size, 0.01f);
     subdivisions = std::clamp(subdivisions, 1, 128);
     const float half = size * 0.5f;
@@ -374,6 +374,10 @@ Mesh Mesh::CreateTerrainFromData(float size, int subdivisions,
         const size_t idx = static_cast<size_t>(z * row + x);
         return idx < heights.size() ? heights[idx] : 0.0f;
     };
+
+    // A paint layer: vertex alpha carries the layer's weight and only cells
+    // with some weight are emitted, to be blended over the terrain below.
+    const bool layered = layerWeights.size() == expected;
 
     std::vector<Vertex> vertices;
     std::vector<uint32_t> indices;
@@ -393,28 +397,22 @@ Mesh Mesh::CreateTerrainFromData(float size, int subdivisions,
             const float u = static_cast<float>(x) / static_cast<float>(subdivisions);
             const float v = static_cast<float>(z) / static_cast<float>(subdivisions);
             const size_t idx = static_cast<size_t>(z * row + x);
-            vertices.push_back({ { px, y, pz }, normal, { u, v }, idx < colors.size() ? colors[idx] : white });
+            glm::vec4 color = idx < colors.size() ? colors[idx] : white;
+            if (layered)
+                color.a = static_cast<float>(layerWeights[idx]) / 255.0f;
+            vertices.push_back({ { px, y, pz }, normal, { u, v }, color });
         }
     }
 
-    // Cells are emitted grouped by `cellGroups` (ascending), so each group is
-    // one contiguous index range the renderer can draw with its own texture.
-    const size_t cellCount = static_cast<size_t>(subdivisions * subdivisions);
-    const bool grouped = cellGroups.size() == cellCount;
-    int maxGroup = 0;
-    if (grouped)
-        for (uint8_t g : cellGroups) maxGroup = std::max(maxGroup, static_cast<int>(g));
-    for (int group = 0; group <= maxGroup; ++group) {
-        for (int z = 0; z < subdivisions; ++z) {
-            for (int x = 0; x < subdivisions; ++x) {
-                if (grouped && cellGroups[static_cast<size_t>(z * subdivisions + x)] != group)
-                    continue;
-                const uint32_t tl = static_cast<uint32_t>(z * row + x);
-                const uint32_t tr = tl + 1;
-                const uint32_t bl = static_cast<uint32_t>((z + 1) * row + x);
-                const uint32_t br = bl + 1;
-                indices.insert(indices.end(), { tl, bl, tr, tr, bl, br });
-            }
+    for (int z = 0; z < subdivisions; ++z) {
+        for (int x = 0; x < subdivisions; ++x) {
+            const uint32_t tl = static_cast<uint32_t>(z * row + x);
+            const uint32_t tr = tl + 1;
+            const uint32_t bl = static_cast<uint32_t>((z + 1) * row + x);
+            const uint32_t br = bl + 1;
+            if (layered && (layerWeights[tl] | layerWeights[tr] | layerWeights[bl] | layerWeights[br]) == 0)
+                continue;
+            indices.insert(indices.end(), { tl, bl, tr, tr, bl, br });
         }
     }
 

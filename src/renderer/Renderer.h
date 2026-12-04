@@ -119,6 +119,9 @@ public:
     // Render mode (resets to Shaded after EndScene)
     void SetRenderMode(RenderMode mode) { m_RenderMode = mode; }
     void SetObjectUnlit(bool unlit) { m_ObjectUnlit = unlit; }
+    /// Draw over geometry already in the depth buffer at the same position,
+    /// alpha-blended (terrain paint layers). Restore with false.
+    void SetBlendOverlay(bool overlay);
     RenderMode GetRenderMode() const { return m_RenderMode; }
     const RenderStatistics& GetStatistics() const { return m_Statistics; }
 
@@ -186,6 +189,7 @@ private:
     SceneLightGpu m_SceneLights[kMaxSceneLights]{};
     RenderMode m_RenderMode = RenderMode::Shaded;
     bool m_ObjectUnlit = false;
+    bool m_BlendOverlay = false;
     bool m_MeshLightingUploaded = false;
     bool m_SkinnedLightingUploaded = false;
     RenderStatistics m_Statistics;

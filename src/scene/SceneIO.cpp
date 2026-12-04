@@ -317,13 +317,12 @@ json EntityComponentsToJson(const Entity& entity) {
         terrainJson["paintLayer"] = terrain->paintLayer;
         if (!terrain->textureLayers.empty()) {
             terrainJson["textureLayers"] = json::array();
-            for (const auto& layer : terrain->textureLayers)
-                terrainJson["textureLayers"].push_back({ { "material", layer.material }, { "tileSize", layer.tileSize } });
-        }
-        if (std::any_of(terrain->cellLayers.begin(), terrain->cellLayers.end(), [](uint8_t v) { return v != 0; })) {
-            terrainJson["cellLayers"] = json::array();
-            for (uint8_t layer : terrain->cellLayers)
-                terrainJson["cellLayers"].push_back(layer);
+            for (const auto& layer : terrain->textureLayers) {
+                json layerJson = { { "material", layer.material }, { "tileSize", layer.tileSize } };
+                if (std::any_of(layer.weights.begin(), layer.weights.end(), [](uint8_t v) { return v != 0; }))
+                    layerJson["weights"] = layer.weights;
+                terrainJson["textureLayers"].push_back(std::move(layerJson));
+            }
         }
         terrainJson["brushColor"] = Vec4ToJson(terrain->brushColor);
         if (!terrain->heights.empty()) {
@@ -845,17 +844,26 @@ void ApplyEntityJson(Entity& entity, const json& ent, const std::string& name) {
             for (const auto& layer : tj["textureLayers"]) {
                 if (!layer.is_object() || terrain.textureLayers.size() >= TerrainComponent::kMaxTextureLayers)
                     continue;
-                terrain.textureLayers.push_back({ layer.value("material", std::string{}),
-                                                  std::max(0.05f, layer.value("tileSize", 4.0f)) });
+                TerrainComponent::TextureLayer loaded;
+                loaded.material = layer.value("material", std::string{});
+                loaded.tileSize = std::max(0.05f, layer.value("tileSize", 4.0f));
+                if (layer.contains("weights") && layer["weights"].is_array()) {
+                    loaded.weights.reserve(layer["weights"].size());
+                    for (const auto& v : layer["weights"])
+                        loaded.weights.push_back(static_cast<uint8_t>(std::clamp(v.is_number() ? v.get<int>() : 0, 0, 255)));
+                }
+                terrain.textureLayers.push_back(std::move(loaded));
             }
         }
         terrain.paintLayer = std::max(0, tj.value("paintLayer", 0));
         if (tj.contains("cellLayers") && tj["cellLayers"].is_array()) {
-            terrain.cellLayers.clear();
-            terrain.cellLayers.reserve(tj["cellLayers"].size());
+            // Scenes saved while painting switched whole cells.
+            std::vector<uint8_t> cells;
+            cells.reserve(tj["cellLayers"].size());
             for (const auto& v : tj["cellLayers"])
-                terrain.cellLayers.push_back(static_cast<uint8_t>(std::clamp(v.is_number_integer() ? v.get<int>() : 0, 0,
+                cells.push_back(static_cast<uint8_t>(std::clamp(v.is_number_integer() ? v.get<int>() : 0, 0,
                     static_cast<int>(terrain.textureLayers.size()))));
+            terrain.ImportCellLayers(cells);
         }
         if (tj.contains("heights") && tj["heights"].is_array()) {
             terrain.heights.clear();

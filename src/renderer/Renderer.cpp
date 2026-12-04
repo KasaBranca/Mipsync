@@ -484,7 +484,7 @@ void Renderer::DrawMesh(const Mesh& mesh, const glm::mat4& transform, const Text
     glDrawElements(GL_TRIANGLES, static_cast<GLsizei>(indexCount), GL_UNSIGNED_INT, indexPtr);
     m_Statistics.RecordGeometry(indexCount);
 
-    if (m_RenderMode == RenderMode::ShadedWireframe) {
+    if (m_RenderMode == RenderMode::ShadedWireframe && !m_BlendOverlay) {
         glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
         glDepthFunc(GL_LEQUAL);
 
@@ -503,6 +503,22 @@ void Renderer::DrawMesh(const Mesh& mesh, const glm::mat4& transform, const Text
     mesh.Unbind();
     if (doubleSided && cullWasEnabled)
         glEnable(GL_CULL_FACE);
+}
+
+void Renderer::SetBlendOverlay(bool overlay) {
+    if (overlay == m_BlendOverlay)
+        return;
+    m_BlendOverlay = overlay;
+    if (overlay) {
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        glDepthFunc(GL_LEQUAL);
+        glDepthMask(GL_FALSE);
+    } else {
+        glDisable(GL_BLEND);
+        glDepthFunc(GL_LESS);
+        glDepthMask(GL_TRUE);
+    }
 }
 
 void Renderer::DrawMeshDepthOnly(const Mesh& mesh, const glm::mat4& transform) {

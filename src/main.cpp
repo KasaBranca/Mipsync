@@ -337,39 +337,57 @@ bool RunProModelerBevelRegression() {
         }
     }
 
-    // Terrain Paint Texture: whole cells switch layer, Shift erases, and the
-    // mesh groups cells by layer so each layer is one index range.
+    // Terrain Paint Texture: per-vertex layer weights that blend. Painting a
+    // layer uncovers it (fades layers above), Shift fades everything back, and
+    // each painted layer becomes a mesh with weight in vertex alpha.
     TerrainComponent paintedTerrain;
     paintedTerrain.size = 8.0f;
     paintedTerrain.subdivisions = 8;
     paintedTerrain.EnsureData();
-    paintedTerrain.textureLayers = { { "materials/grass.nmat", 2.0f } };
+    paintedTerrain.textureLayers = { { "materials/grass.nmat", 2.0f, {} }, { "materials/rock.nmat", 2.0f, {} } };
     paintedTerrain.brushMode = TerrainComponent::BrushMode::Paint;
-    paintedTerrain.brushShape = 0;
-    paintedTerrain.brushRadius = 2.0f;
+    paintedTerrain.brushShape = 1; // Soft Round: a gradient to blend across
+    paintedTerrain.brushRadius = 3.0f;
     paintedTerrain.brushStrength = 10.0f;
-    if (!paintedTerrain.ApplyBrush(glm::vec3(0.0f)) ||
-        paintedTerrain.cellLayers[3u * 8u + 3u] != 1u || paintedTerrain.cellLayers[0] != 0u) {
-        std::cerr << "Terrain paint did not set the cells under the brush." << std::endl;
+    constexpr size_t kCenter = 4u * 9u + 4u;
+    const auto& grass = paintedTerrain.textureLayers[0].weights;
+    const auto& rock = paintedTerrain.textureLayers[1].weights;
+    if (!paintedTerrain.ApplyBrush(glm::vec3(0.0f)) || grass.size() != 81u || grass[kCenter] != 255u ||
+        grass[0] != 0u || !(grass[kCenter + 2] > 0u && grass[kCenter + 2] < 255u) || !rock.empty()) {
+        std::cerr << "Terrain paint did not blend the layer under the brush." << std::endl;
         return false;
     }
-    const size_t paintedCells = static_cast<size_t>(
-        std::count(paintedTerrain.cellLayers.begin(), paintedTerrain.cellLayers.end(), uint8_t{ 1 }));
-    const Mesh groupedTerrain = Mesh::CreateTerrainFromData(paintedTerrain.size, paintedTerrain.subdivisions,
-        paintedTerrain.heights, paintedTerrain.paintColors, true, paintedTerrain.cellLayers);
-    const auto& terrainIndices = groupedTerrain.GetIndices();
-    const size_t baseIndexCount = (64u - paintedCells) * 6u;
-    // The first index of the painted range must belong to a painted cell (3,3 region).
-    if (terrainIndices.size() != 64u * 6u || paintedCells == 0 ||
-        terrainIndices[baseIndexCount] % 9u == 0u || terrainIndices[baseIndexCount] / 9u == 0u) {
-        std::cerr << "Terrain mesh did not group cells by layer." << std::endl;
+    paintedTerrain.paintLayer = 1;
+    paintedTerrain.ApplyBrush(glm::vec3(0.0f));
+    if (rock.size() != 81u || rock[kCenter] != 255u || grass[kCenter] != 255u) {
+        std::cerr << "Terrain paint changed the layer below the painted one." << std::endl;
+        return false;
+    }
+    paintedTerrain.paintLayer = 0;
+    paintedTerrain.ApplyBrush(glm::vec3(0.0f));
+    if (rock[kCenter] != 0u || grass[kCenter] != 255u) {
+        std::cerr << "Terrain paint did not uncover the painted layer." << std::endl;
+        return false;
+    }
+    const Mesh grassMesh = Mesh::CreateTerrainFromData(paintedTerrain.size, paintedTerrain.subdivisions,
+        paintedTerrain.heights, paintedTerrain.paintColors, true, grass);
+    if (grassMesh.GetIndices().empty() || grassMesh.GetIndices().size() >= 64u * 6u ||
+        grassMesh.GetVertices()[kCenter].color.a < 0.99f || grassMesh.GetVertices()[0].color.a > 0.01f) {
+        std::cerr << "Terrain layer mesh does not carry the layer weights." << std::endl;
         return false;
     }
     paintedTerrain.brushErase = true;
     paintedTerrain.ApplyBrush(glm::vec3(0.0f));
-    if (std::any_of(paintedTerrain.cellLayers.begin(), paintedTerrain.cellLayers.end(),
-                    [](uint8_t v) { return v != 0u; })) {
-        std::cerr << "Terrain paint erase left painted cells." << std::endl;
+    if (grass[kCenter] != 0u) {
+        std::cerr << "Terrain paint erase left paint under the brush." << std::endl;
+        return false;
+    }
+    // Scenes saved with one layer per cell load as weights.
+    std::vector<uint8_t> cells(64u, 0u);
+    cells[3u * 8u + 3u] = 2u;
+    paintedTerrain.ImportCellLayers(cells);
+    if (rock[3u * 9u + 3u] != 63u || rock[4u * 9u + 4u] != 63u || rock[0] != 0u) {
+        std::cerr << "Terrain cell layers did not import as weights." << std::endl;
         return false;
     }
     return true;

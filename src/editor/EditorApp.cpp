@@ -1374,27 +1374,49 @@ bool BeginInspectorDropdown(const char* label, const char* preview) {
     return open;
 }
 
+/// The Inspector's dropdown: EditorDropdown at inspector field height. Fills
+/// the current item width; `separatorBefore` puts a divider above that item.
+/// Expects PushInspectorFieldPadding (InspectorCombo and InspectorDropdown do it).
+bool DrawInspectorDropdown(const char* id, int* value, const char* const items[], int count,
+                           bool mixed, int separatorBefore) {
+    const char* preview = mixed ? "-" :
+        ((*value >= 0 && *value < count) ? items[*value] : "");
+    bool changed = false;
+    if (EditorDropdown::BeginCombo(id, preview)) {
+        for (int index = 0; index < count; ++index) {
+            if (index == separatorBefore)
+                ImGui::Separator();
+            const bool selected = !mixed && *value == index;
+            if (EditorDropdown::Selectable(items[index], selected) && !selected) {
+                *value = index;
+                changed = true;
+            }
+            if (selected)
+                ImGui::SetItemDefaultFocus();
+        }
+        EditorDropdown::EndCombo();
+    }
+    return changed;
+}
+
+/// A full-width Inspector dropdown without a label column (e.g. a tool picker).
+bool InspectorDropdown(const char* id, int* value, const char* const items[], int count,
+                       int separatorBefore = -1) {
+    PushInspectorFieldPadding();
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    const bool changed = DrawInspectorDropdown(id, value, items, count, false, separatorBefore);
+    ImGui::PopStyleVar();
+    return changed;
+}
+
 bool InspectorCombo(const char* label, int* value, const char* const items[], int count,
                     bool forceMixed = false) {
     PushInspectorFieldPadding();
     const bool changed = DrawInspectorPropertyRow(label, [&] {
         const bool mixed = forceMixed || InspectorValuesMixed(value);
-        const char* preview = mixed ? "-" :
-            ((*value >= 0 && *value < count) ? items[*value] : "");
-        bool changed = false;
-        if (EditorDropdown::BeginCombo("##value", preview)) {
-            for (int index = 0; index < count; ++index) {
-                const bool selected = !mixed && *value == index;
-                if (EditorDropdown::Selectable(items[index], selected)) {
-                    *value = index;
-                    PropagateInspectorValues(value);
-                    changed = true;
-                }
-                if (selected)
-                    ImGui::SetItemDefaultFocus();
-            }
-            EditorDropdown::EndCombo();
-        }
+        const bool changed = DrawInspectorDropdown("##value", value, items, count, mixed, -1);
+        if (changed)
+            PropagateInspectorValues(value);
         return changed;
     });
     ImGui::PopStyleVar();
@@ -7673,9 +7695,7 @@ void EditorApp::DrawInspectorPanel() {
                         if (EditorMenu::MenuItem("Fill With Selected Layer", nullptr, false,
                                                  !terrainComp->textureLayers.empty())) {
                             RecordUndoSnapshot();
-                            terrainComp->EnsureData();
-                            std::fill(terrainComp->cellLayers.begin(), terrainComp->cellLayers.end(),
-                                      static_cast<uint8_t>(terrainComp->paintLayer + 1));
+                            terrainComp->FillLayer(terrainComp->paintLayer);
                             rebuildTerrain();
                         }
                     });
@@ -7695,21 +7715,12 @@ void EditorApp::DrawInspectorPanel() {
                              : terrainComp->brushMode == BrushMode::Smooth ? kSmooth : kRaiseLower;
                     const float corner = EditorTheme::ShapeCornerExtraSmall;
                     ImGui::Dummy(ImVec2(0.0f, 2.0f));
-                    ImGui::SetNextItemWidth(-FLT_MIN);
-                    if (ImGui::BeginCombo("##terrainTool", kTools[tool])) {
-                        for (int i = 0; i < IM_ARRAYSIZE(kTools); ++i) {
-                            if (i == kSettings)
-                                ImGui::Separator();
-                            if (ImGui::Selectable(kTools[i], i == tool) && i != tool) {
-                                tool = i;
-                                terrainComp->brushEnabled = i != kSettings;
-                                if (i == kRaiseLower) terrainComp->brushMode = BrushMode::Raise;
-                                if (i == kSmooth) terrainComp->brushMode = BrushMode::Smooth;
-                                if (i == kPaint) terrainComp->brushMode = BrushMode::Paint;
-                                brushSettingsChanged = true;
-                            }
-                        }
-                        ImGui::EndCombo();
+                    if (InspectorDropdown("##terrainTool", &tool, kTools, IM_ARRAYSIZE(kTools), kSettings)) {
+                        terrainComp->brushEnabled = tool != kSettings;
+                        if (tool == kRaiseLower) terrainComp->brushMode = BrushMode::Raise;
+                        if (tool == kSmooth) terrainComp->brushMode = BrushMode::Smooth;
+                        if (tool == kPaint) terrainComp->brushMode = BrushMode::Paint;
+                        brushSettingsChanged = true;
                     }
                     ImGui::Dummy(ImVec2(0.0f, 2.0f));
 
@@ -7814,14 +7825,14 @@ void EditorApp::DrawInspectorPanel() {
                             terrainComp->subdivisions * terrainComp->subdivisions * 2);
                     } else {
                         const bool paint = tool == kPaint;
-                        infoBox(paint ? "Left click to paint the selected layer onto the terrain cells.\n\nHold Shift and left click to erase back to the base material."
+                        infoBox(paint ? "Left click to paint the selected layer. It blends into the layers below; lower Opacity paints more gently.\n\nHold Shift and left click to fade paint back to the base material."
                                 : tool == kSmooth ? "Left click to smooth the terrain height."
                                 : "Left click to raise.\n\nHold Shift and left click to lower.");
 
                         const float cell = std::round(ImGui::GetFrameHeight() * 1.9f);
                         if (paint) {
-                            // Layers: materials painted onto whole cells (one texture per
-                            // PS1 polygon). Each shows its material's texture.
+                            // Layers: materials blended over the base material, later layers
+                            // on top. Each shows its material's texture.
                             auto& layers = terrainComp->textureLayers;
                             static std::unordered_map<std::string, std::shared_ptr<Texture>> s_LayerTextures;
                             const auto layerTexture = [&](const std::string& materialPath) -> Texture* {
@@ -7877,9 +7888,7 @@ void EditorApp::DrawInspectorPanel() {
                                 if (ImGui::BeginPopup("##layerMenu")) {
                                     if (EditorMenu::MenuItem("Fill Terrain With Layer")) {
                                         RecordUndoSnapshot();
-                                        terrainComp->EnsureData();
-                                        std::fill(terrainComp->cellLayers.begin(), terrainComp->cellLayers.end(),
-                                                  static_cast<uint8_t>(terrainComp->paintLayer + 1));
+                                        terrainComp->FillLayer(terrainComp->paintLayer);
                                         changed = true;
                                     }
                                     if (EditorMenu::MenuItem("Remove Layer"))
@@ -7887,15 +7896,8 @@ void EditorApp::DrawInspectorPanel() {
                                     ImGui::EndPopup();
                                 }
                                 if (removeLayer >= 0) {
-                                    // Cells on the removed layer go back to the base material;
-                                    // later layers shift down by one.
                                     RecordUndoSnapshot();
-                                    terrainComp->EnsureData();
-                                    const uint8_t removed = static_cast<uint8_t>(removeLayer + 1);
-                                    for (uint8_t& c : terrainComp->cellLayers)
-                                        c = c == removed ? uint8_t{ 0 } : (c > removed ? static_cast<uint8_t>(c - 1) : c);
-                                    layers.erase(layers.begin() + removeLayer);
-                                    terrainComp->paintLayer = std::max(0, std::min(terrainComp->paintLayer, static_cast<int>(layers.size()) - 1));
+                                    terrainComp->RemoveLayer(removeLayer);
                                     changed = true;
                                 } else {
                                     auto& layer = layers[static_cast<size_t>(terrainComp->paintLayer)];

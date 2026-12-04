@@ -164,34 +164,8 @@ void DrawPreview(ImDrawList* draw, const TerrainComponent& terrain, const glm::m
     const glm::vec3 base = paint && lowering ? glm::vec3(0.95f)  // Shift erases paint
         : paint ? glm::vec3(0.55f, 0.85f, 0.6f)
         : glm::vec3(0.45f, 0.58f, 1.0f);
-    if (paint) {
-        // Paint switches whole cells: highlight exactly the cells a click would change.
-        const int sub = std::max(1, terrain.subdivisions);
-        const float step = terrain.size / static_cast<float>(sub);
-        const float threshold = 1.0f - 0.9f * std::clamp(terrain.brushStrength / 10.0f, 0.0f, 1.0f);
-        const ImU32 fill = lowering ? IM_COL32(240, 240, 240, 90) : IM_COL32(120, 220, 140, 95);
-        const int x0 = std::max(0, static_cast<int>(std::floor((center.x - radius + half) / step)));
-        const int x1 = std::min(sub - 1, static_cast<int>(std::floor((center.x + radius + half) / step)));
-        const int z0 = std::max(0, static_cast<int>(std::floor((center.z - radius + half) / step)));
-        const int z1 = std::min(sub - 1, static_cast<int>(std::floor((center.z + radius + half) / step)));
-        for (int z = z0; z <= z1; ++z) {
-            for (int x = x0; x <= x1; ++x) {
-                const float cx = -half + (x + 0.5f) * step, cz = -half + (z + 0.5f) * step;
-                if (TerrainComponent::BrushFalloff(terrain.brushShape, glm::vec2(cx - center.x, cz - center.z) / radius) <= threshold)
-                    continue;
-                ImVec2 q[4];
-                bool ok = true;
-                const float corners[4][2] = { { 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 1 } };
-                for (int k = 0; k < 4 && ok; ++k) {
-                    const float px = -half + (x + corners[k][0]) * step, pz = -half + (z + corners[k][1]) * step;
-                    float depth;
-                    ok = ToScreen(mvp, glm::vec3(px, terrain.SampleHeight(px, pz) + drape, pz), imageMin, imageSize, q[k], depth);
-                }
-                if (ok)
-                    draw->AddQuadFilled(q[0], q[1], q[2], q[3], fill);
-            }
-        }
-    } else {
+    {
+        // Paint shows the same stamp, flat: its strength is how much a dab blends in.
         constexpr int kGrid = 40;
         struct Sample { glm::vec3 p; float w; ImVec2 s; float depth; bool ok; };
         std::vector<Sample> samples(static_cast<size_t>((kGrid + 1) * (kGrid + 1)));

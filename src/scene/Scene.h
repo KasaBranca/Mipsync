@@ -244,20 +244,21 @@ struct TerrainComponent : public Component {
     float brushStrength = 10.0f; // Opacity, 0..10
     glm::vec4 brushColor = { 0.42f, 0.30f, 0.16f, 1.0f };
     int brushShape = 0; // index into BrushShapeName / BrushFalloff
-    /// Paint Texture layers. Each terrain cell (quad) shows one layer, like a
-    /// PS1 polygon with one texture: 0 is the MeshRenderer's material, N is
-    /// textureLayers[N - 1]. `tileSize` is the world size of one texture repeat.
+    /// Paint Texture layers, drawn over the MeshRenderer's material in order.
+    /// Each layer has a 0..255 weight per grid vertex; weights fade across a
+    /// cell, so painted textures blend into each other. `tileSize` is the world
+    /// size of one texture repeat.
     struct TextureLayer {
         std::string material;
         float tileSize = 4.0f;
+        std::vector<uint8_t> weights; // (subdivisions + 1)^2, empty = unpainted
     };
     static constexpr int kMaxTextureLayers = 32;
     std::vector<TextureLayer> textureLayers;
-    std::vector<uint8_t> cellLayers; // subdivisions x subdivisions
     int paintLayer = 0;              // selected textureLayers index
-    bool brushErase = false;         // Paint: return cells to the base material (Shift)
-    /// Index range of each layer id in the mesh after RebuildMesh (not saved).
-    std::vector<std::pair<uint32_t, uint32_t>> layerIndexRanges;
+    bool brushErase = false;         // Paint: fade layers back to the base material (Shift)
+    /// One mesh per painted layer, vertex alpha = weight (RebuildMesh; not saved).
+    std::vector<std::shared_ptr<Mesh>> layerMeshes;
 
     static constexpr int kBrushShapeCount = 7;
     static const char* BrushShapeName(int shape);
@@ -272,6 +273,11 @@ struct TerrainComponent : public Component {
     bool ApplyBrush(const glm::vec3& localPoint, float amount = 1.0f);
     void ResetProcedural();
     void ClearPaint();
+    /// Cover the whole terrain with `layer` (layers above it are cleared).
+    void FillLayer(int layer);
+    void RemoveLayer(int layer);
+    /// Older scenes stored one layer id per cell (0 = base); turn that into weights.
+    void ImportCellLayers(const std::vector<uint8_t>& cells);
     void RebuildMesh(MeshRendererComponent& renderer);
 };
 

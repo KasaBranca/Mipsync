@@ -65,7 +65,7 @@ public:
                                       const std::vector<float>& heights,
                                       const std::vector<glm::vec4>& colors,
                                       bool cpuOnly = false,
-                                      const std::vector<uint8_t>& cellGroups = {});
+                                      const std::vector<uint8_t>& layerWeights = {});
     static Mesh CreateSphere(float radius = 0.5f, int sectors = 16, int stacks = 12);
     static Mesh CreateScreenQuad();
 
