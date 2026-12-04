@@ -489,6 +489,7 @@ void Engine::Update() {
         Input::BeginGameFrame();
         if (cliStep) Input::BeginInjectedPS1Frame();
         // Scripts run before AnimationSystem so Animator.Set* applies same frame.
+        m_PhysicsWorld->BeginFrame(*m_Scene);
         m_MipsRuntime->Update(*m_Scene, gameDt);
         m_Scene->Update(gameDt);
         m_PhysicsWorld->Simulate(*m_Scene, gameDt, 1.0f / 20.0f);

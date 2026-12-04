@@ -4412,6 +4412,23 @@ void FlattenEntityJson(const json& ent, Ps1SceneExportResult& result, uint32_t& 
         }
     }
 
+    // Terrains collide with their grid as edited (the render mesh may be
+    // resampled for texturing), exactly as the editor's physics does.
+    auto useTerrainGridCollision = [&](const json& terrain) {
+        Ps1TerrainMeshData grid;
+        grid.key = "terraindata://collision" + std::to_string(result.terrainMeshes.size());
+        grid.size = std::max(terrain.value("size", 32.0f), 0.01f);
+        grid.subdivisions = std::clamp(terrain.value("subdivisions", 32), 1, 128);
+        const size_t row = static_cast<size_t>(grid.subdivisions + 1);
+        grid.heights.assign(row * row, 0.0f);
+        if (terrain.contains("heights") && terrain["heights"].is_array() &&
+            terrain["heights"].size() == row * row) {
+            for (size_t i = 0; i < row * row; ++i)
+                grid.heights[i] = terrain["heights"][i].is_number() ? terrain["heights"][i].get<float>() : 0.0f;
+        }
+        e.colliderMeshPath = grid.key;
+        result.terrainMeshes.push_back(std::move(grid));
+    };
     if (ent.contains("collider") && ent["collider"].is_object()) {
         const json& col = ent["collider"];
         e.colliderShape = col.value("shape", -1);
@@ -4423,6 +4440,8 @@ void FlattenEntityJson(const json& ent, Ps1SceneExportResult& result, uint32_t& 
         e.colliderCapsuleHeight = col.value("capsuleHeight", 0.0f);
         e.colliderIsTrigger = col.value("isTrigger", false);
         e.colliderConvex = col.value("convex", true);
+        if (e.colliderShape == 3 && !e.colliderConvex && ent.contains("terrain") && ent["terrain"].is_object())
+            useTerrainGridCollision(ent["terrain"]);
     } else if (ent.contains("terrain") &&
                !(ent.contains("terrainCollider") && ent["terrainCollider"].is_object() &&
                  !ent["terrainCollider"].value("enabled", true))) {
@@ -4451,6 +4470,7 @@ void FlattenEntityJson(const json& ent, Ps1SceneExportResult& result, uint32_t& 
         }
         minY -= 0.05f;
         maxY += 0.05f;
+        useTerrainGridCollision(terrain);
         e.colliderShape = 3;
         e.colliderConvex = false;
         e.colliderCenter[0] = 0.0f;
@@ -7133,11 +7153,12 @@ bool EmitMeshDataC(const std::string& projectRoot, Ps1SceneExportResult& data,
             }
 
             if (e.colliderShape == 3 && !e.colliderConvex) {
-                const std::string collisionKey = e.meshPath + "\ncollision";
+                const std::string& colliderSource = e.colliderMeshPath.empty() ? e.meshPath : e.colliderMeshPath;
+                const std::string collisionKey = colliderSource + "\ncollision";
                 auto collisionIt = meshIndex.find(collisionKey);
                 if (collisionIt == meshIndex.end()) {
                     const uint16_t idx = static_cast<uint16_t>(data.meshPaths.size() + 1u);
-                    data.meshPaths.push_back(e.meshPath + "#collision");
+                    data.meshPaths.push_back(colliderSource + "#collision");
                     data.meshViewModelVariants.push_back(false);
                     data.meshOccluderVariants.push_back(false);
                     data.meshSubdivisionLevels.push_back(0);
@@ -7218,6 +7239,35 @@ bool EmitMeshDataC(const std::string& projectRoot, Ps1SceneExportResult& data,
             const auto& verts = loadedMesh.GetVertices();
             const auto& indices = loadedMesh.GetIndices();
             if (verts.empty() || indices.size() < 3) continue;
+
+            if (isCollisionMesh) {
+                // Shared with the editor's play-mode physics.
+                Ps1CollisionMesh collision;
+                if (!BuildPs1CollisionMesh(verts, indices, !isTerrainMesh && !isProModelerMesh, collision)) {
+                    MIPSYNC_WARN("PS1 collision mesh '{}' could not be built; skipped", rel);
+                    continue;
+                }
+                meshScaleQ12[mi] = collision.scaleQ12;
+                meshBoundsCenters[mi] = collision.boundsCenter;
+                meshBoundsRadii[mi] = collision.boundsRadius;
+                meshVertexCounts[mi] = collision.verts.size();
+                meshTriangleCounts[mi] = collision.tris.size();
+                out << "static const SVECTOR k_ps1_mesh_" << mi << "_verts[] = {\n";
+                for (const auto& v : collision.verts)
+                    out << "    { " << v[0] << ", " << v[1] << ", " << v[2] << ", 0 },\n";
+                out << "};\n\nstatic const SVECTOR k_ps1_mesh_" << mi << "_norms[] = {\n";
+                for (const auto& n : collision.normals)
+                    out << "    { " << n[0] << ", " << n[1] << ", " << n[2] << ", 0 },\n";
+                out << "};\n\nstatic const ps1_mesh_tri k_ps1_mesh_" << mi << "_tris[] = {\n";
+                for (size_t ti = 0; ti < collision.tris.size(); ++ti) {
+                    const auto& tri = collision.tris[ti];
+                    const auto& n = collision.triNormals[ti];
+                    out << "    { " << tri[0] << "u, " << tri[1] << "u, " << tri[2] << "u, "
+                        << n[0] << ", " << n[1] << ", " << n[2] << ", 128, 255, 255, 255, 0 },\n";
+                }
+                out << "};\n\n";
+                continue;
+            }
 
             std::vector<Vertex> workVerts = verts;
             std::vector<uint32_t> workIndices = indices;
@@ -7924,6 +7974,93 @@ bool EmitMeshDataC(const std::string& projectRoot, Ps1SceneExportResult& data,
 }
 
 } // namespace
+
+bool BuildPs1CollisionMesh(const std::vector<Vertex>& vertices, const std::vector<uint32_t>& indices,
+                           bool alignBottom, Ps1CollisionMesh& out) {
+    constexpr float kTemplateHalf = 1024.0f;
+    constexpr float kUnitsPerWorld = 64.0f;
+    constexpr float kQ12One = 4096.0f;
+    constexpr size_t kMaxVerts = 1024;
+    constexpr size_t kMaxTris = 768;
+    out = {};
+    if (vertices.empty() || indices.size() < 3)
+        return false;
+    std::vector<Vertex> workVerts = vertices;
+    std::vector<uint32_t> workIndices = indices;
+    if (alignBottom)
+        AlignMeshBottom(workVerts);
+    WeldMeshVerts(workVerts, workIndices, 1e-5f, false, false);
+    NormalizeNormals(workVerts);
+    const float sourceHalf = MeshBBoxHalfExtent(workVerts);
+    if (sourceHalf < 1e-6f)
+        return false;
+    out.scaleQ12 = std::clamp(
+        static_cast<int>(std::lround((sourceHalf * kUnitsPerWorld / kTemplateHalf) * kQ12One)), 1, 32767);
+
+    SimplifiedMesh simp;
+    if (workVerts.size() <= kMaxVerts && workIndices.size() / 3 <= kMaxTris)
+        simp = SimplifiedMesh{ workVerts, workIndices };
+    else
+        simp = SimplifyToBudget(workVerts, workIndices, kMaxVerts, kMaxTris, sourceHalf, false);
+    if (simp.verts.empty() || simp.indices.empty())
+        simp = SpatialDecimateTriangles(workVerts, workIndices, kMaxTris);
+    if (simp.verts.empty() || simp.indices.empty())
+        return false;
+    RefitMeshHalfExtent(simp.verts, sourceHalf);
+    FinalizeExportedMesh(simp);
+    FixTriangleWindingForPs1(simp.verts, simp.indices);
+    if (simp.verts.empty() || simp.indices.empty())
+        return false;
+
+    const float toTemplate = kTemplateHalf / std::max(MeshBBoxHalfExtent(simp.verts), 1e-6f);
+    const size_t vcount = std::min(simp.verts.size(), kMaxVerts);
+    const size_t tcount = std::min(simp.indices.size() / 3, kMaxTris);
+    glm::vec3 lo = simp.verts[0].position * toTemplate, hi = lo;
+    for (size_t vi = 0; vi < vcount; ++vi) {
+        const glm::vec3 p = simp.verts[vi].position * toTemplate;
+        lo = glm::min(lo, p);
+        hi = glm::max(hi, p);
+        out.verts.push_back({ ClampI16(static_cast<int>(std::round(p.x))),
+                              ClampI16(static_cast<int>(std::round(p.y))),
+                              ClampI16(static_cast<int>(std::round(p.z))) });
+        glm::vec3 n = simp.verts[vi].normal;
+        const float len = glm::length(n);
+        n = len > 1e-6f ? n / len : glm::vec3(0.0f, 1.0f, 0.0f);
+        out.normals.push_back({ float_to_norm12_4(n.x), float_to_norm12_4(n.y), float_to_norm12_4(n.z) });
+    }
+    const glm::vec3 center = (lo + hi) * 0.5f;
+    for (int axis = 0; axis < 3; ++axis)
+        out.boundsCenter[static_cast<size_t>(axis)] = ClampI16(static_cast<int>(std::lround(center[axis])));
+    out.boundsRadius = static_cast<uint16_t>(std::clamp(
+        static_cast<int>(std::ceil(glm::length((hi - lo) * 0.5f))), 1, 32767));
+    for (size_t ti = 0; ti < tcount; ++ti) {
+        const uint32_t i0 = simp.indices[ti * 3 + 0];
+        const uint32_t i1 = simp.indices[ti * 3 + 1];
+        const uint32_t i2 = simp.indices[ti * 3 + 2];
+        if (i0 >= vcount || i1 >= vcount || i2 >= vcount)
+            continue;
+        glm::vec3 n;
+        ComputeTriNormal(simp.verts[i0].position * toTemplate, simp.verts[i1].position * toTemplate,
+                         simp.verts[i2].position * toTemplate, n);
+        out.tris.push_back({ static_cast<uint16_t>(i0), static_cast<uint16_t>(i1), static_cast<uint16_t>(i2) });
+        out.triNormals.push_back({ float_to_norm12_4(n.x), float_to_norm12_4(n.y), float_to_norm12_4(n.z) });
+    }
+    return !out.tris.empty();
+}
+
+Ps1EntityWorldTransform Ps1WorldTransformFromLocals(const std::vector<std::array<glm::vec3, 3>>& rootToLeafLocals) {
+    glm::mat4 matrix(1.0f);
+    for (const auto& local : rootToLeafLocals) {
+        Ps1ResolvedTransform transform;
+        transform.position = local[0];
+        transform.rotation = local[1];
+        transform.scale = local[2];
+        matrix = matrix * Ps1TransformMatrix(transform);
+    }
+    const Ps1ResolvedTransform world = DecomposePs1Transform(matrix);
+    return { world.position, world.rotation, world.scale };
+}
+
 
 std::shared_ptr<Mesh> BuildPs1PreviewMesh(const Mesh& sourceMesh, bool preserveUvSeams) {
     return BuildPs1PreviewMeshInternal(sourceMesh, preserveUvSeams);

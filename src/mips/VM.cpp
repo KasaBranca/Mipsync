@@ -1363,9 +1363,11 @@ bool VM::Execute(ScriptInstance& instance, const CompiledMethod& method,
                 const glm::vec3 lookTarget = targetPosition + glm::vec3(0.0f, lookHeight, 0.0f);
                 const glm::vec3 followPosition = glm::mix(
                     cameraTransform->position, desiredPosition, blend);
-                cameraTransform->position = ConstrainFollowCamera(
-                    *m_Scene, *m_Instance->entity, *cameraEntity,
-                    lookTarget, followPosition);
+                cameraTransform->position = m_PhysicsWorld && m_PhysicsWorld->IsActive()
+                    ? m_PhysicsWorld->CameraSweep(*m_Scene, *m_Instance->entity, *cameraEntity,
+                                                  lookTarget, followPosition, 1.0f / 6.0f)
+                    : ConstrainFollowCamera(*m_Scene, *m_Instance->entity, *cameraEntity,
+                                            lookTarget, followPosition);
 
                 const glm::vec3 direction = lookTarget - cameraTransform->position;
                 const float horizontal = std::sqrt(direction.x * direction.x +
@@ -1384,8 +1386,8 @@ bool VM::Execute(ScriptInstance& instance, const CompiledMethod& method,
             }
             case HostFunc::Physics_IsGrounded: {
                 double grounded = 0.0;
-                if (m_Instance && m_Instance->entity && m_PhysicsWorld)
-                    grounded = m_PhysicsWorld->IsCharacterGrounded(*m_Instance->entity) ? 1.0 : 0.0;
+                if (m_Scene && m_Instance && m_Instance->entity && m_PhysicsWorld && m_PhysicsWorld->IsActive())
+                    grounded = m_PhysicsWorld->IsGrounded(*m_Scene, *m_Instance->entity) ? 1.0 : 0.0;
                 pushNumber(grounded);
                 break;
             }
@@ -1393,19 +1395,22 @@ bool VM::Execute(ScriptInstance& instance, const CompiledMethod& method,
                 const float distance = argc >= 1
                     ? std::max(0.0f, static_cast<float>(NumberValue(args[0]))) : 0.0f;
                 bool grounded = false;
-                if (m_Instance && m_Instance->entity) {
-                    if (m_PhysicsWorld && distance <= 0.01f)
-                        grounded = m_PhysicsWorld->IsCharacterGrounded(*m_Instance->entity);
-                    if (!grounded && m_Scene)
-                        grounded = IsGroundedWithinDistance(
-                            *m_Scene, *m_Instance->entity, distance);
+                if (m_Scene && m_Instance && m_Instance->entity) {
+                    if (m_PhysicsWorld && m_PhysicsWorld->IsActive())
+                        grounded = m_PhysicsWorld->IsGroundedWithin(*m_Scene, *m_Instance->entity, distance);
+                    else
+                        grounded = IsGroundedWithinDistance(*m_Scene, *m_Instance->entity, distance);
                 }
                 pushNumber(grounded ? 1.0 : 0.0);
                 break;
             }
             case HostFunc::Physics_UseCharacterController: {
-                if (m_Instance && m_Instance->entity)
+                if (m_Instance && m_Instance->entity) {
+                    const bool hadCollider = m_Instance->entity->GetComponent<ColliderComponent>() != nullptr;
                     ColliderUtils::EnsureFirstPersonPhysics(*m_Instance->entity);
+                    if (!hadCollider && m_Scene && m_PhysicsWorld && m_PhysicsWorld->IsActive())
+                        m_PhysicsWorld->RefreshBodies(*m_Scene);
+                }
                 pushNumber(0.0);
                 break;
             }
@@ -1429,16 +1434,19 @@ bool VM::Execute(ScriptInstance& instance, const CompiledMethod& method,
                         static_cast<float>(NumberValue(args[1])),
                         static_cast<float>(NumberValue(args[2])),
                     };
-                    const glm::vec3 worldPosition =
-                        m_Scene->GetWorldPosition(*m_Instance->entity);
-                    m_Scene->SetWorldPosition(
-                        *m_Instance->entity, worldPosition + velocity * m_DeltaTime);
+                    if (!m_PhysicsWorld || !m_PhysicsWorld->MoveKinematic(
+                            *m_Scene, *m_Instance->entity, velocity, m_DeltaTime)) {
+                        const glm::vec3 worldPosition =
+                            m_Scene->GetWorldPosition(*m_Instance->entity);
+                        m_Scene->SetWorldPosition(
+                            *m_Instance->entity, worldPosition + velocity * m_DeltaTime);
+                    }
                 }
                 pushNumber(0.0);
                 break;
             }
             case HostFunc::Physics_Move: {
-                // (vx, vy, vz) — desired linear velocity in m/s. Consumed by the next physics step.
+                // (vx, vy, vz) — linear velocity in m/s, moved now by the PS1 physics.
                 double vx = 0, vy = 0, vz = 0;
                 if (argc >= 1) vx = NumberValue(args[0]);
                 if (argc >= 2) vy = NumberValue(args[1]);
@@ -1448,9 +1456,9 @@ bool VM::Execute(ScriptInstance& instance, const CompiledMethod& method,
                         static_cast<float>(vx),
                         static_cast<float>(vy),
                         static_cast<float>(vz));
-                    const bool movedByCharacter = m_PhysicsWorld && m_PhysicsWorld->IsActive() &&
-                        m_PhysicsWorld->SetCharacterVelocity(*m_Instance->entity, velocity);
-                    if (!movedByCharacter && m_Scene) {
+                    const bool moved = m_Scene && m_PhysicsWorld &&
+                        m_PhysicsWorld->Move(*m_Scene, *m_Instance->entity, velocity, m_DeltaTime);
+                    if (!moved && m_Scene) {
                         MoveEntityWithSimpleCollision(
                             *m_Scene, *m_Instance->entity, velocity, m_DeltaTime);
                     }
@@ -1468,7 +1476,13 @@ bool VM::Execute(ScriptInstance& instance, const CompiledMethod& method,
                 if (argc >= 6) dz = NumberValue(args[5]);
                 if (argc >= 7) maxDist = NumberValue(args[6]);
                 double hitId = 0.0;
-                if (m_Scene) {
+                if (m_Scene && m_PhysicsWorld && m_PhysicsWorld->IsActive()) {
+                    hitId = static_cast<double>(m_PhysicsWorld->Raycast(
+                        *m_Scene,
+                        glm::vec3(static_cast<float>(ox), static_cast<float>(oy), static_cast<float>(oz)),
+                        glm::vec3(static_cast<float>(dx), static_cast<float>(dy), static_cast<float>(dz)),
+                        static_cast<float>(maxDist)));
+                } else if (m_Scene) {
                     const RaycastHit hit = RaycastWorld(
                         *m_Scene,
                         glm::vec3(static_cast<float>(ox), static_cast<float>(oy), static_cast<float>(oz)),

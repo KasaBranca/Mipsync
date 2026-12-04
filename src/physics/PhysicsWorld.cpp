@@ -1,819 +1,570 @@
-#include "../core/PreparationCancellation.h"
 #include "PhysicsWorld.h"
-#include "ColliderUtils.h"
 #include "../core/Log.h"
+#include "../mips/PS1Export.h"
+#include "../mips/PS1SceneExport.h"
+#include "../renderer/Mesh.h"
 #include "../scene/Scene.h"
-#include <cmath>
-
-#include <Jolt/Jolt.h>
-#include <Jolt/RegisterTypes.h>
-#include <Jolt/Core/Factory.h>
-#include <Jolt/Core/TempAllocator.h>
-#include <Jolt/Core/JobSystemSingleThreaded.h>
-#include <Jolt/Physics/PhysicsSystem.h>
-#include <Jolt/Physics/Body/BodyCreationSettings.h>
-#include <Jolt/Physics/Body/BodyFilter.h>
-#include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
-#include <Jolt/Physics/Collision/BroadPhase/BroadPhaseLayerInterfaceTable.h>
-#include <Jolt/Physics/Collision/ObjectLayerPairFilterTable.h>
-#include <Jolt/Physics/Collision/BroadPhase/ObjectVsBroadPhaseLayerFilterTable.h>
-#include <Jolt/Physics/Character/CharacterVirtual.h>
-#include <Jolt/Physics/Collision/ContactListener.h>
-
-#include <glm/gtc/quaternion.hpp>
-#define GLM_ENABLE_EXPERIMENTAL
-#include <glm/gtx/matrix_decompose.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstring>
+#include <deque>
+#include <limits>
 #include <unordered_map>
-#include <unordered_set>
+#include <vector>
+
+// The PS1 runtime's physics, compiled for the host (see src/CMakeLists.txt).
+#ifndef MIPSYNC_HOST_PHYSICS
+#define MIPSYNC_HOST_PHYSICS 1
+#endif
+extern "C" {
+#include "../../templates/ps1/starter/runtime/physics.h"
+#include "../../templates/ps1/starter/runtime/scene.h"
+}
 
 namespace MipsyncEngine {
 
-// ─────────────────────────────────────────────────
-// Object / broadphase layers
-// ─────────────────────────────────────────────────
 namespace {
 
-namespace Layers {
-    static constexpr JPH::ObjectLayer kNonMoving = 0;
-    static constexpr JPH::ObjectLayer kMoving    = 1;
-    static constexpr JPH::ObjectLayer kNumLayers = 2;
+/// The physics scene physics.c reads through the ps1_scene_* accessors below:
+/// one entry per scene entity, in scene order, like the PS1's flattened scene.
+struct HostPs1Scene {
+    std::vector<ps1_entity> source;   ///< as the scene was when play began
+    std::vector<ps1_entity> runtime;  ///< mutable copies (PS1 runtime entities)
+    std::vector<uint8_t> isRuntime;
+    std::vector<uint8_t> dead;
+    std::vector<ps1_mesh> meshes;
+    std::deque<std::vector<SVECTOR>> vertexStore;
+    std::deque<std::vector<ps1_mesh_tri>> triangleStore;
+    unsigned int revision = 1;
+};
+
+HostPs1Scene g_host;
+
+fix16_t Fix(float value) { return static_cast<fix16_t>(Mips::ToFixed16(value)); }
+float Unfix(fix16_t value) { return static_cast<float>(static_cast<double>(value) / 65536.0); }
+
+} // namespace
+
+} // namespace MipsyncEngine
+
+using MipsyncEngine::g_host;
+
+extern "C" {
+
+unsigned int ps1_scene_runtime_revision(void) { return g_host.revision; }
+
+int ps1_scene_destroy_pending(unsigned int index) {
+    return index >= g_host.source.size() || g_host.dead[index] != 0;
 }
 
-glm::quat SanitizeQuat(glm::quat q) {
-    if (!std::isfinite(q.x) || !std::isfinite(q.y) || !std::isfinite(q.z) || !std::isfinite(q.w))
-        return glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
-    const float len = glm::length(q);
-    if (len < 1e-6f)
-        return glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
-    return q / len;
+const ps1_entity* ps1_scene_entity(unsigned int index) {
+    if (index >= g_host.source.size() || g_host.dead[index])
+        return nullptr;
+    return g_host.isRuntime[index] ? &g_host.runtime[index] : &g_host.source[index];
 }
 
-// ─────────────────────────────────────────────────
-// glm <-> Jolt converters
-// ─────────────────────────────────────────────────
-JPH::RVec3 ToJoltPos(const glm::vec3& p)            { return JPH::RVec3(p.x, p.y, p.z); }
-JPH::Vec3  ToJoltVec(const glm::vec3& v)            { return JPH::Vec3(v.x, v.y, v.z); }
-JPH::Quat  ToJoltQuat(const glm::quat& q) {
-    const glm::quat n = SanitizeQuat(q);
-    return JPH::Quat(n.x, n.y, n.z, n.w);
-}
-glm::vec3  ToGlmPos(const JPH::RVec3& p)            { return { (float)p.GetX(), (float)p.GetY(), (float)p.GetZ() }; }
-glm::vec3  ToGlmVec(const JPH::Vec3& v)             { return { v.GetX(), v.GetY(), v.GetZ() }; }
-glm::vec3  ToGlmEuler(const JPH::Quat& q) {
-    const glm::quat gq(q.GetW(), q.GetX(), q.GetY(), q.GetZ());
-    return glm::degrees(glm::eulerAngles(gq));
+ps1_entity* ps1_scene_mutable_entity(unsigned int index) {
+    if (index >= g_host.source.size() || g_host.dead[index])
+        return nullptr;
+    if (!g_host.isRuntime[index]) {
+        g_host.isRuntime[index] = 1;
+        g_host.runtime[index] = g_host.source[index];
+        ++g_host.revision;
+    }
+    return &g_host.runtime[index];
 }
 
-JPH::EMotionType ToJoltMotion(RigidbodyType t) {
-    switch (t) {
-        case RigidbodyType::Static:    return JPH::EMotionType::Static;
-        case RigidbodyType::Kinematic: return JPH::EMotionType::Kinematic;
-        default:                       return JPH::EMotionType::Dynamic;
+const ps1_entity* ps1_scene_source_entity(unsigned int index) {
+    return index < g_host.source.size() ? &g_host.source[index] : nullptr;
+}
+
+unsigned int ps1_scene_entity_count(void) { return static_cast<unsigned int>(g_host.source.size()); }
+
+const ps1_mesh* ps1_scene_meshes(void) { return g_host.meshes.empty() ? nullptr : g_host.meshes.data(); }
+
+unsigned int ps1_scene_mesh_count(void) { return static_cast<unsigned int>(g_host.meshes.size()); }
+
+} // extern "C"
+
+namespace MipsyncEngine {
+
+struct PhysicsWorld::Impl {
+    bool active = false;
+    PhysicsContactCallback contactCallback;
+
+    /// Scene entity ID -> table index.
+    std::unordered_map<uint32_t, unsigned int> indexOf;
+    std::vector<uint32_t> entityIds;
+    /// Local transforms the table was last built from, to notice script and
+    /// gizmo edits without re-quantizing positions physics itself wrote.
+    std::vector<std::array<glm::vec3, 3>> syncedLocals;
+    /// Contact state per (script entity, other entity).
+    std::unordered_map<uint64_t, bool> touching;
+
+    void Clear() {
+        g_host = HostPs1Scene{};
+        indexOf.clear();
+        entityIds.clear();
+        syncedLocals.clear();
+        touching.clear();
+    }
+};
+
+namespace {
+
+std::array<glm::vec3, 3> LocalOf(const Entity& entity) {
+    if (const auto* transform = const_cast<Entity&>(entity).GetComponent<TransformComponent>())
+        return { transform->position, transform->rotation, transform->scale };
+    return { glm::vec3(0.0f), glm::vec3(0.0f), glm::vec3(1.0f) };
+}
+
+/// World transform as the PS1 export composes it.
+Mips::Ps1EntityWorldTransform WorldOf(const Scene& scene, const Entity& entity) {
+    std::vector<std::array<glm::vec3, 3>> chain;
+    const Entity* cursor = &entity;
+    for (int depth = 0; cursor && depth < 128; ++depth) {
+        chain.push_back(LocalOf(*cursor));
+        cursor = cursor->GetParentID() != 0 ? scene.FindEntity(cursor->GetParentID()) : nullptr;
+    }
+    std::reverse(chain.begin(), chain.end());
+    return Mips::Ps1WorldTransformFromLocals(chain);
+}
+
+void WriteTransform(ps1_entity& e, const Mips::Ps1EntityWorldTransform& world) {
+    for (int axis = 0; axis < 3; ++axis) {
+        e.position[axis] = Fix(world.position[axis]);
+        e.rotation[axis] = Fix(world.rotation[axis]);
+        e.scale[axis] = Fix(world.scale[axis]);
     }
 }
 
-JPH::ObjectLayer ToObjectLayer(RigidbodyType t) {
-    return t == RigidbodyType::Static ? Layers::kNonMoving : Layers::kMoving;
-}
-
-RigidbodyType ResolveBodyType(const Entity& entity) {
-    if (auto* rb = const_cast<Entity&>(entity).GetComponent<RigidbodyComponent>()) {
-        if (rb->enabled) return rb->bodyType;
+uint16_t AddMesh(const Mips::Ps1CollisionMesh& mesh) {
+    std::vector<SVECTOR>& verts = g_host.vertexStore.emplace_back();
+    std::vector<ps1_mesh_tri>& tris = g_host.triangleStore.emplace_back();
+    for (const auto& v : mesh.verts)
+        verts.push_back(SVECTOR{ v[0], v[1], v[2], 0 });
+    for (size_t i = 0; i < mesh.tris.size(); ++i) {
+        ps1_mesh_tri tri{};
+        tri.i0 = mesh.tris[i][0];
+        tri.i1 = mesh.tris[i][1];
+        tri.i2 = mesh.tris[i][2];
+        tri.nx = mesh.triNormals[i][0];
+        tri.ny = mesh.triNormals[i][1];
+        tri.nz = mesh.triNormals[i][2];
+        tri.shade = 128;
+        tri.color_r = tri.color_g = tri.color_b = 255;
+        tris.push_back(tri);
     }
-    return RigidbodyType::Static;
+    ps1_mesh m{};
+    m.verts = verts.data();
+    m.vert_count = static_cast<uint16_t>(verts.size());
+    m.tris = tris.empty() ? nullptr : tris.data();
+    m.tri_count = static_cast<uint16_t>(tris.size());
+    m.scale_q12 = static_cast<int16_t>(mesh.scaleQ12);
+    m.bounds_center_x = mesh.boundsCenter[0];
+    m.bounds_center_y = mesh.boundsCenter[1];
+    m.bounds_center_z = mesh.boundsCenter[2];
+    m.bounds_radius = mesh.boundsRadius;
+    g_host.meshes.push_back(m);
+    return static_cast<uint16_t>(g_host.meshes.size()); // 1-based, like collider_mesh_index
 }
 
-const Mesh* ResolveMeshForCollider(const Entity& entity, const ColliderComponent& col) {
-    if (col.shape != ColliderShape::Mesh) return nullptr;
-    if (auto* mr = const_cast<Entity&>(entity).GetComponent<MeshRendererComponent>())
-        return mr->mesh.get();
-    return nullptr;
-}
-
-const char* EntityDebugName(Entity& entity) {
-    if (auto* tag = entity.GetComponent<TagComponent>())
-        return tag->tag.c_str();
-    return "Entity";
-}
-
-// Yaw-only orientation (pitch is for the camera, not the body).
-glm::quat WorldYawRotation(Scene& scene, Entity& entity, const RigidbodyComponent* rb) {
-    if (auto* tr = entity.GetComponent<TransformComponent>()) {
-        const glm::quat rot = glm::quat(glm::vec3(
-            glm::radians(tr->rotation.x),
-            glm::radians(tr->rotation.y),
-            glm::radians(tr->rotation.z)));
-        return ColliderUtils::PhysicsWorldRotation(rb, SanitizeQuat(rot));
+/// Render-mesh bounds for raycasts: the eight corners of the mesh's box, in
+/// the export's normalized vertex space.
+uint16_t AddBoundsMesh(const Mesh& source, bool alignBottom) {
+    const auto& vertices = source.GetVertices();
+    if (vertices.empty())
+        return 0;
+    glm::vec3 lo = vertices[0].position, hi = lo;
+    for (const Vertex& v : vertices) {
+        lo = glm::min(lo, v.position);
+        hi = glm::max(hi, v.position);
     }
-    return glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+    if (alignBottom) {
+        hi.y -= lo.y;
+        lo.y = 0.0f;
+    }
+    const float half = 0.5f * std::max({ hi.x - lo.x, hi.y - lo.y, hi.z - lo.z });
+    if (half < 1e-6f)
+        return 0;
+    Mips::Ps1CollisionMesh box;
+    box.scaleQ12 = std::clamp(static_cast<int>(std::lround(half * 64.0f / 1024.0f * 4096.0f)), 1, 32767);
+    const float toTemplate = 1024.0f / half;
+    auto q = [](float v) { return static_cast<int16_t>(std::clamp(std::lround(v), -32768L, 32767L)); };
+    for (int corner = 0; corner < 8; ++corner) {
+        const glm::vec3 p((corner & 1) ? hi.x : lo.x, (corner & 2) ? hi.y : lo.y, (corner & 4) ? hi.z : lo.z);
+        box.verts.push_back({ q(p.x * toTemplate), q(p.y * toTemplate), q(p.z * toTemplate) });
+    }
+    return AddMesh(box);
 }
 
-#ifdef JPH_ENABLE_ASSERTS
-bool JoltAssertCallback(const char* expression, const char* message,
-                        const char* file, JPH::uint line) {
-    MIPSYNC_ERROR("[Jolt] Assert {}:{} ({}): {}", file, line, expression,
-                   message ? message : "");
+std::vector<Vertex> TerrainGridVertices(const TerrainComponent& terrain, std::vector<uint32_t>& indices) {
+    const Mesh grid = Mesh::CreateTerrainFromData(terrain.size, terrain.subdivisions, terrain.heights, {}, true);
+    indices = grid.GetIndices();
+    return grid.GetVertices();
+}
+
+bool ActiveInHierarchy(const Scene& scene, const Entity& entity) {
+    const Entity* cursor = &entity;
+    for (int depth = 0; cursor && depth < 128; ++depth) {
+        if (!cursor->IsActive())
+            return false;
+        cursor = cursor->GetParentID() != 0 ? scene.FindEntity(cursor->GetParentID()) : nullptr;
+    }
     return true;
 }
-#endif
 
-class MipsContactListener;
-class MipsCharacterContactListener;
-
-} // namespace
-
-// ─────────────────────────────────────────────────
-// Impl
-// ─────────────────────────────────────────────────
-struct PhysicsWorld::Impl {
-    struct StoredContact {
-        uint32_t id1 = 0;
-        uint32_t id2 = 0;
-        bool trigger = false;
-    };
-
-    bool initialized = false;
-    bool active = false;
-
-    PhysicsContactCallback contactCallback;
-    std::unordered_set<uint64_t> activeEntityContactPairs;
-    std::unordered_map<JPH::SubShapeIDPair, StoredContact, std::hash<JPH::SubShapeIDPair>>
-        subShapeContacts;
-    std::unordered_map<const JPH::CharacterVirtual*, uint32_t> characterEntityIds;
-    std::unique_ptr<MipsContactListener> contactListener;
-    std::unique_ptr<MipsCharacterContactListener> characterContactListener;
-
-    std::unique_ptr<JPH::PhysicsSystem> physicsSystem;
-    std::unique_ptr<JPH::TempAllocator> tempAllocator;
-    std::unique_ptr<JPH::JobSystem> jobSystem;
-    std::unique_ptr<JPH::BroadPhaseLayerInterface> broadPhaseInterface;
-    std::unique_ptr<JPH::ObjectVsBroadPhaseLayerFilter> objectVsBroadPhaseFilter;
-    std::unique_ptr<JPH::ObjectLayerPairFilter> objectLayerPairFilter;
-
-    JPH::BodyInterface* bodyInterface = nullptr;
-    std::unordered_map<uint32_t, JPH::BodyID> entityToBody;
-    std::unordered_map<uint32_t, JPH::Ref<JPH::CharacterVirtual>> entityToCharacter;
-    std::unordered_map<uint32_t, JPH::Vec3> characterDesiredVelocity;
-
-    JPH::Vec3 gravity = JPH::Vec3(0.0f, -9.81f, 0.0f);
-
-    JPH::Ref<JPH::CharacterVirtual> FindCharacter(uint32_t id) {
-        auto it = entityToCharacter.find(id);
-        return it == entityToCharacter.end() ? nullptr : it->second;
+/// One entity in PS1 form, mirroring the export (FlattenEntityJson).
+ps1_entity BuildEntity(Scene& scene, Entity& entity, const std::unordered_map<uint32_t, unsigned int>& indexOf) {
+    ps1_entity e;
+    std::memset(&e, 0, sizeof(e));
+    e.id = entity.GetID();
+    e.parent_entity_index = -1;
+    if (entity.GetParentID() != 0) {
+        const auto it = indexOf.find(entity.GetParentID());
+        if (it != indexOf.end())
+            e.parent_entity_index = static_cast<int16_t>(it->second);
     }
-};
+    WriteTransform(e, WorldOf(scene, entity));
+    e.rigid_root_entity_index = -1;
+    e.collider_shape = -1;
+    e.inactive = ActiveInHierarchy(scene, entity) ? 0 : 1;
+    e.source_entity_id = entity.GetID();
+    if (auto* camera = entity.GetComponent<CameraComponent>())
+        e.has_camera = camera->enabled ? 1 : 0;
 
-namespace {
-
-uint64_t ContactPairKey(uint32_t a, uint32_t b) {
-    if (a > b)
-        std::swap(a, b);
-    return (static_cast<uint64_t>(a) << 32) | static_cast<uint64_t>(b);
-}
-
-void EmitContact(PhysicsWorld::Impl* impl, uint32_t selfEntityId, uint32_t otherEntityId,
-                 bool isTrigger, bool isEnter) {
-    if (!impl || !impl->contactCallback || selfEntityId == 0 || otherEntityId == 0 ||
-        selfEntityId == otherEntityId)
-        return;
-    impl->contactCallback(selfEntityId, otherEntityId, isTrigger, isEnter);
-}
-
-class MipsContactListener final : public JPH::ContactListener {
-public:
-    PhysicsWorld::Impl* impl = nullptr;
-
-    JPH::ValidateResult OnContactValidate(const JPH::Body& /*inBody1*/, const JPH::Body& /*inBody2*/,
-                                          JPH::RVec3Arg /*inBaseOffset*/,
-                                          const JPH::CollideShapeResult& /*inCollisionResult*/) override {
-        return JPH::ValidateResult::AcceptAllContactsForThisBodyPair;
-    }
-
-    void OnContactAdded(const JPH::Body& inBody1, const JPH::Body& inBody2,
-                        const JPH::ContactManifold& inManifold,
-                        JPH::ContactSettings& /*ioSettings*/) override {
-        if (!impl)
-            return;
-        const uint32_t id1 = static_cast<uint32_t>(inBody1.GetUserData());
-        const uint32_t id2 = static_cast<uint32_t>(inBody2.GetUserData());
-        if (!id1 || !id2)
-            return;
-
-        const JPH::SubShapeIDPair pair(inBody1.GetID(), inManifold.mSubShapeID1, inBody2.GetID(),
-                                       inManifold.mSubShapeID2);
-        if (impl->subShapeContacts.contains(pair))
-            return;
-
-        const bool trigger = inBody1.IsSensor() || inBody2.IsSensor();
-        impl->subShapeContacts.emplace(pair, PhysicsWorld::Impl::StoredContact{ id1, id2, trigger });
-
-        const uint64_t entityKey = ContactPairKey(id1, id2);
-        if (impl->activeEntityContactPairs.insert(entityKey).second) {
-            EmitContact(impl, id1, id2, trigger, true);
-            EmitContact(impl, id2, id1, trigger, true);
+    auto* renderer = entity.GetComponent<MeshRendererComponent>();
+    if (renderer && renderer->enabled && renderer->mesh) {
+        e.mesh_enabled = 1;
+        e.mesh_size = Fix(renderer->meshSize);
+        if (renderer->meshPrimitive == "Cube") {
+            e.mesh = PS1_MESH_CUBE;
+        } else if (renderer->meshPrimitive == "Plane") {
+            e.mesh = PS1_MESH_PLANE;
+        } else if (const uint16_t bounds = AddBoundsMesh(*renderer->mesh, renderer->meshPrimitive == "File")) {
+            e.mesh = PS1_MESH_CUSTOM;
+            e.mesh_index = static_cast<uint16_t>(bounds - 1u);
         }
     }
 
-    void OnContactPersisted(const JPH::Body& /*inBody1*/, const JPH::Body& /*inBody2*/,
-                            const JPH::ContactManifold& /*inManifold*/,
-                            JPH::ContactSettings& /*ioSettings*/) override {}
+    auto* collider = entity.GetComponent<ColliderComponent>();
+    auto* terrain = entity.GetComponent<TerrainComponent>();
+    auto* terrainCollider = entity.GetComponent<TerrainColliderComponent>();
+    std::vector<Vertex> collisionVertices;
+    std::vector<uint32_t> collisionIndices;
+    bool alignBottom = false;
+    if (collider && collider->enabled) {
+        e.collider_shape = static_cast<int16_t>(collider->shape);
+        for (int axis = 0; axis < 3; ++axis) {
+            e.collider_center[axis] = Fix(collider->center[axis]);
+            e.collider_half_extents[axis] = Fix(collider->halfExtents[axis]);
+        }
+        e.collider_radius = Fix(collider->radius);
+        e.collider_capsule_height = Fix(collider->capsuleHeight);
+        e.collider_is_trigger = collider->isTrigger ? 1 : 0;
+        e.collider_convex = collider->convex ? 1 : 0;
+        if (collider->shape == ColliderShape::Mesh && !collider->convex && renderer && renderer->mesh) {
+            collisionVertices = renderer->mesh->GetVertices();
+            collisionIndices = renderer->mesh->GetIndices();
+            alignBottom = renderer->meshPrimitive == "File";
+        }
+    } else if (terrain && terrainCollider && terrainCollider->enabled) {
+        // As exported: the terrain grid as a concave mesh, boxed by its extent.
+        float minY = 0.0f, maxY = 0.0f;
+        for (size_t i = 0; i < terrain->heights.size(); ++i) {
+            minY = i ? std::min(minY, terrain->heights[i]) : terrain->heights[i];
+            maxY = i ? std::max(maxY, terrain->heights[i]) : terrain->heights[i];
+        }
+        minY -= 0.05f;
+        maxY += 0.05f;
+        const float half = std::max(terrain->size, 0.01f) * 0.5f;
+        e.collider_shape = 3;
+        e.collider_convex = 0;
+        e.collider_center[1] = Fix((minY + maxY) * 0.5f);
+        e.collider_half_extents[0] = Fix(half);
+        e.collider_half_extents[1] = Fix((maxY - minY) * 0.5f);
+        e.collider_half_extents[2] = Fix(half);
+        collisionVertices = TerrainGridVertices(*terrain, collisionIndices);
+    }
+    if (!collisionVertices.empty()) {
+        Mips::Ps1CollisionMesh mesh;
+        if (Mips::BuildPs1CollisionMesh(collisionVertices, collisionIndices, alignBottom, mesh))
+            e.collider_mesh_index = AddMesh(mesh);
+    }
+    return e;
+}
 
-    void OnContactRemoved(const JPH::SubShapeIDPair& inSubShapePair) override {
-        if (!impl)
-            return;
-        const auto it = impl->subShapeContacts.find(inSubShapePair);
-        if (it == impl->subShapeContacts.end())
-            return;
+/// Entities the PS1 runtime keeps a mutable copy of from the start.
+bool StartsAsRuntime(Entity& entity) {
+    if (entity.GetParentID() != 0 || entity.GetComponent<CameraComponent>() ||
+        entity.GetComponent<AnimatorComponent>())
+        return true;
+    if (auto* script = entity.GetComponent<MipsScriptComponent>())
+        return script->enabled;
+    return false;
+}
 
-        const PhysicsWorld::Impl::StoredContact stored = it->second;
-        impl->subShapeContacts.erase(it);
+/// Pick up transforms scripts, animation or gizmos changed since the table
+/// was last written. Moved static entities become runtime entities, as on the
+/// PS1 when a script takes a mutable reference.
+void SyncTransforms(Scene& scene, PhysicsWorld::Impl& impl) {
+    bool anyChanged = false;
+    auto& entities = scene.GetEntities();
+    std::vector<uint8_t> changed(g_host.source.size(), 0);
+    for (const auto& entityPtr : entities) {
+        const auto it = impl.indexOf.find(entityPtr->GetID());
+        if (it == impl.indexOf.end())
+            continue;
+        if (LocalOf(*entityPtr) != impl.syncedLocals[it->second]) {
+            changed[it->second] = 1;
+            anyChanged = true;
+        }
+    }
+    if (!anyChanged)
+        return;
+    // A moved parent moves its descendants: recompute every changed chain.
+    for (const auto& entityPtr : entities) {
+        const auto it = impl.indexOf.find(entityPtr->GetID());
+        if (it == impl.indexOf.end())
+            continue;
+        bool affected = false;
+        const Entity* cursor = entityPtr.get();
+        for (int depth = 0; cursor && depth < 128 && !affected; ++depth) {
+            const auto c = impl.indexOf.find(cursor->GetID());
+            affected = c != impl.indexOf.end() && changed[c->second];
+            cursor = cursor->GetParentID() != 0 ? scene.FindEntity(cursor->GetParentID()) : nullptr;
+        }
+        if (!affected)
+            continue;
+        ps1_entity* e = ps1_scene_mutable_entity(it->second);
+        if (!e)
+            continue;
+        WriteTransform(*e, WorldOf(scene, *entityPtr));
+        impl.syncedLocals[it->second] = LocalOf(*entityPtr);
+    }
+}
 
-        bool anyLeft = false;
-        for (const auto& [pair, contact] : impl->subShapeContacts) {
-            if (contact.id1 == stored.id1 && contact.id2 == stored.id2) {
-                anyLeft = true;
-                break;
+/// Write a position physics moved back to the scene.
+void WriteBack(Scene& scene, PhysicsWorld::Impl& impl, Entity& entity, unsigned int index) {
+    const ps1_entity* e = ps1_scene_entity(index);
+    if (!e)
+        return;
+    scene.SetWorldPosition(entity, glm::vec3(Unfix(e->position[0]), Unfix(e->position[1]), Unfix(e->position[2])));
+    impl.syncedLocals[index] = LocalOf(entity);
+    // Children follow on the PS1 through ps1_scene_resolve_hierarchy; here
+    // their world transforms are recomputed from the moved parent.
+    for (const auto& childPtr : scene.GetEntities()) {
+        if (childPtr->GetParentID() != entity.GetID())
+            continue;
+        const auto child = impl.indexOf.find(childPtr->GetID());
+        if (child == impl.indexOf.end())
+            continue;
+        if (ps1_entity* c = ps1_scene_mutable_entity(child->second))
+            WriteTransform(*c, WorldOf(scene, *childPtr));
+    }
+}
+
+} // namespace
+
+PhysicsWorld::PhysicsWorld() : m_Impl(std::make_unique<Impl>()) {}
+PhysicsWorld::~PhysicsWorld() {
+    if (m_Impl->active)
+        m_Impl->Clear();
+}
+
+void PhysicsWorld::BeginPlay(Scene& scene) {
+    m_Impl->active = true;
+    RefreshBodies(scene);
+    size_t colliders = 0;
+    for (const ps1_entity& e : g_host.source)
+        colliders += e.collider_shape >= 0 ? 1u : 0u;
+    MIPSYNC_INFO("Physics play (PS1 physics): {} entities, {} colliders, {} meshes",
+                 g_host.source.size(), colliders, g_host.meshes.size());
+}
+
+void PhysicsWorld::EndPlay() {
+    m_Impl->active = false;
+    m_Impl->Clear();
+}
+
+bool PhysicsWorld::IsActive() const { return m_Impl->active; }
+
+void PhysicsWorld::RefreshBodies(Scene& scene) {
+    if (!m_Impl->active)
+        return;
+    const unsigned int revision = g_host.revision;
+    // Keep runtime copies of entities still present: positions physics wrote
+    // stay exact instead of being re-quantized from floats.
+    std::unordered_map<uint32_t, ps1_entity> previousRuntime;
+    std::unordered_map<uint32_t, std::array<glm::vec3, 3>> previousLocals;
+    for (size_t i = 0; i < g_host.source.size(); ++i) {
+        if (g_host.isRuntime[i] && !g_host.dead[i])
+            previousRuntime[m_Impl->entityIds[i]] = g_host.runtime[i];
+        previousLocals[m_Impl->entityIds[i]] = m_Impl->syncedLocals[i];
+    }
+    auto touching = std::move(m_Impl->touching);
+    m_Impl->Clear();
+    m_Impl->touching = std::move(touching);
+    g_host.revision = revision + 1;
+
+    auto& entities = scene.GetEntities();
+    for (size_t i = 0; i < entities.size(); ++i) {
+        m_Impl->indexOf[entities[i]->GetID()] = static_cast<unsigned int>(i);
+        m_Impl->entityIds.push_back(entities[i]->GetID());
+    }
+    for (const auto& entityPtr : entities) {
+        Entity& entity = *entityPtr;
+        const ps1_entity e = BuildEntity(scene, entity, m_Impl->indexOf);
+        const auto locals = LocalOf(entity);
+        bool runtime = StartsAsRuntime(entity);
+        ps1_entity runtimeCopy = e;
+        const auto previous = previousRuntime.find(entity.GetID());
+        if (previous != previousRuntime.end()) {
+            runtime = true;
+            const auto previousLocal = previousLocals.find(entity.GetID());
+            if (previousLocal != previousLocals.end() && previousLocal->second == locals) {
+                std::memcpy(runtimeCopy.position, previous->second.position, sizeof(runtimeCopy.position));
+                std::memcpy(runtimeCopy.rotation, previous->second.rotation, sizeof(runtimeCopy.rotation));
+                std::memcpy(runtimeCopy.scale, previous->second.scale, sizeof(runtimeCopy.scale));
             }
         }
-        if (anyLeft)
-            return;
-
-        const uint64_t entityKey = ContactPairKey(stored.id1, stored.id2);
-        if (!impl->activeEntityContactPairs.erase(entityKey))
-            return;
-
-        EmitContact(impl, stored.id1, stored.id2, stored.trigger, false);
-        EmitContact(impl, stored.id2, stored.id1, stored.trigger, false);
+        g_host.source.push_back(e);
+        g_host.runtime.push_back(runtimeCopy);
+        g_host.isRuntime.push_back(runtime ? 1 : 0);
+        g_host.dead.push_back(0);
+        m_Impl->syncedLocals.push_back(locals);
     }
-};
+}
 
-class MipsCharacterContactListener final : public JPH::CharacterContactListener {
-public:
-    PhysicsWorld::Impl* impl = nullptr;
+void PhysicsWorld::RemoveEntity(uint32_t entityId) {
+    const auto it = m_Impl->indexOf.find(entityId);
+    if (it == m_Impl->indexOf.end())
+        return;
+    g_host.dead[it->second] = 1;
+    ++g_host.revision;
+}
 
-    uint32_t EntityForCharacter(const JPH::CharacterVirtual* character) const {
-        if (!impl || !character)
-            return 0;
-        const auto it = impl->characterEntityIds.find(character);
-        return it == impl->characterEntityIds.end() ? 0 : it->second;
+void PhysicsWorld::BeginFrame(Scene& scene) {
+    if (!m_Impl->active)
+        return;
+    SyncTransforms(scene, *m_Impl);
+    ps1_physics_begin_frame();
+}
+
+void PhysicsWorld::Simulate(Scene& scene, float, float) {
+    if (!m_Impl->active)
+        return;
+    SyncTransforms(scene, *m_Impl);
+    // Contact events, as the PS1 main loop dispatches them (DispatchContactEvents).
+    if (!m_Impl->contactCallback)
+        return;
+    const unsigned int count = ps1_scene_entity_count();
+    for (const auto& entityPtr : scene.GetEntities()) {
+        auto* script = entityPtr->GetComponent<MipsScriptComponent>();
+        const auto self = m_Impl->indexOf.find(entityPtr->GetID());
+        if (!script || !script->enabled || self == m_Impl->indexOf.end() || ps1_scene_destroy_pending(self->second))
+            continue;
+        for (unsigned int other = 0; other < count; ++other) {
+            const uint64_t key = (static_cast<uint64_t>(self->second) << 32) | other;
+            const bool now = ps1_physics_contact_kind(self->second, other) != 0;
+            bool& was = m_Impl->touching[key];
+            if (now == was)
+                continue;
+            was = now;
+            const ps1_entity* a = ps1_scene_entity(self->second);
+            const ps1_entity* b = ps1_scene_entity(other);
+            if (!a || !b || ps1_scene_destroy_pending(other))
+                continue;
+            m_Impl->contactCallback(a->id, b->id, a->collider_is_trigger || b->collider_is_trigger, now);
+        }
     }
+}
 
-    void OnContactAdded(const JPH::CharacterVirtual* inCharacter, const JPH::BodyID& inBodyID,
-                        const JPH::SubShapeID& /*inBodySubShapeID*/,
-                        JPH::RVec3Arg /*inContactPosition*/, JPH::Vec3Arg /*inContactNormal*/,
-                        JPH::CharacterContactSettings& /*ioSettings*/) override {
-        if (!impl || !impl->bodyInterface || !inCharacter)
-            return;
-        const uint32_t selfId = EntityForCharacter(inCharacter);
-        if (!selfId)
-            return;
+void PhysicsWorld::SyncEntityFromScene(Scene& scene, Entity&) {
+    if (m_Impl->active)
+        SyncTransforms(scene, *m_Impl);
+}
 
-        JPH::BodyLockRead lock(impl->physicsSystem->GetBodyLockInterface(), inBodyID);
-        if (!lock.Succeeded())
-            return;
-        const JPH::Body& body = lock.GetBody();
-        const uint32_t otherId = static_cast<uint32_t>(body.GetUserData());
-        if (!otherId)
-            return;
+bool PhysicsWorld::Move(Scene& scene, Entity& entity, const glm::vec3& velocity, float deltaTime) {
+    const auto it = m_Impl->indexOf.find(entity.GetID());
+    if (!m_Impl->active || it == m_Impl->indexOf.end())
+        return false;
+    SyncTransforms(scene, *m_Impl);
+    ps1_physics_set_active_entity(it->second);
+    ps1_physics_move(Fix(velocity.x), Fix(velocity.y), Fix(velocity.z), Fix(deltaTime));
+    WriteBack(scene, *m_Impl, entity, it->second);
+    return true;
+}
 
-        const uint64_t key = ContactPairKey(selfId, otherId);
-        if (!impl->activeEntityContactPairs.insert(key).second)
-            return;
-
-        const bool trigger = body.IsSensor();
-        EmitContact(impl, selfId, otherId, trigger, true);
-        EmitContact(impl, otherId, selfId, trigger, true);
+bool PhysicsWorld::MoveKinematic(Scene& scene, Entity& entity, const glm::vec3& velocity, float deltaTime) {
+    const auto it = m_Impl->indexOf.find(entity.GetID());
+    if (!m_Impl->active || it == m_Impl->indexOf.end())
+        return false;
+    SyncTransforms(scene, *m_Impl);
+    // Remember where everything was: the platform may carry passengers.
+    std::vector<std::array<fix16_t, 3>> before(g_host.source.size());
+    for (unsigned int i = 0; i < before.size(); ++i)
+        if (const ps1_entity* e = ps1_scene_entity(i))
+            before[i] = { e->position[0], e->position[1], e->position[2] };
+    ps1_physics_set_active_entity(it->second);
+    ps1_physics_move_kinematic(Fix(velocity.x), Fix(velocity.y), Fix(velocity.z), Fix(deltaTime));
+    for (const auto& entityPtr : scene.GetEntities()) {
+        const auto other = m_Impl->indexOf.find(entityPtr->GetID());
+        if (other == m_Impl->indexOf.end())
+            continue;
+        const ps1_entity* e = ps1_scene_entity(other->second);
+        if (e && (other->second == it->second ||
+                  before[other->second] != std::array<fix16_t, 3>{ e->position[0], e->position[1], e->position[2] }))
+            WriteBack(scene, *m_Impl, *entityPtr, other->second);
     }
-};
+    return true;
+}
 
-} // namespace
+bool PhysicsWorld::IsGrounded(Scene& scene, Entity& entity) {
+    const auto it = m_Impl->indexOf.find(entity.GetID());
+    if (!m_Impl->active || it == m_Impl->indexOf.end())
+        return false;
+    SyncTransforms(scene, *m_Impl);
+    ps1_physics_set_active_entity(it->second);
+    return ps1_physics_is_grounded() != 0;
+}
 
-// ─────────────────────────────────────────────────
-// Lifecycle
-// ─────────────────────────────────────────────────
-PhysicsWorld::PhysicsWorld() : m_Impl(std::make_unique<Impl>()) {}
-PhysicsWorld::~PhysicsWorld() { EndPlay(); }
+bool PhysicsWorld::IsGroundedWithin(Scene& scene, Entity& entity, float distance) {
+    const auto it = m_Impl->indexOf.find(entity.GetID());
+    if (!m_Impl->active || it == m_Impl->indexOf.end())
+        return false;
+    SyncTransforms(scene, *m_Impl);
+    ps1_physics_set_active_entity(it->second);
+    return ps1_physics_is_grounded_within(Fix(distance)) != 0;
+}
 
-bool PhysicsWorld::IsActive() const { return m_Impl && m_Impl->active; }
+uint32_t PhysicsWorld::Raycast(Scene& scene, const glm::vec3& origin, const glm::vec3& direction, float maxDistance) {
+    if (!m_Impl->active)
+        return 0;
+    SyncTransforms(scene, *m_Impl);
+    const fix16_t o[3] = { Fix(origin.x), Fix(origin.y), Fix(origin.z) };
+    const fix16_t d[3] = { Fix(direction.x), Fix(direction.y), Fix(direction.z) };
+    return ps1_physics_raycast(o, d, Fix(maxDistance));
+}
 
-void PhysicsWorld::EnsureInitialized() {
-    if (m_Impl->initialized) return;
-
-    JPH::RegisterDefaultAllocator();
-#ifdef JPH_ENABLE_ASSERTS
-    JPH::AssertFailed = JoltAssertCallback;
-#endif
-    JPH::Factory::sInstance = new JPH::Factory();
-    JPH::RegisterTypes();
-
-    m_Impl->tempAllocator = std::make_unique<JPH::TempAllocatorImpl>(16 * 1024 * 1024);
-    // Single-threaded jobs: thread pool with 0 workers deadlocks in Barrier::Wait.
-    m_Impl->jobSystem = std::make_unique<JPH::JobSystemSingleThreaded>(JPH::cMaxPhysicsJobs);
-
-    auto bp = std::make_unique<JPH::BroadPhaseLayerInterfaceTable>(Layers::kNumLayers, 2);
-    bp->MapObjectToBroadPhaseLayer(Layers::kNonMoving, JPH::BroadPhaseLayer(0));
-    bp->MapObjectToBroadPhaseLayer(Layers::kMoving,    JPH::BroadPhaseLayer(1));
-    m_Impl->broadPhaseInterface = std::move(bp);
-
-    auto pair = std::make_unique<JPH::ObjectLayerPairFilterTable>(Layers::kNumLayers);
-    pair->EnableCollision(Layers::kNonMoving, Layers::kMoving);
-    pair->EnableCollision(Layers::kMoving,    Layers::kNonMoving);
-    pair->EnableCollision(Layers::kMoving,    Layers::kMoving);
-    m_Impl->objectLayerPairFilter = std::move(pair);
-
-    m_Impl->objectVsBroadPhaseFilter =
-        std::make_unique<JPH::ObjectVsBroadPhaseLayerFilterTable>(
-            *m_Impl->broadPhaseInterface, 2,
-            *m_Impl->objectLayerPairFilter, Layers::kNumLayers);
-
-    m_Impl->physicsSystem = std::make_unique<JPH::PhysicsSystem>();
-    m_Impl->physicsSystem->Init(4096, 0, 1024, 1024,
-                                *m_Impl->broadPhaseInterface,
-                                *m_Impl->objectVsBroadPhaseFilter,
-                                *m_Impl->objectLayerPairFilter);
-    m_Impl->physicsSystem->SetGravity(m_Impl->gravity);
-
-    m_Impl->bodyInterface = &m_Impl->physicsSystem->GetBodyInterface();
-
-    m_Impl->contactListener = std::make_unique<MipsContactListener>();
-    m_Impl->contactListener->impl = m_Impl.get();
-    m_Impl->physicsSystem->SetContactListener(m_Impl->contactListener.get());
-
-    m_Impl->characterContactListener = std::make_unique<MipsCharacterContactListener>();
-    m_Impl->characterContactListener->impl = m_Impl.get();
-
-    m_Impl->initialized = true;
-    MIPSYNC_INFO("Jolt Physics initialized");
+glm::vec3 PhysicsWorld::CameraSweep(Scene& scene, Entity& target, Entity& camera,
+                                    const glm::vec3& from, const glm::vec3& desired, float radius) {
+    const auto t = m_Impl->indexOf.find(target.GetID());
+    const auto c = m_Impl->indexOf.find(camera.GetID());
+    if (!m_Impl->active || t == m_Impl->indexOf.end() || c == m_Impl->indexOf.end())
+        return desired;
+    SyncTransforms(scene, *m_Impl);
+    const fix16_t f[3] = { Fix(from.x), Fix(from.y), Fix(from.z) };
+    const fix16_t want[3] = { Fix(desired.x), Fix(desired.y), Fix(desired.z) };
+    fix16_t result[3] = { want[0], want[1], want[2] };
+    ps1_physics_camera_sweep(t->second, c->second, f, want, Fix(radius), result);
+    return glm::vec3(Unfix(result[0]), Unfix(result[1]), Unfix(result[2]));
 }
 
 void PhysicsWorld::SetContactCallback(PhysicsContactCallback callback) {
     m_Impl->contactCallback = std::move(callback);
-}
-
-void PhysicsWorld::DestroyAllBodies() {
-    // Destroy CharacterVirtuals first; their destructors remove the inner bodies they own.
-    m_Impl->entityToCharacter.clear();
-    m_Impl->characterDesiredVelocity.clear();
-    m_Impl->characterEntityIds.clear();
-    m_Impl->activeEntityContactPairs.clear();
-    m_Impl->subShapeContacts.clear();
-
-    if (!m_Impl->bodyInterface) return;
-    for (auto& [id, body] : m_Impl->entityToBody) {
-        if (m_Impl->bodyInterface->IsAdded(body))
-            m_Impl->bodyInterface->RemoveBody(body);
-        m_Impl->bodyInterface->DestroyBody(body);
-        (void)id;
-    }
-    m_Impl->entityToBody.clear();
-}
-
-void PhysicsWorld::BeginPlay(Scene& scene) {
-    EnsureInitialized();
-    EndPlay();
-    m_Impl->activeEntityContactPairs.clear();
-    m_Impl->subShapeContacts.clear();
-    m_Impl->active = true;
-    RebuildBodies(scene);
-    MIPSYNC_INFO("Physics play: {} bodies, {} characters",
-                  m_Impl->entityToBody.size(), m_Impl->entityToCharacter.size());
-}
-
-void PhysicsWorld::EndPlay() {
-    if (!m_Impl->active && m_Impl->entityToBody.empty() && m_Impl->entityToCharacter.empty())
-        return;
-    DestroyAllBodies();
-    m_Impl->active = false;
-}
-
-void PhysicsWorld::RefreshBodies(Scene& scene) {
-    if (!m_Impl->active) return;
-    RebuildBodies(scene);
-}
-
-void PhysicsWorld::RemoveEntity(uint32_t entityId) {
-    auto character = m_Impl->entityToCharacter.find(entityId);
-    if (character != m_Impl->entityToCharacter.end()) {
-        m_Impl->characterEntityIds.erase(character->second.GetPtr());
-        m_Impl->entityToCharacter.erase(character);
-    }
-    m_Impl->characterDesiredVelocity.erase(entityId);
-    auto body = m_Impl->entityToBody.find(entityId);
-    if (body != m_Impl->entityToBody.end()) {
-        if (m_Impl->bodyInterface->IsAdded(body->second))
-            m_Impl->bodyInterface->RemoveBody(body->second);
-        m_Impl->bodyInterface->DestroyBody(body->second);
-        m_Impl->entityToBody.erase(body);
-    }
-    std::erase_if(m_Impl->subShapeContacts, [entityId](const auto& item) {
-        return item.second.id1 == entityId || item.second.id2 == entityId;
-    });
-    std::erase_if(m_Impl->activeEntityContactPairs, [entityId](uint64_t pair) {
-        return static_cast<uint32_t>(pair >> 32) == entityId ||
-               static_cast<uint32_t>(pair) == entityId;
-    });
-}
-
-// ─────────────────────────────────────────────────
-// Body / character creation
-// ─────────────────────────────────────────────────
-namespace {
-
-JPH::Ref<JPH::CharacterVirtual> CreateCharacterController(
-    JPH::PhysicsSystem& system, const ColliderComponent& col, const glm::vec3& scale,
-    const glm::vec3& position, const glm::quat& rotation,
-    JPH::CharacterContactListener* contactListener) {
-    if (col.shape != ColliderShape::Capsule)
-        return nullptr;
-
-    const float r = std::max(0.05f, col.radius * std::max(scale.x, scale.z));
-    const float halfH = std::max(0.01f, (col.capsuleHeight * 0.5f) * scale.y);
-
-    JPH::CapsuleShapeSettings shapeSettings(halfH, r);
-    JPH::RefConst<JPH::Shape> shape = shapeSettings.Create().Get();
-    if (!shape) return nullptr;
-
-    JPH::Ref<JPH::CharacterVirtualSettings> settings = new JPH::CharacterVirtualSettings();
-    settings->mShape = shape;
-    settings->mUp = JPH::Vec3(0.0f, 1.0f, 0.0f);
-    // Capsule offset from the entity pivot (e.g. eye height) to the capsule center.
-    settings->mShapeOffset = JPH::Vec3(col.center.x * scale.x,
-                                       col.center.y * scale.y,
-                                       col.center.z * scale.z);
-    settings->mMass = 70.0f;
-    settings->mMaxStrength = 100.0f;
-    settings->mPenetrationRecoverySpeed = 1.0f;
-    settings->mMaxSlopeAngle = JPH::DegreesToRadians(50.0f);
-    settings->mInnerBodyShape = nullptr;
-
-    JPH::Ref<JPH::CharacterVirtual> character =
-        new JPH::CharacterVirtual(settings, ToJoltPos(position), ToJoltQuat(rotation), &system);
-    if (character && contactListener)
-        character->SetListener(contactListener);
-    return character;
-}
-
-void ConfigureBodySettings(JPH::BodyCreationSettings& settings, const RigidbodyComponent* rb,
-                           RigidbodyType effectiveBodyType) {
-    if (!rb || !rb->enabled) return;
-    settings.mFriction = 0.5f;
-    settings.mRestitution = std::clamp(rb->bounciness, 0.0f, 1.0f);
-    settings.mLinearDamping = std::max(0.0f, rb->linearDrag);
-    settings.mGravityFactor = rb->useGravity ? 1.0f : 0.0f;
-    if (effectiveBodyType == RigidbodyType::Dynamic) {
-        settings.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
-        settings.mMassPropertiesOverride.mMass = std::max(0.001f, rb->mass);
-    }
-    if (rb->freezeRotation) {
-        settings.mAllowedDOFs = JPH::EAllowedDOFs::TranslationX |
-                                JPH::EAllowedDOFs::TranslationY |
-                                JPH::EAllowedDOFs::TranslationZ;
-    }
-}
-
-} // namespace
-
-void PhysicsWorld::RebuildBodies(Scene& scene) {
-    DestroyAllBodies();
-    if (!m_Impl->bodyInterface) return;
-
-    std::vector<Entity*> characterEntities;
-    std::vector<Entity*> rigidEntities;
-    std::vector<Entity*> terrainEntities;
-
-    for (const auto& entityPtr : scene.GetEntities()) {
-        CheckPreparationCancelled();
-        Entity* entity = entityPtr.get();
-        if (!entity->IsActive()) continue;
-        auto* collider = entity->GetComponent<ColliderComponent>();
-        if (auto* terrainCollider = entity->GetComponent<TerrainColliderComponent>();
-            terrainCollider && terrainCollider->enabled && entity->GetComponent<TerrainComponent>() &&
-            !(collider && collider->enabled) && entity->GetComponent<TransformComponent>()) {
-            terrainEntities.push_back(entity);
-            continue;
-        }
-        if (!collider || !collider->enabled) continue;
-        if (!entity->GetComponent<TransformComponent>()) continue;
-
-        auto* rb = entity->GetComponent<RigidbodyComponent>();
-        if (rb && ColliderUtils::IsCharacterController(rb))
-            characterEntities.push_back(entity);
-        else
-            rigidEntities.push_back(entity);
-    }
-
-    auto addRigidBody = [&](Entity* entity) {
-        CheckPreparationCancelled();
-        auto* collider = entity->GetComponent<ColliderComponent>();
-        auto* rb = entity->GetComponent<RigidbodyComponent>();
-        const RigidbodyType requestedBodyType = ResolveBodyType(*entity);
-        RigidbodyType bodyType = requestedBodyType;
-        if (collider->shape == ColliderShape::Mesh && !collider->convex &&
-            bodyType != RigidbodyType::Static) {
-            MIPSYNC_WARN("Physics: non-convex mesh collider on '{}' requires static physics; "
-                         "ignoring its moving Rigidbody mode", EntityDebugName(*entity));
-            bodyType = RigidbodyType::Static;
-        }
-        const ColliderUtils::ColliderWorldPose pose =
-            ColliderUtils::ComputePhysicsWorldPose(scene, *entity, *collider, rb);
-        const Mesh* mesh = ResolveMeshForCollider(*entity, *collider);
-        JPH::RefConst<JPH::Shape> shape = ColliderUtils::CreateShape(*collider, mesh, pose.lossyScale);
-        CheckPreparationCancelled();
-        if (!shape) {
-            MIPSYNC_WARN("Physics: failed to create shape for '{}'", EntityDebugName(*entity));
-            return;
-        }
-
-        JPH::BodyCreationSettings settings(shape, ToJoltPos(pose.center), ToJoltQuat(pose.rotation),
-                                           ToJoltMotion(bodyType), ToObjectLayer(bodyType));
-        ConfigureBodySettings(settings, rb, bodyType);
-        if (collider->isTrigger) settings.mIsSensor = true;
-        settings.mUserData = static_cast<JPH::uint64>(entity->GetID());
-
-        // Static bodies: CreateAndAddBody tends to be safest across setups.
-        if (bodyType == RigidbodyType::Static) {
-            const JPH::BodyID bodyId = m_Impl->bodyInterface->CreateAndAddBody(
-                settings, JPH::EActivation::DontActivate);
-            if (bodyId.IsInvalid()) {
-                MIPSYNC_WARN("Physics: CreateAndAddBody failed for '{}'", EntityDebugName(*entity));
-                return;
-            }
-            m_Impl->entityToBody[entity->GetID()] = bodyId;
-            return;
-        }
-
-        // Dynamic/kinematic bodies: CreateBody + AddBody (gives more checkpoints for logs).
-        JPH::Body* body = m_Impl->bodyInterface->CreateBody(settings);
-        if (!body) {
-            MIPSYNC_WARN("Physics: CreateBody failed for '{}'", EntityDebugName(*entity));
-            return;
-        }
-        const JPH::BodyID bodyId = body->GetID();
-        if (bodyId.IsInvalid()) {
-            MIPSYNC_WARN("Physics: invalid BodyID for '{}'", EntityDebugName(*entity));
-            return;
-        }
-        m_Impl->bodyInterface->AddBody(bodyId, JPH::EActivation::Activate);
-        m_Impl->entityToBody[entity->GetID()] = bodyId;
-    };
-
-    auto addCharacter = [&](Entity* entity) {
-        CheckPreparationCancelled();
-        auto* collider = entity->GetComponent<ColliderComponent>();
-        auto* rb = entity->GetComponent<RigidbodyComponent>();
-        const glm::vec3 pivot = scene.GetWorldPosition(*entity);
-        const glm::quat yawRot = WorldYawRotation(scene, *entity, rb);
-        const glm::vec3 scale = ColliderUtils::GetLossyScale(scene.GetWorldMatrix(*entity));
-
-        auto character = CreateCharacterController(
-            *m_Impl->physicsSystem, *collider, scale, pivot, yawRot,
-            m_Impl->characterContactListener.get());
-        if (!character) {
-            MIPSYNC_WARN("Physics: CharacterVirtual failed for '{}'", EntityDebugName(*entity));
-            return;
-        }
-        m_Impl->entityToCharacter[entity->GetID()] = character;
-        m_Impl->characterEntityIds[character.GetPtr()] = entity->GetID();
-    };
-
-    // Terrains: a static triangle mesh of the terrain surface.
-    for (Entity* entity : terrainEntities) {
-        CheckPreparationCancelled();
-        auto* renderer = entity->GetComponent<MeshRendererComponent>();
-        if (!renderer || !renderer->mesh)
-            continue;
-        ColliderComponent surface;
-        surface.shape = ColliderShape::Mesh;
-        surface.convex = false;
-        const ColliderUtils::ColliderWorldPose pose =
-            ColliderUtils::ComputePhysicsWorldPose(scene, *entity, surface, nullptr);
-        JPH::RefConst<JPH::Shape> shape =
-            ColliderUtils::CreateShape(surface, renderer->mesh.get(), pose.lossyScale);
-        if (!shape) {
-            MIPSYNC_WARN("Physics: failed to create terrain collider for '{}'", EntityDebugName(*entity));
-            continue;
-        }
-        JPH::BodyCreationSettings settings(shape, ToJoltPos(pose.center), ToJoltQuat(pose.rotation),
-                                           ToJoltMotion(RigidbodyType::Static),
-                                           ToObjectLayer(RigidbodyType::Static));
-        ConfigureBodySettings(settings, nullptr, RigidbodyType::Static);
-        settings.mUserData = static_cast<JPH::uint64>(entity->GetID());
-        const JPH::BodyID bodyId = m_Impl->bodyInterface->CreateAndAddBody(
-            settings, JPH::EActivation::DontActivate);
-        if (!bodyId.IsInvalid())
-            m_Impl->entityToBody[entity->GetID()] = bodyId;
-    }
-    for (Entity* entity : rigidEntities)
-        addRigidBody(entity);
-    for (Entity* entity : characterEntities)
-        addCharacter(entity);
-}
-
-// ─────────────────────────────────────────────────
-// Per-entity sync (gizmo edits during play)
-// ─────────────────────────────────────────────────
-void PhysicsWorld::SyncEntityFromScene(Scene& scene, Entity& entity) {
-    if (!m_Impl->active) return;
-
-    if (auto character = m_Impl->FindCharacter(entity.GetID())) {
-        auto* rb = entity.GetComponent<RigidbodyComponent>();
-        const glm::vec3 pivot = scene.GetWorldPosition(entity);
-        const glm::quat yawRot = WorldYawRotation(scene, entity, rb);
-        character->SetPosition(ToJoltPos(pivot));
-        character->SetRotation(ToJoltQuat(yawRot));
-        character->SetLinearVelocity(JPH::Vec3::sZero());
-        return;
-    }
-
-    auto it = m_Impl->entityToBody.find(entity.GetID());
-    if (it == m_Impl->entityToBody.end()) return;
-    auto* collider = entity.GetComponent<ColliderComponent>();
-    if (!collider || !collider->enabled) return;
-
-    auto* rb = entity.GetComponent<RigidbodyComponent>();
-    const ColliderUtils::ColliderWorldPose pose =
-        ColliderUtils::ComputePhysicsWorldPose(scene, entity, *collider, rb);
-
-    const JPH::BodyID bodyId = it->second;
-    const JPH::EMotionType motion = m_Impl->bodyInterface->GetMotionType(bodyId);
-    m_Impl->bodyInterface->SetPositionAndRotation(
-        bodyId, ToJoltPos(pose.center), ToJoltQuat(pose.rotation), JPH::EActivation::Activate);
-    if (motion == JPH::EMotionType::Dynamic) {
-        m_Impl->bodyInterface->SetLinearVelocity(bodyId, JPH::Vec3::sZero());
-        m_Impl->bodyInterface->SetAngularVelocity(bodyId, JPH::Vec3::sZero());
-    }
-}
-
-// ─────────────────────────────────────────────────
-// Per-frame sync helpers
-// ─────────────────────────────────────────────────
-void PhysicsWorld::SyncKinematicAndStaticFromScene(Scene& scene, float deltaTime) {
-    if (!m_Impl->bodyInterface) return;
-
-    for (const auto& entityPtr : scene.GetEntities()) {
-        Entity* entity = entityPtr.get();
-        auto it = m_Impl->entityToBody.find(entity->GetID());
-        if (it == m_Impl->entityToBody.end()) continue;
-
-        const JPH::EMotionType motion = m_Impl->bodyInterface->GetMotionType(it->second);
-        if (motion != JPH::EMotionType::Kinematic && motion != JPH::EMotionType::Static)
-            continue;
-
-        auto* collider = entity->GetComponent<ColliderComponent>();
-        if (!collider || !collider->enabled) continue;
-
-        auto* rb = entity->GetComponent<RigidbodyComponent>();
-        const ColliderUtils::ColliderWorldPose pose =
-            ColliderUtils::ComputePhysicsWorldPose(scene, *entity, *collider, rb);
-
-        if (motion == JPH::EMotionType::Kinematic && deltaTime > 0.0f) {
-            // MoveKinematic derives linear/angular velocity from the target
-            // delta. CharacterVirtual uses that velocity to stay attached to
-            // moving ground instead of observing a teleported static surface.
-            m_Impl->bodyInterface->MoveKinematic(
-                it->second, ToJoltPos(pose.center), ToJoltQuat(pose.rotation), deltaTime);
-        } else {
-            m_Impl->bodyInterface->SetPositionAndRotation(
-                it->second, ToJoltPos(pose.center), ToJoltQuat(pose.rotation),
-                JPH::EActivation::DontActivate);
-        }
-    }
-}
-
-void PhysicsWorld::SyncDynamicToScene(Scene& scene) {
-    if (!m_Impl->bodyInterface) return;
-
-    for (const auto& entityPtr : scene.GetEntities()) {
-        Entity* entity = entityPtr.get();
-        auto it = m_Impl->entityToBody.find(entity->GetID());
-        if (it == m_Impl->entityToBody.end()) continue;
-
-        if (m_Impl->bodyInterface->GetMotionType(it->second) != JPH::EMotionType::Dynamic)
-            continue;
-
-        auto* transform = entity->GetComponent<TransformComponent>();
-        auto* collider = entity->GetComponent<ColliderComponent>();
-        if (!transform || !collider || !collider->enabled) continue;
-
-        glm::vec3 worldPos = ToGlmPos(m_Impl->bodyInterface->GetPosition(it->second));
-        const glm::vec3 worldEuler = ToGlmEuler(m_Impl->bodyInterface->GetRotation(it->second));
-
-        if (glm::length(collider->center) > 0.0001f) {
-            const glm::quat worldRot = glm::quat(glm::radians(worldEuler));
-            const glm::vec3 lossyScale = ColliderUtils::GetLossyScale(scene.GetWorldMatrix(*entity));
-            worldPos -= worldRot * (collider->center * lossyScale);
-        }
-
-        if (entity->GetParentID() == 0) {
-            transform->position = worldPos;
-            transform->rotation = worldEuler;
-        } else {
-            scene.SetWorldPosition(*entity, worldPos);
-            transform->rotation = worldEuler;
-        }
-    }
-}
-
-// ─────────────────────────────────────────────────
-// CharacterVirtual integration
-// ─────────────────────────────────────────────────
-void PhysicsWorld::UpdateCharacters(Scene& scene, float deltaTime) {
-    if (m_Impl->entityToCharacter.empty()) return;
-
-    const auto bpFilter = m_Impl->physicsSystem->GetDefaultBroadPhaseLayerFilter(Layers::kMoving);
-    const auto layerFilter = m_Impl->physicsSystem->GetDefaultLayerFilter(Layers::kMoving);
-
-    for (auto& [id, character] : m_Impl->entityToCharacter) {
-        bool movingAwayFromGround = false;
-        // Refresh moving-ground velocity after kinematic targets were updated.
-        // Jolt expects player input to be added to this velocity while supported.
-        if (const auto desiredIt = m_Impl->characterDesiredVelocity.find(id);
-            desiredIt != m_Impl->characterDesiredVelocity.end()) {
-            character->UpdateGroundVelocity();
-            JPH::Vec3 velocity = desiredIt->second;
-            if (character->GetGroundState() == JPH::CharacterBase::EGroundState::OnGround) {
-                const JPH::Vec3 groundVelocity = character->GetGroundVelocity();
-                const JPH::Vec3 up = character->GetUp();
-                movingAwayFromGround =
-                    velocity.Dot(up) > groundVelocity.Dot(up) + 0.1f;
-                if (!movingAwayFromGround)
-                    velocity += groundVelocity;
-            }
-            character->SetLinearVelocity(velocity);
-        }
-        Entity* entity = scene.FindEntity(id);
-        const auto* rb = entity ? entity->GetComponent<RigidbodyComponent>() : nullptr;
-        const JPH::Vec3 gravity = (!rb || rb->useGravity)
-            ? m_Impl->gravity
-            : JPH::Vec3::sZero();
-        JPH::CharacterVirtual::ExtendedUpdateSettings settings;
-        // Keep an on-ground character projected onto its support surface.
-        // Disabling this made fast horizontal platforms alternate between
-        // OnGround and InAir, producing a visible one-frame carry / one-frame
-        // fall jitter. Never stick while the controller is jumping away.
-        settings.mStickToFloorStepDown =
-            character->GetGroundState() == JPH::CharacterBase::EGroundState::OnGround &&
-                    !movingAwayFromGround
-                ? -0.5f * character->GetUp()
-                : JPH::Vec3::sZero();
-        character->ExtendedUpdate(deltaTime, gravity, settings,
-                                  bpFilter, layerFilter,
-                                  JPH::BodyFilter(), JPH::ShapeFilter(),
-                                  *m_Impl->tempAllocator);
-        (void)id;
-    }
-    m_Impl->characterDesiredVelocity.clear();
-}
-
-void PhysicsWorld::SyncCharactersToScene(Scene& scene) {
-    for (const auto& [id, character] : m_Impl->entityToCharacter) {
-        Entity* entity = scene.FindEntity(id);
-        if (!entity) continue;
-        scene.SetWorldPosition(*entity, ToGlmPos(character->GetPosition()));
-    }
-}
-
-bool PhysicsWorld::SetCharacterVelocity(Entity& entity, const glm::vec3& velocity) {
-    if (auto character = m_Impl->FindCharacter(entity.GetID())) {
-        m_Impl->characterDesiredVelocity[entity.GetID()] = ToJoltVec(velocity);
-        return true;
-    }
-    return false;
-}
-
-bool PhysicsWorld::IsCharacterGrounded(Entity& entity) const {
-    if (auto character = m_Impl->FindCharacter(entity.GetID()))
-        return character->GetGroundState() == JPH::CharacterBase::EGroundState::OnGround;
-    return false;
-}
-
-// ─────────────────────────────────────────────────
-// Main step
-// ─────────────────────────────────────────────────
-void PhysicsWorld::Simulate(Scene& scene, float deltaTime, float maxFrameDeltaTime) {
-    if (!m_Impl->active || !m_Impl->physicsSystem) return;
-    if (!std::isfinite(deltaTime) || deltaTime <= 0.0f) return;
-
-    if (!std::isfinite(maxFrameDeltaTime) || maxFrameDeltaTime <= 0.0f) return;
-    deltaTime = std::min(deltaTime, maxFrameDeltaTime);
-
-    SyncKinematicAndStaticFromScene(scene, deltaTime);
-
-    // 1) Move CharacterVirtuals (slides along surfaces, sticks to ground, walks stairs).
-    UpdateCharacters(scene, deltaTime);
-
-    // 2) Step the regular rigid body simulation (substepped at ~60Hz).
-    const int collisionSteps = std::clamp(static_cast<int>(std::ceil(deltaTime / (1.0f / 60.0f))), 1, 4);
-    const float stepDt = deltaTime / static_cast<float>(collisionSteps);
-    for (int i = 0; i < collisionSteps; ++i)
-        m_Impl->physicsSystem->Update(stepDt, 1, m_Impl->tempAllocator.get(), m_Impl->jobSystem.get());
-
-    // 3) Write physics → scene transforms.
-    SyncDynamicToScene(scene);
-    SyncCharactersToScene(scene);
 }
 
 } // namespace MipsyncEngine

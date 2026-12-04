@@ -14,7 +14,11 @@ using PhysicsContactCallback = std::function<void(uint32_t selfEntityId, uint32_
 class Scene;
 class Entity;
 
-/// Jolt Physics integration: rigid bodies + CharacterVirtual controllers.
+/// Play-mode physics. Runs the PS1 runtime's own physics (physics.c, Q16.16
+/// fixed point) on the scene as the PS1 export flattens it, so collision,
+/// sliding, grounding, raycasts and contact events in the editor are the ones
+/// the PS1 build gets. Like the PS1 runtime there is no free rigid-body
+/// simulation: entities move through Physics.Move / MoveKinematic.
 class PhysicsWorld {
 public:
     PhysicsWorld();
@@ -27,38 +31,38 @@ public:
     void EndPlay();
     bool IsActive() const;
 
-    /// Rebuild Jolt bodies/characters from the scene (play mode only).
+    /// Rebuild the physics scene (entities or colliders were added/changed).
     void RefreshBodies(Scene& scene);
-    /// Remove one body/controller without resetting velocities of surviving bodies.
+    /// Remove one entity (destroyed during play).
     void RemoveEntity(uint32_t entityId);
 
-    /// Step physics: characters move + slide, dynamic bodies simulate, transforms write back.
+    /// Start of a game frame, before scripts run (PS1: ps1_physics_begin_frame).
+    void BeginFrame(Scene& scene);
+    /// After scripts: pick up transform changes and dispatch contact events.
     void Simulate(Scene& scene, float deltaTime, float maxFrameDeltaTime = 1.0f / 20.0f);
 
-    /// Push one entity's transform into its Jolt body / character (e.g. after a gizmo edit).
+    /// Pick up one entity's edited transform (e.g. after a gizmo edit).
     void SyncEntityFromScene(Scene& scene, Entity& entity);
 
-    /// Set the desired velocity (m/s) for a CharacterVirtual; consumed by the next Simulate.
-    bool SetCharacterVelocity(Entity& entity, const glm::vec3& velocity);
+    /// Physics.Move: swept, sliding move of the entity's collider (PS1 ps1_physics_move).
+    bool Move(Scene& scene, Entity& entity, const glm::vec3& velocity, float deltaTime);
+    /// Physics.MoveKinematic (PS1 ps1_physics_move_kinematic).
+    bool MoveKinematic(Scene& scene, Entity& entity, const glm::vec3& velocity, float deltaTime);
+    bool IsGrounded(Scene& scene, Entity& entity);
+    bool IsGroundedWithin(Scene& scene, Entity& entity, float distance);
+    /// Physics.Raycast: entity ID of the nearest render-mesh hit, 0 for none.
+    uint32_t Raycast(Scene& scene, const glm::vec3& origin, const glm::vec3& direction, float maxDistance);
+    /// Follow-camera sweep from `from` toward `desired`; returns the allowed position.
+    glm::vec3 CameraSweep(Scene& scene, Entity& target, Entity& camera,
+                          const glm::vec3& from, const glm::vec3& desired, float radius);
 
-    /// True if the CharacterVirtual is supported by ground (slope <= max).
-    bool IsCharacterGrounded(Entity& entity) const;
-
-    /// Called when rigid bodies / characters begin or end contact (play mode only).
+    /// Called when contacts begin or end (play mode only).
     void SetContactCallback(PhysicsContactCallback callback);
 
     struct Impl;
 
 private:
     std::unique_ptr<Impl> m_Impl;
-
-    void EnsureInitialized();
-    void DestroyAllBodies();
-    void RebuildBodies(Scene& scene);
-    void SyncKinematicAndStaticFromScene(Scene& scene, float deltaTime);
-    void SyncDynamicToScene(Scene& scene);
-    void UpdateCharacters(Scene& scene, float deltaTime);
-    void SyncCharactersToScene(Scene& scene);
 };
 
 } // namespace MipsyncEngine

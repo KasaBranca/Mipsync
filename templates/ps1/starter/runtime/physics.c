@@ -264,9 +264,9 @@ static void get_world_aabb(const ps1_entity* e, fix16_t min_out[3], fix16_t max_
 static const ps1_mesh* nonconvex_mesh_data(const ps1_entity* entity) {
     if (!entity || entity->collider_shape != 3 || entity->collider_convex ||
         entity->collider_mesh_index == 0 ||
-        entity->collider_mesh_index > g_ps1_mesh_count)
+        entity->collider_mesh_index > ps1_scene_mesh_count())
         return 0;
-    return &g_ps1_meshes[entity->collider_mesh_index - 1u];
+    return &ps1_scene_meshes()[entity->collider_mesh_index - 1u];
 }
 
 static void mesh_vertex_world(const ps1_entity* entity,

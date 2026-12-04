@@ -14,6 +14,7 @@
 
 namespace MipsyncEngine {
 class Mesh;
+struct Vertex;
 struct SkeletalModelAsset;
 class SkinnedMesh;
 }
@@ -55,6 +56,9 @@ struct Ps1ExportedEntity {
     int meshKind = 0;
     float meshSize = 1.0f;
     std::string meshPath; // project-relative (for custom meshes)
+    /// Source of a concave collider's mesh when it is not meshPath (terrains
+    /// collide with their full-resolution grid, not the render mesh).
+    std::string colliderMeshPath;
     uint16_t meshIndex = 0;
     uint8_t color[3] = { 180, 180, 180 };
     std::string materialPath;
@@ -427,6 +431,34 @@ void UpdatePs1SkinnedPreview(Ps1SkinnedPreview& preview, const SkeletalModelAsse
 /// such grid up to `maxGrid` (vertex budget), or 0 if none.
 int Ps1TerrainTileAlignedGrid(const std::vector<std::array<float, 4>>& repeats,
                               int maxGrid = 25, int minGrid = 4);
+
+/// A concave (non-convex Mesh / Terrain) collider as the PS1 runtime gets it:
+/// welded, reduced to the collision budget and quantized to PSX units. The
+/// PS1 export and the editor's play-mode physics both build it here, so both
+/// collide against identical triangles.
+struct Ps1CollisionMesh {
+    std::vector<std::array<int16_t, 3>> verts;      ///< normalized to +/-1024
+    std::vector<std::array<int16_t, 3>> normals;    ///< per vertex, ONE = 4096
+    std::vector<std::array<uint16_t, 3>> tris;
+    std::vector<std::array<int16_t, 3>> triNormals; ///< ONE = 4096
+    int scaleQ12 = 128;                             ///< ps1_mesh.scale_q12
+    std::array<int16_t, 3> boundsCenter{ 0, 0, 0 };
+    uint16_t boundsRadius = 1;
+};
+/// `alignBottom` mirrors imported (File) meshes, whose bottom the export
+/// moves to y = 0.
+bool BuildPs1CollisionMesh(const std::vector<Vertex>& vertices, const std::vector<uint32_t>& indices,
+                           bool alignBottom, Ps1CollisionMesh& out);
+
+/// The world transform the PS1 export gives an entity: local euler angles
+/// composed in Y-X-Z order down the hierarchy, decomposed back to
+/// {position, euler degrees, scale}.
+struct Ps1EntityWorldTransform {
+    glm::vec3 position{ 0.0f };
+    glm::vec3 rotation{ 0.0f };
+    glm::vec3 scale{ 1.0f };
+};
+Ps1EntityWorldTransform Ps1WorldTransformFromLocals(const std::vector<std::array<glm::vec3, 3>>& rootToLeafLocals);
 
 /// Build a simplified SkinnedMesh for editor preview mirroring the PS1
 /// rigid bone pipeline.

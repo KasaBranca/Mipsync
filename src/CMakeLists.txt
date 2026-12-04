@@ -148,6 +148,16 @@ set(MIPSYNC_ENGINE_SOURCES
 
 add_executable(MipsyncEngine ${MIPSYNC_ENGINE_SOURCES})
 
+# The PS1 runtime's physics, compiled for the editor so play mode collides
+# exactly as the PS1 build does (see physics/PhysicsWorld.cpp).
+set(MIPSYNC_PS1_RUNTIME_DIR ${PROJECT_SOURCE_DIR}/templates/ps1/starter/runtime)
+add_library(MipsyncPs1Physics STATIC
+    ${MIPSYNC_PS1_RUNTIME_DIR}/physics.c
+    ${MIPSYNC_PS1_RUNTIME_DIR}/fixedp.c)
+target_compile_definitions(MipsyncPs1Physics PUBLIC MIPSYNC_HOST_PHYSICS=1)
+set_target_properties(MipsyncPs1Physics PROPERTIES C_STANDARD 99)
+target_link_libraries(MipsyncEngine PRIVATE MipsyncPs1Physics)
+
 set(MIPSYNC_COMMAND_SOURCES
     renderer/ProjectRenderer.cpp
     bootstrap/AgentIntegration.cpp

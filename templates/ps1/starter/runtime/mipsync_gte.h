@@ -62,6 +62,7 @@ void mipsync_gte_normalize(const VECTOR* input, SVECTOR* out);
 #define ApplyMatrixLV(m, v, out)      mipsync_gte_apply_matrix((m), (v), (out))
 #define VectorNormalS(v, out)         mipsync_gte_normalize((v), (out))
 
+#ifndef MIPSYNC_HOST_PHYSICS /* the editor builds physics.c without the GTE */
 /*
  * GCC inline assembly below directly targets documented COP2 registers. Each
  * wrapper is intentionally tiny and named for Mipsync rather than importing a
@@ -191,5 +192,6 @@ static inline void mipsync_gte_store_camera(VECTOR* out) {
 #define gte_stotz(p)            mipsync_gte_store_otz((p))
 #define gte_stopz(p)            mipsync_gte_store_opz((p))
 #define gte_strgb(p)            mipsync_gte_store_rgb((p))
+#endif /* MIPSYNC_HOST_PHYSICS */
 
 #endif

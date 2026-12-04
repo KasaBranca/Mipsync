@@ -473,7 +473,7 @@ bool RunMeshColliderRegression() {
         return false;
     }
 
-    // A falling character controller lands on a terrain's Terrain Collider.
+    // A falling character lands on a terrain's Terrain Collider (PS1 physics).
     {
         Scene scene;
         Entity* terrainEntity = scene.CreateEntity("Terrain");
@@ -503,7 +503,8 @@ bool RunMeshColliderRegression() {
         PhysicsWorld physics;
         physics.BeginPlay(scene);
         for (int frame = 0; frame < 120; ++frame) {
-            physics.SetCharacterVelocity(*player, glm::vec3(0.0f, -10.0f, 0.0f));
+            physics.BeginFrame(scene);
+            physics.Move(scene, *player, glm::vec3(0.0f, -10.0f, 0.0f), 1.0f / 60.0f);
             physics.Simulate(scene, 1.0f / 60.0f);
         }
         const float feet = player->GetComponent<TransformComponent>()->position.y;
