@@ -4418,14 +4418,15 @@ void FlattenEntityJson(const json& ent, Ps1SceneExportResult& result, uint32_t& 
         Ps1TerrainMeshData grid;
         grid.key = "terraindata://collision" + std::to_string(result.terrainMeshes.size());
         grid.size = std::max(terrain.value("size", 32.0f), 0.01f);
-        grid.subdivisions = std::clamp(terrain.value("subdivisions", 32), 1, 128);
-        const size_t row = static_cast<size_t>(grid.subdivisions + 1);
-        grid.heights.assign(row * row, 0.0f);
+        const int subdivisions = std::clamp(terrain.value("subdivisions", 32), 1, 128);
+        const size_t row = static_cast<size_t>(subdivisions + 1);
+        std::vector<float> heights(row * row, 0.0f);
         if (terrain.contains("heights") && terrain["heights"].is_array() &&
             terrain["heights"].size() == row * row) {
             for (size_t i = 0; i < row * row; ++i)
-                grid.heights[i] = terrain["heights"][i].is_number() ? terrain["heights"][i].get<float>() : 0.0f;
+                heights[i] = terrain["heights"][i].is_number() ? terrain["heights"][i].get<float>() : 0.0f;
         }
+        grid.subdivisions = Ps1TerrainCollisionGrid(subdivisions, heights, grid.heights);
         e.colliderMeshPath = grid.key;
         result.terrainMeshes.push_back(std::move(grid));
     };
@@ -8013,6 +8014,9 @@ bool BuildPs1CollisionMesh(const std::vector<Vertex>& vertices, const std::vecto
         return false;
 
     const float toTemplate = kTemplateHalf / std::max(MeshBBoxHalfExtent(simp.verts), 1e-6f);
+    if (simp.verts.size() > kMaxVerts || simp.indices.size() / 3 > kMaxTris)
+        MIPSYNC_WARN("PS1 collision mesh over budget ({}v/{}t > {}v/{}t); the excess is dropped and leaves holes",
+                     simp.verts.size(), simp.indices.size() / 3, kMaxVerts, kMaxTris);
     const size_t vcount = std::min(simp.verts.size(), kMaxVerts);
     const size_t tcount = std::min(simp.indices.size() / 3, kMaxTris);
     glm::vec3 lo = simp.verts[0].position * toTemplate, hi = lo;
@@ -8046,6 +8050,35 @@ bool BuildPs1CollisionMesh(const std::vector<Vertex>& vertices, const std::vecto
         out.triNormals.push_back({ float_to_norm12_4(n.x), float_to_norm12_4(n.y), float_to_norm12_4(n.z) });
     }
     return !out.tris.empty();
+}
+
+int Ps1TerrainCollisionGrid(int subdivisions, const std::vector<float>& heights,
+                            std::vector<float>& outHeights) {
+    // (n + 1)^2 vertices <= 1024 and 2 n^2 triangles <= 768.
+    constexpr int kMaxCollisionGrid = 19;
+    subdivisions = std::max(1, subdivisions);
+    const int sourceRow = subdivisions + 1;
+    const bool valid = heights.size() == static_cast<size_t>(sourceRow * sourceRow);
+    const int grid = std::min(subdivisions, kMaxCollisionGrid);
+    const int row = grid + 1;
+    outHeights.assign(static_cast<size_t>(row * row), 0.0f);
+    if (!valid)
+        return grid;
+    auto at = [&](int x, int z) { return heights[static_cast<size_t>(z * sourceRow + x)]; };
+    for (int z = 0; z < row; ++z) {
+        const float fz = static_cast<float>(z) * subdivisions / grid;
+        const int z0 = std::min(static_cast<int>(fz), subdivisions - 1);
+        const float tz = fz - z0;
+        for (int x = 0; x < row; ++x) {
+            const float fx = static_cast<float>(x) * subdivisions / grid;
+            const int x0 = std::min(static_cast<int>(fx), subdivisions - 1);
+            const float tx = fx - x0;
+            const float top = at(x0, z0) + (at(x0 + 1, z0) - at(x0, z0)) * tx;
+            const float bottom = at(x0, z0 + 1) + (at(x0 + 1, z0 + 1) - at(x0, z0 + 1)) * tx;
+            outHeights[static_cast<size_t>(z * row + x)] = top + (bottom - top) * tz;
+        }
+    }
+    return grid;
 }
 
 Ps1EntityWorldTransform Ps1WorldTransformFromLocals(const std::vector<std::array<glm::vec3, 3>>& rootToLeafLocals) {

@@ -1085,9 +1085,21 @@ static int resolve_nonconvex_mesh_axis(ps1_entity* active,
         normal[0] = ab[1] * ac[2] - ab[2] * ac[1];
         normal[1] = ab[2] * ac[0] - ab[0] * ac[2];
         normal[2] = ab[0] * ac[1] - ab[1] * ac[0];
-        if (nonconvex_triangle_dominant_axis(normal) != axis ||
-            (normal[axis] > -4 && normal[axis] < 4))
+        if (normal[axis] > -4 && normal[axis] < 4)
             continue;
+        if (axis == 1) {
+            /* Vertical motion also stops on slopes steeper than 45 degrees
+             * (terrain hillsides); only near-vertical walls (about 76
+             * degrees and up) are left to the horizontal axes. Otherwise a
+             * falling collider passes straight through a steep face. */
+            const int64_t ax = normal[0] < 0 ? -normal[0] : normal[0];
+            const int64_t ay = normal[1] < 0 ? -normal[1] : normal[1];
+            const int64_t az = normal[2] < 0 ? -normal[2] : normal[2];
+            if (ay * 4 <= (ax > az ? ax : az))
+                continue;
+        } else if (nonconvex_triangle_dominant_axis(normal) != axis) {
+            continue;
+        }
         for (int component = 0; component < 3; ++component) {
             projected[component].u = vertex[component][u_axis];
             projected[component].v = vertex[component][v_axis];

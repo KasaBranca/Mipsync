@@ -450,6 +450,12 @@ struct Ps1CollisionMesh {
 bool BuildPs1CollisionMesh(const std::vector<Vertex>& vertices, const std::vector<uint32_t>& indices,
                            bool alignBottom, Ps1CollisionMesh& out);
 
+/// A terrain's collision grid: its heights as edited, resampled (bilinear)
+/// to the largest grid that fits the collision budget whole. Generic mesh
+/// reduction would drop triangles and leave holes to fall through.
+int Ps1TerrainCollisionGrid(int subdivisions, const std::vector<float>& heights,
+                            std::vector<float>& outHeights);
+
 /// The world transform the PS1 export gives an entity: local euler angles
 /// composed in Y-X-Z order down the hierarchy, decomposed back to
 /// {position, euler degrees, scale}.

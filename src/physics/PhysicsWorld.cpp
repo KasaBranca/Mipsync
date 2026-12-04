@@ -201,7 +201,9 @@ uint16_t AddBoundsMesh(const Mesh& source, bool alignBottom) {
 }
 
 std::vector<Vertex> TerrainGridVertices(const TerrainComponent& terrain, std::vector<uint32_t>& indices) {
-    const Mesh grid = Mesh::CreateTerrainFromData(terrain.size, terrain.subdivisions, terrain.heights, {}, true);
+    std::vector<float> heights;
+    const int subdivisions = Mips::Ps1TerrainCollisionGrid(terrain.subdivisions, terrain.heights, heights);
+    const Mesh grid = Mesh::CreateTerrainFromData(terrain.size, subdivisions, heights, {}, true);
     indices = grid.GetIndices();
     return grid.GetVertices();
 }
