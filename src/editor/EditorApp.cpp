@@ -7787,20 +7787,9 @@ void EditorApp::DrawInspectorPanel() {
                     };
 
                     // Slider plus a number field you can type into (Unity style).
+                    // The standard Inspector slider: its number field is editable.
                     const auto sliderWithField = [&](const char* label, float* value, float min, float max) {
-                        return DrawInspectorPropertyRow(label, [&] {
-                            const float field = std::round(ImGui::GetFrameHeight() * 2.6f);
-                            const float spacing = ImGui::GetStyle().ItemSpacing.x;
-                            ImGui::SetNextItemWidth(std::max(20.0f, ImGui::GetContentRegionAvail().x - field - spacing));
-                            bool edited = EditorTheme::SliderFloat("##slider", value, min, max, "");
-                            ImGui::SameLine(0.0f, spacing);
-                            ImGui::SetNextItemWidth(field);
-                            edited |= ImGui::InputFloat("##field", value, 0.0f, 0.0f, "%.2f");
-                            *value = std::clamp(*value, min, max);
-                            if (edited)
-                                PropagateInspectorValues(value);
-                            return edited;
-                        });
+                        return InspectorSliderFloat(label, value, min, max, "%.2f");
                     };
                     if (tool == kSettings) {
                         infoBox("Terrain size and resolution. Pick a brush tool above to edit the terrain in the Scene View.");

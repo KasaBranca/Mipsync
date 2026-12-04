@@ -274,7 +274,12 @@ bool EmitTexturesDataC(const std::vector<std::string>& projectRelativePaths,
             const bool isUi = sourceRel.rfind("mipsyncui://", 0) == 0;
             if (isUi)
                 sourceRel.erase(0, std::char_traits<char>::length("mipsyncui://"));
-            const fs::path abs = BuiltinAssets::ResolveAssetPath(root, sourceRel);
+            // Terrain blend atlases are baked at export to an absolute path.
+            const bool isTerrainBake = sourceRel.rfind("mipsyncterrainbake://", 0) == 0;
+            if (isTerrainBake)
+                sourceRel.erase(0, std::char_traits<char>::length("mipsyncterrainbake://"));
+            const fs::path abs = isTerrainBake ? PathUtf8::FromString(sourceRel)
+                                               : BuiltinAssets::ResolveAssetPath(root, sourceRel);
             PsxExportedTexture tex;
             std::string err;
             int maxTexSize = i < textureMaxSizes.size()

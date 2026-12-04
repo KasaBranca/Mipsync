@@ -268,6 +268,9 @@ struct Ps1ProModelerMeshData {
     // Local material slot N is stored as vertex alpha N+1 during export.
     std::vector<std::string> faceMaterialPaths;
     std::vector<uint8_t> faceMaterialTextureIndices;
+    /// UVs are laid out for eight-repeat textures even where no material
+    /// repeats (terrain blend atlases), so every texture uses that UV space.
+    bool bakedRepeatUvs = false;
 };
 
 struct Ps1SkinnedAnimMeshData {

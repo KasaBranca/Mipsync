@@ -150,6 +150,8 @@ static constexpr float kPs1UiLayoutHeight = 768.0f;
 static constexpr int kPs1UiCjkGlyphSize = 16;
 static constexpr float kPs1BakedTextureRepeats = 8.0f;
 static constexpr const char* kPs1BakedTexturePrefix = "mipsynctile8://";
+/// A terrain blend atlas baked at export: an absolute PNG path, never repeated.
+static constexpr const char* kPs1TerrainBakePrefix = "mipsyncterrainbake://";
 
 static bool ProModelerUvCrossesRepeatCell(const Ps1SceneExportResult& data,
                                          const std::string& meshPath,
@@ -158,6 +160,8 @@ static bool ProModelerUvCrossesRepeatCell(const Ps1SceneExportResult& data,
     for (const Ps1ProModelerMeshData& mesh : data.proModelerMeshes) {
         if (mesh.key != meshPath || mesh.uvs.size() < 2u)
             continue;
+        if (mesh.bakedRepeatUvs)
+            return true;
         float minU = std::numeric_limits<float>::max();
         float minV = std::numeric_limits<float>::max();
         float maxU = std::numeric_limits<float>::lowest();
@@ -462,6 +466,13 @@ void ResolveEntityAppearances(const std::string& projectRoot, const fs::path& sc
         const bool meshUvsRepeat = ProModelerUvCrossesRepeatCell(
             data, mesh.key, identityTiling, zeroOffset);
         for (const std::string& materialPath : mesh.faceMaterialPaths) {
+            if (materialPath.rfind(kPs1TerrainBakePrefix, 0) == 0) {
+                // A baked terrain atlas: its own texture, at full resolution.
+                mesh.faceMaterialTextureIndices.push_back(
+                    RegisterTexturePath(data.texturePaths, texIndexByPath, materialPath));
+                requestTextureSize(mesh.faceMaterialTextureIndices.back(), 256); // keep the page's own size
+                continue;
+            }
             Material material;
             std::string error;
             std::string texturePath;
@@ -584,8 +595,8 @@ bool FindMeshUvTransform(const Ps1SceneExportResult& data, const std::string& me
                     mesh.faceMaterialTextureIndices.end(),
                     [&](uint8_t textureIndex) {
                         return textureIndex > 0 && textureIndex <= data.texturePaths.size() &&
-                               data.texturePaths[textureIndex - 1u].rfind(
-                                   kPs1BakedTexturePrefix, 0) == 0;
+                               (data.texturePaths[textureIndex - 1u].rfind(kPs1BakedTexturePrefix, 0) == 0 ||
+                                data.texturePaths[textureIndex - 1u].rfind(kPs1TerrainBakePrefix, 0) == 0);
                     });
             }
             return true;
@@ -676,7 +687,9 @@ static glm::vec4 TerrainPackedColorToVec4(uint32_t color) {
     };
 }
 
-static std::string RegisterTerrainMeshFromJson(const json& terrain, Ps1SceneExportResult& result) {
+static std::string RegisterTerrainMeshFromJson(const json& terrain, Ps1SceneExportResult& result,
+                                               const std::string& baseMaterialPath,
+                                               const std::string& baseTexturePath) {
     Ps1TerrainMeshData data;
     data.key = "terraindata://" + std::to_string(result.terrainMeshes.size());
     data.size = terrain.value("size", 32.0f);
@@ -832,18 +845,201 @@ static std::string RegisterTerrainMeshFromJson(const json& terrain, Ps1SceneExpo
         };
         static constexpr float kBayer[16] = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
 
-        // Layer per triangle (0 = base material, N = layers[N - 1]).
-        std::vector<int> triLayers(static_cast<size_t>(exportSubdivisions * exportSubdivisions * 2), 0);
+        // Share of the base (index 0) and of each layer at a 0..1 terrain
+        // position: the Editor's order, each layer blended over the ones below.
+        auto coverage = [&](float u, float v, std::vector<float>& out) {
+            out.assign(layers.size() + 1u, 0.0f);
+            out[0] = 1.0f;
+            for (size_t layer = 0; layer < layers.size(); ++layer) {
+                if (!layers[layer].valid) continue;
+                const float w = weightAt(layers[layer], u, v);
+                if (w <= 0.0f) continue;
+                for (size_t below = 0; below <= layer; ++below) out[below] *= 1.0f - w;
+                out[layer + 1u] = w;
+            }
+        };
+
+        // A cell fully covered by one layer keeps that layer's tiled texture;
+        // a cell where layers blend gets its own baked texture in an atlas,
+        // so PS1 shows the same smooth blend as the Editor.
+        const int cellCount = exportSubdivisions * exportSubdivisions;
+        std::vector<int> pureLayer(static_cast<size_t>(cellCount), 0); // -1 = blended
+        std::vector<int> blendedCells;
         bool painted = false;
         if (anyWeights) {
+            std::vector<float> share;
+            constexpr int kProbe = 6;
             for (int z = 0; z < exportSubdivisions; ++z) {
                 for (int x = 0; x < exportSubdivisions; ++x) {
-                    for (int k = 0; k < 2; ++k) {
+                    int pure = -2;
+                    for (int j = 0; j < kProbe && pure != -1; ++j) {
+                        for (int i = 0; i < kProbe && pure != -1; ++i) {
+                            coverage((x + i / float(kProbe - 1)) / exportSubdivisions,
+                                     (z + j / float(kProbe - 1)) / exportSubdivisions, share);
+                            const auto top = std::max_element(share.begin(), share.end());
+                            const int k = *top >= 0.985f ? static_cast<int>(top - share.begin()) : -1;
+                            pure = k < 0 ? -1 : (pure == -2 || pure == k ? k : -1);
+                        }
+                    }
+                    pureLayer[static_cast<size_t>(z * exportSubdivisions + x)] = pure;
+                    if (pure < 0) blendedCells.push_back(z * exportSubdivisions + x);
+                    painted |= pure != 0;
+                }
+            }
+        }
+
+        // Atlas pages match the base texture's PS1 size: the exporter turns
+        // every face's UVs into texels using the entity texture's size (the
+        // base is an eight-repeat texture, so its size is ps1TextureMaxSize).
+        // About 32 KB of VRAM in total; 16px cells, 8px when many cells blend.
+        int kAtlasSize = 64;
+        {
+            Material base;
+            std::string error;
+            if (!baseMaterialPath.empty() &&
+                Material::Load(AssetManager::Get().ToAbsolute(baseMaterialPath), base, error))
+                kAtlasSize = std::clamp(base.ps1TextureMaxSize, 64, 256);
+        }
+        const int kMaxAtlases = std::max(1, (128 * 128) / (kAtlasSize * kAtlasSize));
+        int cellPx = 16;
+        while (cellPx > 8 && blendedCells.size() >
+               static_cast<size_t>(kMaxAtlases * (kAtlasSize / cellPx) * (kAtlasSize / cellPx)))
+            cellPx /= 2;
+        const int cellsPerRow = kAtlasSize / cellPx;
+        const int cellsPerAtlas = cellsPerRow * cellsPerRow;
+        struct AtlasCell { int atlas = -1; int slot = 0; };
+        std::vector<AtlasCell> atlasCells(static_cast<size_t>(cellCount));
+        std::vector<uint8_t> atlasMaterialSlots;
+        if (painted && !blendedCells.empty()) {
+            struct Image { int w = 0, h = 0; std::vector<uint8_t> rgba; };
+            auto loadImage = [](const std::string& texturePath, Image& image) {
+                if (texturePath.empty()) return;
+                int w = 0, h = 0, n = 0;
+                const std::string abs = AssetManager::Get().ToAbsolute(texturePath);
+                if (stbi_uc* pixels = stbi_load(abs.c_str(), &w, &h, &n, 4)) {
+                    image.w = w; image.h = h;
+                    image.rgba.assign(pixels, pixels + static_cast<size_t>(w) * h * 4u);
+                    stbi_image_free(pixels);
+                } else {
+                    MIPSYNC_WARN("PS1 terrain bake could not load texture '{}'", texturePath);
+                }
+            };
+            // Textures use OpenGL's convention: v = 0 is the image's bottom row.
+            auto sample = [](const Image& image, glm::vec2 uv) {
+                if (image.w <= 0) return glm::vec3(1.0f);
+                const float fu = uv.x - std::floor(uv.x), fv = uv.y - std::floor(uv.y);
+                const int px = std::clamp(static_cast<int>(fu * image.w), 0, image.w - 1);
+                const int py = image.h - 1 - std::clamp(static_cast<int>(fv * image.h), 0, image.h - 1);
+                const uint8_t* c = &image.rgba[(static_cast<size_t>(py) * image.w + px) * 4u];
+                return glm::vec3(c[0], c[1], c[2]) / 255.0f;
+            };
+
+            Image baseImage;
+            glm::vec2 baseTiling(1.0f), baseOffset(0.0f);
+            {
+                Material base;
+                std::string error;
+                if (!baseMaterialPath.empty() &&
+                    Material::Load(AssetManager::Get().ToAbsolute(baseMaterialPath), base, error)) {
+                    loadImage(base.texturePath, baseImage);
+                    baseTiling = base.mainTextureTiling;
+                    baseOffset = base.mainTextureOffset;
+                } else {
+                    loadImage(baseTexturePath, baseImage);
+                }
+            }
+            std::vector<Image> layerImages(layers.size());
+            for (size_t layer = 0; layer < layers.size(); ++layer)
+                if (layers[layer].valid)
+                    loadImage(layers[layer].loaded.texturePath, layerImages[layer]);
+
+            const int atlasCount = std::min(kMaxAtlases,
+                static_cast<int>((blendedCells.size() + cellsPerAtlas - 1) / cellsPerAtlas));
+            std::vector<std::vector<uint8_t>> atlases(static_cast<size_t>(atlasCount),
+                std::vector<uint8_t>(static_cast<size_t>(kAtlasSize * kAtlasSize * 4), 255));
+            std::vector<float> share;
+            constexpr int kSuper = 3; // supersamples per axis and texel
+            for (size_t n = 0; n < blendedCells.size(); ++n) {
+                const int atlas = static_cast<int>(n) / cellsPerAtlas;
+                if (atlas >= atlasCount) {
+                    MIPSYNC_WARN("PS1 terrain: {} blended cells exceed the bake atlas; the rest are dithered",
+                                 blendedCells.size() - n);
+                    break;
+                }
+                const int cell = blendedCells[n];
+                const int slot = static_cast<int>(n) % cellsPerAtlas;
+                atlasCells[static_cast<size_t>(cell)] = { atlas, slot };
+                const int cx = cell % exportSubdivisions, cz = cell / exportSubdivisions;
+                const int ax = (slot % cellsPerRow) * cellPx, ay = (slot / cellsPerRow) * cellPx;
+                for (int ty = 0; ty < cellPx; ++ty) {
+                    for (int tx = 0; tx < cellPx; ++tx) {
+                        glm::vec3 sum(0.0f);
+                        for (int sy = 0; sy < kSuper; ++sy) {
+                            for (int sx = 0; sx < kSuper; ++sx) {
+                                const glm::vec2 uv((cx + (tx + (sx + 0.5f) / kSuper) / cellPx) / exportSubdivisions,
+                                                   (cz + (ty + (sy + 0.5f) / kSuper) / cellPx) / exportSubdivisions);
+                                coverage(uv.x, uv.y, share);
+                                glm::vec3 color = share[0] * sample(baseImage, uv * baseTiling + baseOffset);
+                                for (size_t layer = 0; layer < layers.size(); ++layer) {
+                                    if (share[layer + 1u] <= 0.0f) continue;
+                                    const LayerInfo& info = layers[layer];
+                                    const glm::vec2 layerUv = uv * (data.size / info.tileSize) *
+                                        info.loaded.mainTextureTiling + info.loaded.mainTextureOffset;
+                                    color += share[layer + 1u] * sample(layerImages[layer], layerUv) *
+                                             glm::vec3(info.loaded.color);
+                                }
+                                sum += color;
+                            }
+                        }
+                        sum /= static_cast<float>(kSuper * kSuper);
+                        const int row = kAtlasSize - 1 - (ay + ty); // file rows run top-down
+                        uint8_t* out = &atlases[static_cast<size_t>(atlas)][(static_cast<size_t>(row) * kAtlasSize + ax + tx) * 4u];
+                        for (int c = 0; c < 3; ++c)
+                            out[c] = static_cast<uint8_t>(std::clamp(sum[c] * 255.0f + 0.5f, 0.0f, 255.0f));
+                    }
+                }
+            }
+            // Write each page beside the other export temporaries, named by content.
+            std::error_code ec;
+            const fs::path bakeDir = fs::temp_directory_path(ec) / "mipsync-terrain-bake";
+            fs::create_directories(bakeDir, ec);
+            for (const auto& pixels : atlases) {
+                uint64_t hash = 1469598103934665603ull;
+                for (uint8_t b : pixels) hash = (hash ^ b) * 1099511628211ull;
+                char name[48];
+                std::snprintf(name, sizeof(name), "terrain_%016llx.png", static_cast<unsigned long long>(hash));
+                const fs::path file = bakeDir / name;
+                if (!fs::exists(file, ec) &&
+                    !stbi_write_png(PathUtf8::ToString(file).c_str(), kAtlasSize, kAtlasSize, 4, pixels.data(), kAtlasSize * 4)) {
+                    MIPSYNC_WARN("PS1 terrain bake could not write '{}'", PathUtf8::ToString(file));
+                    atlasMaterialSlots.push_back(0);
+                    continue;
+                }
+                if (mesh.faceMaterialPaths.size() >= 254u) {
+                    atlasMaterialSlots.push_back(0);
+                    continue;
+                }
+                mesh.faceMaterialPaths.push_back(std::string(kPs1TerrainBakePrefix) + PathUtf8::ToString(file));
+                atlasMaterialSlots.push_back(static_cast<uint8_t>(mesh.faceMaterialPaths.size()));
+            }
+            mesh.bakedRepeatUvs = true; // atlas UVs share the eight-repeat UV space
+        }
+
+        // Layer per triangle (0 = base material, N = layers[N - 1]) for cells
+        // not baked: pure cells take their layer; blended cells that did not
+        // fit the atlas fall back to an ordered dither.
+        std::vector<int> triLayers(static_cast<size_t>(cellCount * 2), 0);
+        for (int z = 0; z < exportSubdivisions && painted; ++z) {
+            for (int x = 0; x < exportSubdivisions; ++x) {
+                const int cell = z * exportSubdivisions + x;
+                for (int k = 0; k < 2; ++k) {
+                    int chosen = pureLayer[static_cast<size_t>(cell)];
+                    if (chosen < 0) {
                         // Centroids of tl-bl-tr and tr-bl-br.
                         const float cu = (x + (k == 0 ? 1.0f / 3.0f : 2.0f / 3.0f)) / exportSubdivisions;
                         const float cv = (z + (k == 0 ? 1.0f / 3.0f : 2.0f / 3.0f)) / exportSubdivisions;
                         const float threshold = (kBayer[(z & 3) * 4 + ((x * 2 + k) & 3)] + 0.5f) / 16.0f;
-                        int chosen = 0;
+                        chosen = 0;
                         for (int layer = static_cast<int>(layers.size()) - 1; layer >= 0; --layer) {
                             const LayerInfo& info = layers[static_cast<size_t>(layer)];
                             if (!info.valid) continue;
@@ -851,9 +1047,8 @@ static std::string RegisterTerrainMeshFromJson(const json& terrain, Ps1SceneExpo
                             const float t = std::fmod(threshold + 0.618034f * static_cast<float>(layer), 1.0f);
                             if (weightAt(info, cu, cv) > t) { chosen = layer + 1; break; }
                         }
-                        triLayers[static_cast<size_t>((z * exportSubdivisions + x) * 2 + k)] = chosen;
-                        painted |= chosen != 0;
                     }
+                    triLayers[static_cast<size_t>(cell * 2 + k)] = chosen;
                 }
             }
         }
@@ -866,15 +1061,33 @@ static std::string RegisterTerrainMeshFromJson(const json& terrain, Ps1SceneExpo
                 z = std::clamp(z, 0, exportSubdivisions);
                 return data.heights[static_cast<size_t>(z * row + x)];
             };
+            // The entity's material transform is applied to every mesh UV on
+            // export; faces with their own texture pre-apply its inverse.
+            glm::vec2 entityTiling(1.0f), entityOffset(0.0f);
+            {
+                Material base;
+                std::string error;
+                if (!baseMaterialPath.empty() &&
+                    Material::Load(AssetManager::Get().ToAbsolute(baseMaterialPath), base, error)) {
+                    entityTiling = base.mainTextureTiling;
+                    entityOffset = base.mainTextureOffset;
+                }
+                for (int axis = 0; axis < 2; ++axis)
+                    if (std::abs(entityTiling[axis]) < 1e-4f) entityTiling[axis] = 1.0f;
+            }
+            const float repeatSpan = mesh.bakedRepeatUvs ? kPs1BakedTextureRepeats : 1.0f;
             // Unshared vertices per triangle: each has its own UVs and material slot.
             for (int z = 0; z < exportSubdivisions; ++z) {
                 for (int x = 0; x < exportSubdivisions; ++x) {
+                    const int cell = z * exportSubdivisions + x;
+                    const AtlasCell& baked = atlasCells[static_cast<size_t>(cell)];
+                    const uint8_t bakedSlot = baked.atlas >= 0 ? atlasMaterialSlots[static_cast<size_t>(baked.atlas)] : 0;
                     // Same winding as Mesh::CreateTerrainFromData: tl, bl, tr, then tr, bl, br.
                     const int tris[2][3][2] = { { { x, z }, { x, z + 1 }, { x + 1, z } },
                                                 { { x + 1, z }, { x, z + 1 }, { x + 1, z + 1 } } };
                     for (int k = 0; k < 2; ++k) {
-                        const int layer = triLayers[static_cast<size_t>((z * exportSubdivisions + x) * 2 + k)];
-                        const LayerInfo* info = layer > 0 ? &layers[static_cast<size_t>(layer - 1)] : nullptr;
+                        const int layer = triLayers[static_cast<size_t>(cell * 2 + k)];
+                        const LayerInfo* info = !bakedSlot && layer > 0 ? &layers[static_cast<size_t>(layer - 1)] : nullptr;
                         const uint32_t base = static_cast<uint32_t>(mesh.colors.size());
                         for (const auto& c : tris[k]) {
                             const float px = -half + c[0] * step, pz = -half + c[1] * step;
@@ -882,8 +1095,17 @@ static std::string RegisterTerrainMeshFromJson(const json& terrain, Ps1SceneExpo
                             n = glm::length(n) > 0.0f ? glm::normalize(n) : glm::vec3(0, 1, 0);
                             glm::vec2 uv(static_cast<float>(c[0]) / exportSubdivisions, static_cast<float>(c[1]) / exportSubdivisions);
                             uint32_t color = data.colors[static_cast<size_t>(c[1] * row + c[0])] & 0xFFFFFF00u;
-                            if (info) {
+                            if (bakedSlot) {
+                                // The cell's square in its atlas page, inset half a texel.
+                                const int ax = (baked.slot % cellsPerRow) * cellPx, ay = (baked.slot / cellsPerRow) * cellPx;
+                                const glm::vec2 atlasUv(
+                                    (ax + 0.5f + (c[0] - x) * (cellPx - 1.0f)) / kAtlasSize,
+                                    (ay + 0.5f + (c[1] - z) * (cellPx - 1.0f)) / kAtlasSize);
+                                uv = (atlasUv * repeatSpan - entityOffset) / entityTiling;
+                                color |= bakedSlot;
+                            } else if (info) {
                                 uv = uv * (size / info->tileSize) * info->loaded.mainTextureTiling + info->loaded.mainTextureOffset;
+                                uv = (uv - entityOffset) / entityTiling;
                                 auto mul = [](uint32_t a, float b) { return static_cast<uint32_t>(std::clamp(a * b + 0.5f, 0.0f, 255.0f)); };
                                 color = (mul((color >> 24) & 0xFFu, info->loaded.color.r) << 24) |
                                         (mul((color >> 16) & 0xFFu, info->loaded.color.g) << 16) |
@@ -3931,7 +4153,7 @@ void FlattenEntityJson(const json& ent, Ps1SceneExportResult& result, uint32_t& 
                     e.meshPath = RegisterImportedMeshPart(e.meshPath, mr["meshPart"].get<int>(),
                         e.materialPath + "|" + e.texturePath, result);
             } else if (e.meshKind == 4 && ent.contains("terrain"))
-                e.meshPath = RegisterTerrainMeshFromJson(ent["terrain"], result);
+                e.meshPath = RegisterTerrainMeshFromJson(ent["terrain"], result, e.materialPath, e.texturePath);
             else if (e.meshKind == 4 && (ent.contains("proModeler") || ent.contains("proBuilder"))) {
                 const std::string pmKey = ent.contains("proModeler") ? "proModeler" : "proBuilder";
                 e.meshPath = RegisterProModelerMeshFromJson(ent[pmKey], result);
