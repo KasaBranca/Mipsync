@@ -1279,6 +1279,20 @@ static void gte_shade_textured_smooth_normal(const SVECTOR* n, const SVECTOR* ve
     gte_shade_normal(n, vertex, base_r, base_g, base_b, out_r, out_g, out_b);
 }
 
+/* Per-vertex light for smooth (Gouraud) meshes: the GTE with the vertex
+ * normal, times the per-vertex paint colour on vertex-lit meshes (terrain). */
+static void mesh_vertex_light(const ps1_mesh* m, uint16_t vi,
+                              uint8_t base_r, uint8_t base_g, uint8_t base_b,
+                              uint8_t* out_r, uint8_t* out_g, uint8_t* out_b) {
+    gte_shade_normal(&m->norms[vi], &m->verts[vi], base_r, base_g, base_b, out_r, out_g, out_b);
+    if ((m->flags & PS1_MESH_FLAG_VERTEX_LIT) && m->vertex_colors) {
+        const uint8_t* c = &m->vertex_colors[(uint32_t)vi * 3u];
+        *out_r = (uint8_t)(((uint16_t)*out_r * c[0]) / 255u);
+        *out_g = (uint8_t)(((uint16_t)*out_g * c[1]) / 255u);
+        *out_b = (uint8_t)(((uint16_t)*out_b * c[2]) / 255u);
+    }
+}
+
 static SVECTOR mesh_face_center(const ps1_mesh* mesh, const ps1_mesh_tri* face) {
     SVECTOR center = { 0, 0, 0, 0 };
     /* Every caller uses this position only for lighting. Unlit does not
@@ -3682,7 +3696,9 @@ static int draw_entity(char** pri, const char* packet_end, uint32_t* ot, const p
                 ps1_texture_width((unsigned int)ent->texture_index) > 0 &&
                 ps1_texture_height((unsigned int)ent->texture_index) > 0;
             const int is_terrain = (m->flags & PS1_MESH_FLAG_TERRAIN) != 0;
-            const int is_smooth = (m->flags & PS1_MESH_FLAG_SMOOTH) != 0;
+            const int is_vertex_lit =
+                (m->flags & PS1_MESH_FLAG_VERTEX_LIT) != 0 && m->vertex_colors != 0;
+            const int is_smooth = (m->flags & PS1_MESH_FLAG_SMOOTH) != 0 || is_vertex_lit;
             if (rigid_frame) {
                 uint32_t light_mask = m->rigid_light_bin_mask;
                 int light_bin;
@@ -3717,7 +3733,8 @@ static int draw_entity(char** pri, const char* packet_end, uint32_t* ot, const p
                 use_tex ? (int)ps1_texture_u_offset((unsigned int)ent->texture_index) : 0;
             const int tex_voff =
                 use_tex ? (int)ps1_texture_v_offset((unsigned int)ent->texture_index) : 0;
-            if (is_smooth && !is_terrain && !rigid_frame) {
+            /* Small smooth objects sort as one; a vertex-lit terrain spans the view. */
+            if (is_smooth && !is_vertex_lit && !is_terrain && !rigid_frame) {
                 static const SVECTOR origin = { 0, 0, 0, 0 };
                 VECTOR center_camera;
                 transform_point(&composed, &origin, &center_camera);
@@ -4064,14 +4081,12 @@ static int draw_entity(char** pri, const char* packet_end, uint32_t* ot, const p
                             continue;
                         }
                         if (use_tex) {
-                            gte_shade_textured_smooth_normal(
-                                &m->norms[vi], &m->verts[vi], base_r, base_g, base_b,
+                            mesh_vertex_light(m, vi, base_r, base_g, base_b,
                                 &s_static_light_cache[static_vertex_offset + vi][0],
                                 &s_static_light_cache[static_vertex_offset + vi][1],
                                 &s_static_light_cache[static_vertex_offset + vi][2]);
                         } else {
-                            gte_shade_normal(
-                                &m->norms[vi], &m->verts[vi], base_r, base_g, base_b,
+                            mesh_vertex_light(m, vi, base_r, base_g, base_b,
                                 &s_static_light_cache[static_vertex_offset + vi][0],
                                 &s_static_light_cache[static_vertex_offset + vi][1],
                                 &s_static_light_cache[static_vertex_offset + vi][2]);
@@ -4733,29 +4748,26 @@ static int draw_entity(char** pri, const char* packet_end, uint32_t* ot, const p
                                 src[2].b = s_static_light_cache[static_vertex_offset + t->i2][2];
                             } else {
                                 if (use_tex) {
-                                    gte_shade_textured_smooth_normal(
-                                        &m->norms[t->i0], &m->verts[t->i0], base_r, base_g, base_b,
+                                    mesh_vertex_light(m, t->i0, base_r, base_g, base_b,
                                         &sr, &sg, &sb);
                                 } else {
-                                    gte_shade_normal(&m->norms[t->i0], &m->verts[t->i0], base_r, base_g, base_b,
+                                    mesh_vertex_light(m, t->i0, base_r, base_g, base_b,
                                                      &sr, &sg, &sb);
                                 }
                                 src[0].r = sr; src[0].g = sg; src[0].b = sb;
                                 if (use_tex) {
-                                    gte_shade_textured_smooth_normal(
-                                        &m->norms[t->i1], &m->verts[t->i1], base_r, base_g, base_b,
+                                    mesh_vertex_light(m, t->i1, base_r, base_g, base_b,
                                         &sr, &sg, &sb);
                                 } else {
-                                    gte_shade_normal(&m->norms[t->i1], &m->verts[t->i1], base_r, base_g, base_b,
+                                    mesh_vertex_light(m, t->i1, base_r, base_g, base_b,
                                                      &sr, &sg, &sb);
                                 }
                                 src[1].r = sr; src[1].g = sg; src[1].b = sb;
                                 if (use_tex) {
-                                    gte_shade_textured_smooth_normal(
-                                        &m->norms[t->i2], &m->verts[t->i2], base_r, base_g, base_b,
+                                    mesh_vertex_light(m, t->i2, base_r, base_g, base_b,
                                         &sr, &sg, &sb);
                                 } else {
-                                    gte_shade_normal(&m->norms[t->i2], &m->verts[t->i2], base_r, base_g, base_b,
+                                    mesh_vertex_light(m, t->i2, base_r, base_g, base_b,
                                                      &sr, &sg, &sb);
                                 }
                                 src[2].r = sr; src[2].g = sg; src[2].b = sb;
@@ -5129,9 +5141,9 @@ static int draw_entity(char** pri, const char* packet_end, uint32_t* ot, const p
                             g2 = s_static_light_cache[static_vertex_offset + t->i2][1];
                             b2 = s_static_light_cache[static_vertex_offset + t->i2][2];
                         } else {
-                            gte_shade_textured_smooth_normal(&m->norms[t->i0], &m->verts[t->i0], base_r, base_g, base_b, &r0, &g0, &b0);
-                            gte_shade_textured_smooth_normal(&m->norms[t->i1], &m->verts[t->i1], base_r, base_g, base_b, &r1, &g1, &b1);
-                            gte_shade_textured_smooth_normal(&m->norms[t->i2], &m->verts[t->i2], base_r, base_g, base_b, &r2, &g2, &b2);
+                            mesh_vertex_light(m, t->i0, base_r, base_g, base_b, &r0, &g0, &b0);
+                            mesh_vertex_light(m, t->i1, base_r, base_g, base_b, &r1, &g1, &b1);
+                            mesh_vertex_light(m, t->i2, base_r, base_g, base_b, &r2, &g2, &b2);
                         }
                         /* Preserve texture detail throughout the fade. Fully
                          * fogged faces use the opaque branch above; partial fog
@@ -5293,9 +5305,9 @@ static int draw_entity(char** pri, const char* packet_end, uint32_t* ot, const p
                             g2 = s_static_light_cache[static_vertex_offset + t->i2][1];
                             b2 = s_static_light_cache[static_vertex_offset + t->i2][2];
                         } else {
-                            gte_shade_normal(&m->norms[t->i0], &m->verts[t->i0], base_r, base_g, base_b, &r0, &g0, &b0);
-                            gte_shade_normal(&m->norms[t->i1], &m->verts[t->i1], base_r, base_g, base_b, &r1, &g1, &b1);
-                            gte_shade_normal(&m->norms[t->i2], &m->verts[t->i2], base_r, base_g, base_b, &r2, &g2, &b2);
+                            mesh_vertex_light(m, t->i0, base_r, base_g, base_b, &r0, &g0, &b0);
+                            mesh_vertex_light(m, t->i1, base_r, base_g, base_b, &r1, &g1, &b1);
+                            mesh_vertex_light(m, t->i2, base_r, base_g, base_b, &r2, &g2, &b2);
                         }
                         apply_scene_fog_vertex3(
                             z0, z1, z2,

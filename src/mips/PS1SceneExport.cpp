@@ -1149,6 +1149,7 @@ static std::string RegisterTerrainMeshFromJson(const json& terrain, Ps1SceneExpo
             mesh.bakedRepeatUvs = !tileAligned;
         }
         mesh.tileAlignedUvs = tileAligned;
+        mesh.terrainVertexLight = true;
 
         // Layer per triangle (0 = base material, N = layers[N - 1]) for cells
         // not baked: pure cells take their layer; blended cells that did not
@@ -3468,6 +3469,16 @@ static bool IsProModelerMeshKey(const std::string& key) {
            key.rfind("primitivesphere://", 0) == 0 ||
            key.rfind("primitivemesh://", 0) == 0;
 }
+
+/// Painted terrains are lit per vertex and drawn Gouraud shaded, so slopes
+/// shade smoothly instead of facet by facet.
+static bool IsVertexLitTerrain(const Ps1SceneExportResult& data, const std::string& key) {
+    for (const Ps1ProModelerMeshData& mesh : data.proModelerMeshes)
+        if (mesh.key == key)
+            return mesh.terrainVertexLight;
+    return false;
+}
+
 
 static bool IsCollisionMeshKey(const std::string& key) {
     static constexpr const char* suffix = "#collision";
@@ -7111,6 +7122,7 @@ bool EmitMeshDataC(const std::string& projectRoot, Ps1SceneExportResult& data,
         // entity pivot, which may be far outside long or asymmetrical meshes.
         std::vector<uint16_t> meshBoundsRadii(data.meshPaths.size(), 1024u);
         std::vector<uint32_t> meshRigidLightBinMasks(data.meshPaths.size(), 0u);
+        std::vector<bool> meshVertexLit(data.meshPaths.size(), false);
         std::vector<size_t> meshVertexCounts(data.meshPaths.size(), 0u);
         std::vector<size_t> meshTriangleCounts(data.meshPaths.size(), 0u);
         std::vector<size_t> skinnedTopologyBase(data.meshPaths.size(), SIZE_MAX);
@@ -7141,6 +7153,7 @@ bool EmitMeshDataC(const std::string& projectRoot, Ps1SceneExportResult& data,
             const bool isCollisionMesh = IsCollisionMeshKey(rel);
             const std::string sourceRel = CollisionMeshSourceKey(rel);
             const bool isTerrainMesh = IsTerrainMeshKey(sourceRel);
+            const bool isVertexLitTerrain = !IsCollisionMeshKey(rel) && IsVertexLitTerrain(data, sourceRel);
             const bool isProModelerMesh = IsProModelerMeshKey(sourceRel);
             const bool isAuthoredProModelerMesh =
                 sourceRel.rfind("promodelerdata://", 0) == 0 ||
@@ -7747,6 +7760,19 @@ bool EmitMeshDataC(const std::string& projectRoot, Ps1SceneExportResult& data,
                     << static_cast<int>(faceTextureIndex) << " },\n";
             }
             out << "};\n\n";
+            if (isVertexLitTerrain) {
+                // Paint and layer colour per vertex (255 = white); the runtime
+                // lights each vertex with the scene lights and interpolates.
+                out << "static const uint8_t k_ps1_mesh_" << mi << "_vertex_colors[] = {\n";
+                for (size_t vi = 0; vi < vcount; ++vi) {
+                    const Vertex& v = simp.verts[vi];
+                    out << "    " << static_cast<int>(ToByte01(v.color.r)) << ", "
+                        << static_cast<int>(ToByte01(v.color.g)) << ", "
+                        << static_cast<int>(ToByte01(v.color.b)) << ",\n";
+                }
+                out << "};\n\n";
+                meshVertexLit[mi] = true;
+            }
             }
         }
 
@@ -7768,7 +7794,9 @@ bool EmitMeshDataC(const std::string& projectRoot, Ps1SceneExportResult& data,
                                       skinnedTopologyBase[mi] != SIZE_MAX
                 ? skinnedTopologyBase[mi] : mi;
             std::string meshFlags = "0";
-            if (isTerrainMesh)
+            if (meshVertexLit[mi])
+                meshFlags = "PS1_MESH_FLAG_VERTEX_LIT";
+            else if (isTerrainMesh)
                 meshFlags = "PS1_MESH_FLAG_TERRAIN";
             if (isSmoothMesh)
                 meshFlags = meshFlags == "0" ? "PS1_MESH_FLAG_SMOOTH"
@@ -7798,6 +7826,8 @@ bool EmitMeshDataC(const std::string& projectRoot, Ps1SceneExportResult& data,
                 << (IsSkinnedAnimMeshKey(rel) &&
                     !(mi < data.meshViewModelVariants.size() && data.meshViewModelVariants[mi])
                     ? "k_ps1_mesh_" + std::to_string(mi) + "_face_norms" : "0")
+                << ", "
+                << (meshVertexLit[mi] ? "k_ps1_mesh_" + std::to_string(mi) + "_vertex_colors" : std::string("0"))
                 << " },\n";
         }
         out << "};\n";

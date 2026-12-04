@@ -275,6 +275,8 @@ struct Ps1ProModelerMeshData {
     /// Every face's UVs lie within one texture repeat (aligned terrain cells),
     /// so textures are used whole, never packed eight repeats to a texture.
     bool tileAlignedUvs = false;
+    /// A painted terrain: lit per vertex and Gouraud shaded on the PS1.
+    bool terrainVertexLight = false;
 };
 
 struct Ps1SkinnedAnimMeshData {

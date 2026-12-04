@@ -50,6 +50,9 @@ typedef struct ps1_mesh {
     /* Baked character poses share topology, but their lighting directions
      * must follow deformation instead of retaining the first pose's normals. */
     const SVECTOR*      face_norms;
+    /* PS1_MESH_FLAG_VERTEX_LIT: paint colour per vertex (RGB, 255 = white),
+     * multiplied into per-vertex scene lighting and drawn Gouraud shaded. */
+    const uint8_t*      vertex_colors;
 } ps1_mesh;
 
 static inline SVECTOR ps1_mesh_face_normal(const ps1_mesh* mesh,
@@ -61,6 +64,7 @@ static inline SVECTOR ps1_mesh_face_normal(const ps1_mesh* mesh,
 
 #define PS1_MESH_FLAG_TERRAIN 1
 #define PS1_MESH_FLAG_SMOOTH  2
+#define PS1_MESH_FLAG_VERTEX_LIT 4
 
 typedef enum {
     PS1_RENDER_PRESET_PROP = 0,
