@@ -25,6 +25,9 @@ inline constexpr const char* kDefaultMaterial = "builtin/default.nmat";
 inline constexpr const char* kDefaultTexture = "builtin/default.png";
 /// Material new terrains start with: a finer checkerboard sized for large ground.
 inline constexpr const char* kTerrainMaterial = "builtin/terrain.nmat";
+/// Font for Text components without one (Noto Sans JP, SIL OFL 1.1). Its
+/// bake size follows each Text's Font Size.
+inline constexpr const char* kDefaultFont = "builtin/NotoSansJP-Regular.otf";
 
 /// True for "builtin" itself and anything below it ('/' or '\\' separated).
 bool IsBuiltinPath(std::string_view projectRelPath);

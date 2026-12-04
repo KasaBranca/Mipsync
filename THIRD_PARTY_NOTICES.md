@@ -13,6 +13,7 @@ This inventory covers third-party code and assets present in, or fetched by, the
 | tinyobjloader | 2.x single header | `extern/tinyobjloader/tiny_obj_loader.h` | MIT | License block at start of the header |
 | fast_float portions in tinyobjloader | Embedded implementation | `extern/tinyobjloader/tiny_obj_loader.h` | MIT, Apache-2.0, or Boost-1.0 | Complete alternative-license notices embedded in the header |
 | Inter | Regular, Medium, SemiBold font files | `resources/fonts/` | SIL Open Font License 1.1 | `resources/fonts/LICENSE.txt` |
+| Noto Sans JP | Regular (subset OTF from notofonts/noto-cjk), the default UI Text font baked into PS1 builds | `resources/builtin/NotoSansJP-Regular.otf` | SIL Open Font License 1.1 | `resources/licenses/NotoSansJP-OFL.txt` |
 
 ## Downloaded by CMake at configure time
 

@@ -201,6 +201,7 @@ struct Ps1ExportedUiElement {
 /// A TTF/OTF font baked for the PS1: 4-bit CLUT atlas pages in VRAM.
 struct Ps1ExportedUiFont {
     std::string path;
+    int sizeOverride = 0; // the default font bakes at each Text's size
     BakedFont font;
     std::vector<uint8_t> pageTextureIndices; // 1+ into texturePaths
 };

@@ -22,12 +22,20 @@ struct FontRenderData {
 /// Baked font for a project-relative font path. `usedText` feeds
 /// FontCharset::UsedText. Rebakes when the font, its settings or the used
 /// text change. Null when the file cannot be read.
-const FontRenderData* GetFontRenderData(const std::string& projectRelPath, const std::string& usedText);
+/// `sizeOverride` > 0 bakes at that size instead of the import setting (the
+/// default font follows each Text's Font Size).
+const FontRenderData* GetFontRenderData(const std::string& projectRelPath, const std::string& usedText,
+                                        int sizeOverride = 0);
+
+/// The font a Text draws with: its own, or the built-in default.
+std::string EffectiveTextFontPath(const std::string& fontPath);
+/// Bake size for a Text's PS1 font size: the default font matches it.
+int DefaultFontBakeSize(int ps1FontSize);
 
 /// Drop a cached font (its settings were edited).
 void InvalidateFontRenderData(const std::string& projectRelPath);
 
-/// The text of every enabled Text in the scene that uses this font.
+/// The text of every Text in the scene that draws with this font.
 std::string CollectFontUsedText(Scene& scene, const std::string& projectRelPath);
 
 } // namespace MipsyncEngine

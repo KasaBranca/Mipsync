@@ -658,8 +658,12 @@ void UIRenderer::Render(Scene& scene, const Camera& camera, int viewportWidth, i
     auto drawText = [&](const UIRect& rect, UITextAlignment alignment, const std::string& textStr,
                         float fontSize, const glm::vec4& color, bool pixelSpace,
                         const glm::mat4& canvasWorld, const std::string& fontPath = std::string{}) {
-        if (!fontPath.empty()) {
-            if (const FontRenderData* data = GetFontRenderData(fontPath, CollectFontUsedText(scene, fontPath))) {
+        if (!textStr.empty()) {
+            const std::string path = EffectiveTextFontPath(fontPath);
+            const int sizeOverride = fontPath.empty()
+                ? DefaultFontBakeSize(Ps1UiFontSize(fontSize, layoutHf)) : 0;
+            if (const FontRenderData* data =
+                    GetFontRenderData(path, CollectFontUsedText(scene, path), sizeOverride)) {
                 drawFontText(*data, rect, alignment, textStr, fontSize, color, pixelSpace, canvasWorld);
                 return;
             }

@@ -6674,6 +6674,8 @@ void EditorApp::DrawFontAssetInspector(const std::string& projectRelPath) {
     }
     FontImportSettings& settings = s_Settings;
     bool changed = false;
+    // The built-in default font ships read-only; its size follows each Text.
+    const bool builtin = BuiltinAssets::IsBuiltinPath(projectRelPath);
 
     ImGui::TextColored(EditorTheme::TextSecondary, "Font Import Settings");
     ImGui::TextWrapped("%s", projectRelPath.c_str());
@@ -6686,6 +6688,12 @@ void EditorApp::DrawFontAssetInspector(const std::string& projectRelPath) {
         ImGui::TextUnformatted(s_Family.c_str());
         return false;
     });
+    if (builtin) {
+        ImGui::TextColored(EditorTheme::TextMuted,
+                           "Built-in default font (SIL Open Font License 1.1). Texts without a font use it, "
+                           "baked at each Text's Font Size.");
+        ImGui::BeginDisabled();
+    }
     changed |= DrawInspectorPropertyRow("Font Size", [&] {
         return ImGui::DragInt("##value", &settings.size, 0.2f, kFontMinSize, kFontMaxSize, "%d px",
                               ImGuiSliderFlags_AlwaysClamp);
@@ -6728,6 +6736,10 @@ void EditorApp::DrawFontAssetInspector(const std::string& projectRelPath) {
         ImGui::TextUnformatted("4-bit CLUT");
         return false;
     });
+    if (builtin) {
+        ImGui::EndDisabled();
+        changed = false;
+    }
 
     const std::string usedText = CollectFontUsedText(m_Engine->GetScene(), projectRelPath);
     if (changed) {
@@ -6745,7 +6757,7 @@ void EditorApp::DrawFontAssetInspector(const std::string& projectRelPath) {
         if (ImGui::InputText("##font_preview_text", buffer, sizeof(buffer))) {
             settings.previewText = buffer;
         }
-        if (ImGui::IsItemDeactivatedAfterEdit())
+        if (ImGui::IsItemDeactivatedAfterEdit() && !builtin)
             SaveFontImportSettings(absolute, settings);
     }
     const float width = ImGui::GetContentRegionAvail().x;
@@ -8406,7 +8418,7 @@ void EditorApp::DrawInspectorPanel() {
                         uiText->text = textBuffer;
                     InspectorColorEdit4("Color", glm::value_ptr(uiText->color));
                     if (DrawAssetReferenceField(this, "Font", AssetKind::Font, uiText->fontPath,
-                                                "PS1 Built-in")) {
+                                                "Noto Sans JP (Default)")) {
                         RecordUndoSnapshot();
                         m_SceneDirty = true;
                     }

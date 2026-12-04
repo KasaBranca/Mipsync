@@ -1,6 +1,7 @@
 #include "FontAtlasCache.h"
 
 #include "../assets/AssetManager.h"
+#include "../assets/BuiltinAssets.h"
 #include "../core/Log.h"
 #include "../renderer/Texture.h"
 #include "../scene/Scene.h"
@@ -32,17 +33,28 @@ std::string FileStamp(const std::string& absolutePath) {
 
 } // namespace
 
-const FontRenderData* GetFontRenderData(const std::string& projectRelPath, const std::string& usedText) {
+std::string EffectiveTextFontPath(const std::string& fontPath) {
+    return fontPath.empty() ? std::string(BuiltinAssets::kDefaultFont) : fontPath;
+}
+
+int DefaultFontBakeSize(int ps1FontSize) {
+    return std::clamp(ps1FontSize, 8, kFontMaxSize);
+}
+
+const FontRenderData* GetFontRenderData(const std::string& projectRelPath, const std::string& usedText,
+                                        int sizeOverride) {
     if (projectRelPath.empty())
         return nullptr;
-    CacheEntry& entry = Cache()[projectRelPath];
+    CacheEntry& entry = Cache()[projectRelPath + "@" + std::to_string(sizeOverride)];
     const auto now = std::chrono::steady_clock::now();
     // Settings and file stamps are read at most twice a second.
     if (!entry.valid || now - entry.checked > std::chrono::milliseconds(500) ||
         (entry.data.settings.charset == FontCharset::UsedText &&
          entry.key.find(usedText) == std::string::npos)) {
         const std::string absolute = AssetManager::Get().ToAbsolute(projectRelPath);
-        const FontImportSettings settings = LoadFontImportSettings(absolute);
+        FontImportSettings settings = LoadFontImportSettings(absolute);
+        if (sizeOverride > 0)
+            settings.size = sizeOverride;
         const std::string key = settings.CacheKey() + "|" + FileStamp(absolute) + "|" +
                                 (settings.charset == FontCharset::UsedText ? usedText : std::string{});
         entry.checked = now;
@@ -73,14 +85,16 @@ const FontRenderData* GetFontRenderData(const std::string& projectRelPath, const
 }
 
 void InvalidateFontRenderData(const std::string& projectRelPath) {
-    Cache().erase(projectRelPath);
+    const std::string prefix = projectRelPath + "@";
+    for (auto it = Cache().begin(); it != Cache().end();)
+        it = it->first.compare(0, prefix.size(), prefix) == 0 ? Cache().erase(it) : std::next(it);
 }
 
 std::string CollectFontUsedText(Scene& scene, const std::string& projectRelPath) {
     std::string text;
     for (const auto& entity : scene.GetEntities()) {
         const auto* uiText = entity->GetComponent<UITextComponent>();
-        if (uiText && uiText->fontPath == projectRelPath) {
+        if (uiText && EffectiveTextFontPath(uiText->fontPath) == projectRelPath) {
             text += uiText->text;
             text += '\n';
         }

@@ -507,29 +507,40 @@ void ResolveEntityAppearances(const std::string& projectRoot, const fs::path& sc
     // editor does, and register the atlas pages as 4-bit textures.
     data.uiFonts.clear();
     data.indexedTexturePages.clear();
+    // Texts without a font use the built-in default, baked at their size.
+    auto effectivePath = [](const Ps1ExportedUiElement& ui) {
+        return ui.fontPath.empty() ? std::string(BuiltinAssets::kDefaultFont) : ui.fontPath;
+    };
     for (auto& ui : data.uiElements) {
         ui.fontIndex = 0;
-        if (ui.kind != 2 || ui.fontPath.empty())
+        if (ui.kind != 2)
             continue;
-        auto found = std::find_if(data.uiFonts.begin(), data.uiFonts.end(),
-                                  [&](const Ps1ExportedUiFont& f) { return f.path == ui.fontPath; });
+        const std::string fontPath = effectivePath(ui);
+        const int sizeOverride = ui.fontPath.empty() ? std::clamp(int(ui.fontSize), 8, kFontMaxSize) : 0;
+        auto found = std::find_if(data.uiFonts.begin(), data.uiFonts.end(), [&](const Ps1ExportedUiFont& f) {
+            return f.path == fontPath && f.sizeOverride == sizeOverride;
+        });
         if (found == data.uiFonts.end()) {
             std::string usedText;
             for (const auto& other : data.uiElements)
-                if (other.kind == 2 && other.fontPath == ui.fontPath)
+                if (other.kind == 2 && effectivePath(other) == fontPath)
                     usedText += data.uiTextBlob.substr(other.textOffset, other.textLength) + "\n";
-            const std::string abs = PathUtf8::ToString(BuiltinAssets::ResolveAssetPath(root, ui.fontPath));
-            const FontImportSettings settings = LoadFontImportSettings(abs);
+            const std::string abs = PathUtf8::ToString(BuiltinAssets::ResolveAssetPath(root, fontPath));
+            FontImportSettings settings = LoadFontImportSettings(abs);
+            if (sizeOverride > 0)
+                settings.size = sizeOverride;
             Ps1ExportedUiFont font;
-            font.path = ui.fontPath;
+            font.path = fontPath;
+            font.sizeOverride = sizeOverride;
             std::string error;
             if (!BakeFont(abs, settings, FontCodepoints(settings, usedText), font.font, error)) {
-                MIPSYNC_WARN("PS1 UI font '{}': {}; using the built-in font", ui.fontPath, error);
+                MIPSYNC_WARN("PS1 UI font '{}': {}; using the PS1 pixel font", fontPath, error);
                 continue;
             }
             bool full = false;
             for (size_t page = 0; page < font.font.pages.size(); ++page) {
-                const std::string key = "mipsyncfont://" + ui.fontPath + "#" + std::to_string(page);
+                const std::string key = "mipsyncfont://" + fontPath + "@" + std::to_string(sizeOverride) +
+                                        "#" + std::to_string(page);
                 const uint8_t index = RegisterTexturePath(data.texturePaths, texIndexByPath, key);
                 if (!index) { full = true; break; }
                 data.indexedTexturePages[key] = font.font.pages[page];
@@ -538,9 +549,9 @@ void ResolveEntityAppearances(const std::string& projectRoot, const fs::path& sc
             if (full || data.uiFonts.size() >= 255)
                 continue;
             if (!font.font.missing.empty())
-                MIPSYNC_WARN("PS1 UI font '{}': {} characters are not in the font", ui.fontPath,
+                MIPSYNC_WARN("PS1 UI font '{}': {} characters are not in the font", fontPath,
                              font.font.missing.size());
-            MIPSYNC_INFO("PS1 UI font '{}': {} px, {} glyphs, {} atlas page(s)", ui.fontPath,
+            MIPSYNC_INFO("PS1 UI font '{}': {} px, {} glyphs, {} atlas page(s)", fontPath,
                          font.font.size, font.font.glyphs.size(), font.font.pages.size());
             data.uiFonts.push_back(std::move(font));
             found = data.uiFonts.end() - 1;
@@ -5103,8 +5114,14 @@ static void BuildUiGlyphs(Ps1SceneExportResult& outResult) {
     std::vector<uint32_t> codepoints;
     std::unordered_set<uint32_t> seen;
 
-    // Texts with a TTF/OTF font draw from its atlas instead.
+    // Texts draw from TTF/OTF atlases; the default font covers those
+    // without one. These bitmaps only back an install missing that font.
+    std::error_code fontEc;
+    if (fs::exists(BuiltinAssets::Resolve(BuiltinAssets::kDefaultFont), fontEc))
+        return;
     for (const Ps1ExportedUiElement& ui : outResult.uiElements) {
+        // Only a text whose font cannot be read falls back to these; the
+        // default font covers texts without one.
         if (ui.kind != 2 || !ui.fontPath.empty())
             continue;
         const std::string text = outResult.uiTextBlob.substr(ui.textOffset, ui.textLength);
