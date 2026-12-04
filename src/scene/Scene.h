@@ -535,6 +535,8 @@ struct UITextComponent : public Component {
     glm::vec4 color{ 1.0f, 1.0f, 1.0f, 1.0f };
     float fontSize = 18.0f;
     UITextAlignment alignment = UITextAlignment::Center;
+    /// Project-relative .ttf/.otf; empty = the built-in PS1 font.
+    std::string fontPath;
 };
 
 enum class UIConfirmKey : uint8_t {

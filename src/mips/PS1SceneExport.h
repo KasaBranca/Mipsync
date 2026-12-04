@@ -5,6 +5,7 @@
 #include "Bytecode.h"
 #include "../audio/MidiFile.h"
 #include "PS1Export.h"
+#include "../ui/BitmapFont.h"
 #include <array>
 #include <memory>
 #include <string>
@@ -193,6 +194,15 @@ struct Ps1ExportedUiElement {
     uint8_t spectrumGap = 1;
     uint16_t spectrumSensitivityQ8 = 256;
     int16_t rotationDegrees = 0;
+    std::string fontPath;   // project-relative .ttf/.otf; empty = built-in font
+    uint8_t fontIndex = 0;  // 0 = built-in; 1+ into uiFonts
+};
+
+/// A TTF/OTF font baked for the PS1: 4-bit CLUT atlas pages in VRAM.
+struct Ps1ExportedUiFont {
+    std::string path;
+    BakedFont font;
+    std::vector<uint8_t> pageTextureIndices; // 1+ into texturePaths
 };
 
 struct Ps1ExportedUiButtonRect {
@@ -389,6 +399,9 @@ struct Ps1SceneExportResult {
     std::string uiTextBlob;
     std::vector<Ps1ExportedUiGlyph> uiGlyphs;
     std::vector<uint16_t> uiGlyphRows;
+    std::vector<Ps1ExportedUiFont> uiFonts;
+    /// Font atlas pages by texture path: 256x256 CLUT indices.
+    std::unordered_map<std::string, std::vector<uint8_t>> indexedTexturePages;
 
     std::vector<Ps1ExportedAudioClip> audioClips;
 };

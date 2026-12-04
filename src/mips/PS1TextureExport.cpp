@@ -233,10 +233,40 @@ bool LoadPsxTextureFromFile(const std::string& absPath, int maxSize, PsxExported
     return true;
 }
 
+std::vector<uint32_t> BuildFontPageTim4(int vramX, int vramY, const std::vector<uint8_t>& indices) {
+    constexpr int kSide = 256;
+    std::vector<uint32_t> tim;
+    tim.reserve(2 + 3 + 8 + 3 + kSide * kSide / 8);
+    tim.push_back(0x10u);
+    tim.push_back(0x08u); /* 4 bpp with CLUT */
+    /* CLUT: 0 transparent, 1 white, 2 white with STP (50% on semi-transparent prims). */
+    uint16_t clut[16] = { 0x0000u, 0x7FFFu, 0xFFFFu };
+    tim.push_back(12u + 32u);
+    tim.push_back(static_cast<uint32_t>(kPs1FontClutX) | (static_cast<uint32_t>(kPs1FontClutY) << 16));
+    tim.push_back(16u | (1u << 16));
+    for (int i = 0; i < 16; i += 2)
+        tim.push_back(static_cast<uint32_t>(clut[i]) | (static_cast<uint32_t>(clut[i + 1]) << 16));
+    tim.push_back(12u + static_cast<uint32_t>(kSide * kSide / 2));
+    tim.push_back(static_cast<uint32_t>(static_cast<uint16_t>(vramX)) |
+                  (static_cast<uint32_t>(static_cast<uint16_t>(vramY)) << 16));
+    tim.push_back(static_cast<uint32_t>(kSide / 4) | (static_cast<uint32_t>(kSide) << 16));
+    for (int i = 0; i < kSide * kSide; i += 8) {
+        uint32_t word = 0;
+        for (int n = 0; n < 8; ++n) {
+            const size_t at = static_cast<size_t>(i + n);
+            const uint32_t v = at < indices.size() ? (indices[at] & 0xFu) : 0u;
+            word |= v << (4 * n); /* lowest nibble = leftmost texel */
+        }
+        tim.push_back(word);
+    }
+    return tim;
+}
+
 bool EmitTexturesDataC(const std::vector<std::string>& projectRelativePaths,
                        const std::string& projectRoot, const std::string& outCFile,
                        std::string& outError, const std::vector<std::string>& backgroundPaths,
-                       const std::vector<int>& textureMaxSizes) {
+                       const std::vector<int>& textureMaxSizes,
+                       const std::unordered_map<std::string, std::vector<uint8_t>>& indexedPages) {
     try {
         const fs::path cPath = PathUtf8::FromString(outCFile);
         if (cPath.has_parent_path())
@@ -263,12 +293,23 @@ bool EmitTexturesDataC(const std::vector<std::string>& projectRelativePaths,
             PsxExportedTexture tex;
             int vramX = 0;
             int vramY = 0;
+            const std::vector<uint8_t>* indexed = nullptr;
         };
         std::vector<LoadedTex> loaded;
         loaded.reserve(projectRelativePaths.size());
 
         for (size_t i = 0; i < projectRelativePaths.size(); ++i) {
             const std::string& rel = projectRelativePaths[i];
+            if (auto page = indexedPages.find(rel); page != indexedPages.end()) {
+                /* A 4-bit 256x256 page: 64 VRAM words wide, one full texture page tall. */
+                LoadedTex font;
+                font.sym = SanitizeSymbol(rel) + "_" + std::to_string(i);
+                font.tex.width = 64;
+                font.tex.height = 256;
+                font.indexed = &page->second;
+                loaded.push_back(std::move(font));
+                continue;
+            }
             std::string sourceRel;
             const bool bakedTile = ParseBakedTilePath(rel, sourceRel);
             const bool isUi = sourceRel.rfind("mipsyncui://", 0) == 0;
@@ -372,11 +413,12 @@ bool EmitTexturesDataC(const std::vector<std::string>& projectRelativePaths,
         }
         for (size_t ti = 0; ti < loaded.size(); ++ti) {
             const LoadedTex& lt = loaded[ti];
-            if (lt.sym.empty() || lt.tex.pixels565.empty())
+            if (lt.sym.empty() || (lt.tex.pixels565.empty() && !lt.indexed))
                 continue;
 
-            const std::vector<uint32_t> tim =
-                BuildTim16(lt.vramX, lt.vramY, lt.tex.width, lt.tex.height, lt.tex.pixels565);
+            const std::vector<uint32_t> tim = lt.indexed
+                ? BuildFontPageTim4(lt.vramX, lt.vramY, *lt.indexed)
+                : BuildTim16(lt.vramX, lt.vramY, lt.tex.width, lt.tex.height, lt.tex.pixels565);
             out << "static const uint32_t k_ps1_tex_" << lt.sym << "_tim[] = {\n";
             for (size_t wi = 0; wi < tim.size(); ++wi) {
                 if (wi % 6 == 0)
@@ -393,7 +435,7 @@ bool EmitTexturesDataC(const std::vector<std::string>& projectRelativePaths,
         out << "const ps1_texture_desc g_ps1_textures[] = {\n";
         for (size_t ti = 0; ti < loaded.size(); ++ti) {
             const LoadedTex& lt = loaded[ti];
-            if (lt.sym.empty() || lt.tex.pixels565.empty()) {
+            if (lt.sym.empty() || (lt.tex.pixels565.empty() && !lt.indexed)) {
                 out << "    { 0, 0, 0, 0 },\n";
                 continue;
             }

@@ -112,6 +112,7 @@ const char* AssetKindLabel(AssetKind kind) {
     case AssetKind::AnimatorController: return "AC";
     case AssetKind::AnimationClip: return "ANIM";
     case AssetKind::Audio: return "SND";
+    case AssetKind::Font: return "FNT";
     case AssetKind::Other:
     default:                  return "···";
     }
@@ -129,6 +130,7 @@ ImVec4 AssetKindColor(AssetKind kind) {
     case AssetKind::AnimatorController: return UiTokens::Component;
     case AssetKind::AnimationClip: return UiTokens::Warning;
     case AssetKind::Audio: return UiTokens::BrandSecondary;
+    case AssetKind::Font: return EditorTheme::LinkCyan;
     default:                  return EditorTheme::TextMuted;
     }
 }
@@ -346,6 +348,8 @@ AssetKind AssetBrowserPanel::ClassifyByExtension(const std::string& filename) {
     if (StrEndsWithCI(filename, ".wav") || StrEndsWithCI(filename, ".mp3") ||
         StrEndsWithCI(filename, ".vag") || StrEndsWithCI(filename, ".mid") ||
         StrEndsWithCI(filename, ".midi"))      return AssetKind::Audio;
+    if (StrEndsWithCI(filename, ".ttf") || StrEndsWithCI(filename, ".otf"))
+        return AssetKind::Font;
     return AssetKind::Other;
 }
 
@@ -416,6 +420,7 @@ const char* AssetBrowserPanel::DragDropTypeFor(AssetKind kind) {
     case AssetKind::AnimationClip: return DragDrop::kAssetAnimClip;
     case AssetKind::Script:   return DragDrop::kAssetScript;
     case AssetKind::Audio:    return DragDrop::kAssetAudio;
+    case AssetKind::Font:     return DragDrop::kAssetFont;
     default:                  return nullptr;
     }
 }

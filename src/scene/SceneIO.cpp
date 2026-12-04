@@ -647,6 +647,8 @@ json EntityComponentsToJson(const Entity& entity) {
         };
         if (!text->enabled)
             textJson["enabled"] = false;
+        if (!text->fontPath.empty())
+            textJson["font"] = text->fontPath;
         ent["uiText"] = textJson;
     }
 
@@ -1263,6 +1265,7 @@ void ApplyEntityJson(Entity& entity, const json& ent, const std::string& name) {
             Vec4FromJson(textJson["color"], text.color);
         text.fontSize = textJson.value("fontSize", text.fontSize);
         text.alignment = static_cast<UITextAlignment>(textJson.value("alignment", 0));
+        text.fontPath = textJson.value("font", std::string{});
     }
 
     if (ent.contains("uiButtonGroup")) {

@@ -32,6 +32,7 @@
 #include "MipsEditorIntegration.h"
 #include "GameViewSettings.h"
 #include "../ui/UILayout.h"
+#include "../ui/FontAtlasCache.h"
 #include "../ui/UICanvasLayout.h"
 #include "../core/Engine.h"
 #include "../core/Win32AppIcon.h"
@@ -335,7 +336,8 @@ std::vector<std::string> PathsFromDragPayload(const ImGuiPayload* payload) {
     if (payload->IsDataType(DragDrop::kAssetTexture) || payload->IsDataType(DragDrop::kAssetMaterial) ||
         payload->IsDataType(DragDrop::kAssetAnimatorController) ||
         payload->IsDataType(DragDrop::kAssetPrefab) || payload->IsDataType(DragDrop::kAssetModel) ||
-        payload->IsDataType(DragDrop::kAssetScript) || payload->IsDataType(DragDrop::kAssetAudio)) {
+        payload->IsDataType(DragDrop::kAssetScript) || payload->IsDataType(DragDrop::kAssetAudio) ||
+        payload->IsDataType(DragDrop::kAssetFont)) {
         const std::string path(static_cast<const char*>(payload->Data),
                                payload->DataSize > 0 ? payload->DataSize - 1 : 0);
         if (!path.empty())
@@ -1872,6 +1874,7 @@ bool DrawAssetReferenceField(EditorApp* editor, const char* label, AssetKind exp
             if (!payload) payload = ImGui::AcceptDragDropPayload(DragDrop::kAssetMaterial);
             if (!payload) payload = ImGui::AcceptDragDropPayload(DragDrop::kAssetPrefab);
             if (!payload) payload = ImGui::AcceptDragDropPayload(DragDrop::kAssetAudio);
+            if (!payload) payload = ImGui::AcceptDragDropPayload(DragDrop::kAssetFont);
             if (payload) {
                 const auto paths = PathsFromDragPayload(payload);
                 if (paths.size() == 1 &&
@@ -6659,6 +6662,171 @@ void EditorApp::DrawMipsScriptIdeMenuItems(const std::string& projectRelPath) {
         ImGui::EndDisabled();
 }
 
+void EditorApp::DrawFontAssetInspector(const std::string& projectRelPath) {
+    const std::string absolute = AssetManager::Get().ToAbsolute(projectRelPath);
+    static std::string s_LoadedPath;
+    static FontImportSettings s_Settings;
+    static std::string s_Family;
+    if (s_LoadedPath != projectRelPath) {
+        s_LoadedPath = projectRelPath;
+        s_Settings = LoadFontImportSettings(absolute);
+        s_Family = FontFamilyName(absolute);
+    }
+    FontImportSettings& settings = s_Settings;
+    bool changed = false;
+
+    ImGui::TextColored(EditorTheme::TextSecondary, "Font Import Settings");
+    ImGui::TextWrapped("%s", projectRelPath.c_str());
+    ImGui::Spacing();
+    ImGui::Separator();
+    ImGui::Spacing();
+
+    DrawInspectorPropertyRow("Source Font", [&] {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(s_Family.c_str());
+        return false;
+    });
+    changed |= DrawInspectorPropertyRow("Font Size", [&] {
+        return ImGui::DragInt("##value", &settings.size, 0.2f, kFontMinSize, kFontMaxSize, "%d px",
+                              ImGuiSliderFlags_AlwaysClamp);
+    });
+    PushInspectorFieldPadding();
+    {
+        const char* charsets[] = { "ASCII", "ASCII + Kana", "Used in Scene", "Custom" };
+        int charset = static_cast<int>(settings.charset);
+        if (DrawInspectorPropertyRow("Character Set", [&] {
+                return DrawInspectorDropdown("##value", &charset, charsets, IM_ARRAYSIZE(charsets), false, -1);
+            })) {
+            settings.charset = static_cast<FontCharset>(charset);
+            changed = true;
+        }
+        const char* modes[] = { "Monochrome", "Smooth (2-level)" };
+        int mode = static_cast<int>(settings.renderMode);
+        if (DrawInspectorPropertyRow("Render Mode", [&] {
+                return DrawInspectorDropdown("##value", &mode, modes, IM_ARRAYSIZE(modes), false, -1);
+            })) {
+            settings.renderMode = static_cast<FontRenderMode>(mode);
+            changed = true;
+        }
+    }
+    ImGui::PopStyleVar();
+    if (settings.charset == FontCharset::Custom) {
+        char buffer[4096];
+        std::snprintf(buffer, sizeof(buffer), "%s", settings.customCharacters.c_str());
+        if (DrawInspectorPropertyRow("Characters", [&] {
+                return ImGui::InputTextMultiline("##value", buffer, sizeof(buffer), ImVec2(-1.0f, 54.0f));
+            })) {
+            settings.customCharacters = buffer;
+            changed = true;
+        }
+    }
+    changed |= DrawInspectorPropertyRow("Padding", [&] {
+        return ImGui::DragInt("##value", &settings.padding, 0.1f, 0, 4, "%d px", ImGuiSliderFlags_AlwaysClamp);
+    });
+    DrawInspectorPropertyRow("Texture Format", [&] {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("4-bit CLUT");
+        return false;
+    });
+
+    const std::string usedText = CollectFontUsedText(m_Engine->GetScene(), projectRelPath);
+    if (changed) {
+        SaveFontImportSettings(absolute, settings);
+        InvalidateFontRenderData(projectRelPath);
+    }
+    const FontRenderData* data = GetFontRenderData(projectRelPath, usedText);
+
+    ImGui::Spacing();
+    ImGui::SeparatorText("Font Preview");
+    {
+        char buffer[512];
+        std::snprintf(buffer, sizeof(buffer), "%s", settings.previewText.c_str());
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        if (ImGui::InputText("##font_preview_text", buffer, sizeof(buffer))) {
+            settings.previewText = buffer;
+        }
+        if (ImGui::IsItemDeactivatedAfterEdit())
+            SaveFontImportSettings(absolute, settings);
+    }
+    const float width = ImGui::GetContentRegionAvail().x;
+    if (!data) {
+        ImGui::TextColored(EditorTheme::Warning, "This font could not be read.");
+        return;
+    }
+    const BakedFont& font = data->font;
+    // The preview shows PS1 pixels at an integer zoom, like the Game View.
+    std::vector<FontQuad> quads;
+    LayoutFontText(font, settings.previewText, 0, 0, 0, font.lineHeight, 0, font.size, quads);
+    int textW = 1;
+    {
+        size_t index = 0;
+        uint32_t cp = 0;
+        int x = 0;
+        while (DecodeUtf8(settings.previewText, index, cp)) {
+            const BakedGlyph* g = font.Find(cp);
+            x += g ? g->advance : font.MissingAdvance();
+        }
+        textW = std::max(1, x);
+    }
+    const float pad = 10.0f;
+    const int zoom = std::clamp(static_cast<int>((width - pad * 2.0f) / textW), 1, 4);
+    const float boxH = std::max(48.0f, static_cast<float>(font.lineHeight * zoom) + pad * 2.0f);
+    const ImVec2 boxMin = ImGui::GetCursorScreenPos();
+    const ImVec2 boxMax(boxMin.x + width, boxMin.y + boxH);
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    draw->AddRectFilled(boxMin, boxMax, IM_COL32(16, 18, 22, 255), 4.0f);
+    draw->PushClipRect(boxMin, boxMax, true);
+    const float originX = std::floor(boxMin.x + std::max(pad, (width - textW * zoom) * 0.5f));
+    const float originY = std::floor(boxMin.y + (boxH - font.lineHeight * zoom) * 0.5f);
+    const float inv = 1.0f / static_cast<float>(kFontAtlasSize);
+    for (const FontQuad& q : quads) {
+        const BakedGlyph& g = *q.glyph;
+        if (g.page >= data->pages.size())
+            continue;
+        const ImVec2 p0(originX + q.x * zoom, originY + q.y * zoom);
+        const ImVec2 p1(p0.x + g.w * zoom, p0.y + g.h * zoom);
+        draw->AddImage(static_cast<ImTextureID>(static_cast<intptr_t>(data->pages[g.page]->GetID())), p0, p1,
+                       ImVec2(g.x * inv, g.y * inv), ImVec2((g.x + g.w) * inv, (g.y + g.h) * inv));
+    }
+    draw->PopClipRect();
+    ImGui::Dummy(ImVec2(width, boxH));
+
+    ImGui::Spacing();
+    ImGui::SeparatorText("Stats");
+    const size_t pages = font.pages.size();
+    DrawInspectorPropertyRow("Glyphs", [&] {
+        ImGui::AlignTextToFramePadding();
+        ImGui::Text("%zu", font.glyphs.size());
+        return false;
+    });
+    DrawInspectorPropertyRow("Atlas Pages", [&] {
+        ImGui::AlignTextToFramePadding();
+        ImGui::Text("%zu  (%d x %d)", pages, kFontAtlasSize, kFontAtlasSize);
+        return false;
+    });
+    DrawInspectorPropertyRow("VRAM Estimate", [&] {
+        ImGui::AlignTextToFramePadding();
+        // 4-bit page: 256 x 256 / 2 bytes, plus a 16-color CLUT.
+        ImGui::Text("%zu KB", pages * 32);
+        return false;
+    });
+    if (!font.missing.empty())
+        ImGui::TextColored(EditorTheme::Warning, "%zu characters are not in this font.", font.missing.size());
+    if (settings.charset == FontCharset::UsedText)
+        ImGui::TextColored(EditorTheme::TextMuted, "Bakes the characters this scene's Text components use.");
+
+    if (pages > 0 && ImGui::TreeNode("Atlas")) {
+        const float side = std::min(ImGui::GetContentRegionAvail().x, 256.0f);
+        for (size_t i = 0; i < pages; ++i) {
+            const ImVec2 min = ImGui::GetCursorScreenPos();
+            draw->AddRectFilled(min, ImVec2(min.x + side, min.y + side), IM_COL32(16, 18, 22, 255));
+            ImGui::Image(static_cast<ImTextureID>(static_cast<intptr_t>(data->pages[i]->GetID())),
+                         ImVec2(side, side));
+        }
+        ImGui::TreePop();
+    }
+}
+
 void EditorApp::DrawMipsScriptAssetInspector(const std::string& projectRelPath) {
     ImGui::TextColored(EditorTheme::TextSecondary, "Mips# Script Asset");
     ImGui::TextWrapped("%s", projectRelPath.c_str());
@@ -6846,6 +7014,13 @@ void EditorApp::DrawInspectorPanel() {
             ImGui::TextColored(EditorTheme::TextMuted,
                                "Drag onto an Animator Controller graph to add a state.");
         }
+        ImGui::End();
+        return;
+    }
+
+    if (singleAssetSelected &&
+        m_AssetBrowser->GetSelectedAssetKind() == AssetKind::Font) {
+        DrawFontAssetInspector(m_AssetBrowser->GetSelectedAssetPath());
         ImGui::End();
         return;
     }
@@ -8230,6 +8405,11 @@ void EditorApp::DrawInspectorPanel() {
                         }))
                         uiText->text = textBuffer;
                     InspectorColorEdit4("Color", glm::value_ptr(uiText->color));
+                    if (DrawAssetReferenceField(this, "Font", AssetKind::Font, uiText->fontPath,
+                                                "PS1 Built-in")) {
+                        RecordUndoSnapshot();
+                        m_SceneDirty = true;
+                    }
                     InspectorDragFloat("Font Size", &uiText->fontSize, 0.5f, 8.0f, 96.0f);
                     const char* alignments[] = { "Left", "Center", "Right" };
                     int align = static_cast<int>(uiText->alignment);

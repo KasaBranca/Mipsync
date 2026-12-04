@@ -25,6 +25,7 @@ enum class AssetKind {
     Model,
     AnimationClip,
     Audio,
+    Font,
     Other,
 };
 
@@ -61,6 +62,7 @@ constexpr const char* kAssetModel    = "NSTL_MODEL";
 constexpr const char* kAssetAnimClip = "NSTL_ANIM_CLIP";
 constexpr const char* kAssetScript   = "NSTL_SCRIPT";
 constexpr const char* kAssetAudio    = "NSTL_AUDIO";
+constexpr const char* kAssetFont     = "NSTL_FONT";
 /// In-project move (null-separated project-relative paths).
 constexpr const char* kAssetMove     = "NSTL_ASSET_MOVE";
 

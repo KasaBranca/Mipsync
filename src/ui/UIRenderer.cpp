@@ -2,6 +2,8 @@
 #include "RectTransform.h"
 #include "UICanvasLayout.h"
 #include "UILayout.h"
+#include "FontAtlasCache.h"
+#include "../renderer/Texture.h"
 #include "../scene/Scene.h"
 #include "../renderer/Renderer.h"
 #include "../assets/AssetManager.h"
@@ -621,9 +623,47 @@ void UIRenderer::Render(Scene& scene, const Camera& camera, int viewportWidth, i
         }
     };
 
+    // A baked TTF/OTF font: the PS1 runtime's layout and atlas texels. PS1
+    // pixel coordinates map back through the same layout transform as the
+    // export, to the screen (pixel space) or to the canvas plane.
+    std::vector<FontQuad> fontQuads;
+    auto drawFontText = [&](const FontRenderData& data, const UIRect& rect, UITextAlignment alignment,
+                            const std::string& textStr, float fontSize, const glm::vec4& color,
+                            bool pixelSpace, const glm::mat4& canvasWorld) {
+        int rx = 0, ry = 0, rw = 0, rh = 0;
+        Ps1UiRectFromLayout(rect.minX, rect.minY, rect.maxX, rect.maxY, layoutWf, layoutHf, rx, ry, rw, rh);
+        LayoutFontText(data.font, textStr, rx, ry, rw, rh, static_cast<int>(alignment),
+                       Ps1UiFontSize(fontSize, layoutHf), fontQuads);
+        const float outW = pixelSpace ? vpW : layoutWf;
+        const float outH = pixelSpace ? vpH : layoutHf;
+        const glm::mat4 mvp = pixelSpace ? ortho : proj * view * canvasWorld;
+        auto toOut = [&](float px, float py) {
+            return glm::vec3(px / 320.0f * outW, (1.0f - py / 240.0f) * outH, 0.0f);
+        };
+        const float inv = 1.0f / static_cast<float>(kFontAtlasSize);
+        for (const FontQuad& q : fontQuads) {
+            const BakedGlyph& g = *q.glyph;
+            if (g.page >= data.pages.size() || !data.pages[g.page])
+                continue;
+            const float x0 = static_cast<float>(q.x), y0 = static_cast<float>(q.y);
+            const float x1 = x0 + g.w * q.scale, y1 = y0 + g.h * q.scale;
+            const glm::vec3 corners[4] = { toOut(x0, y1), toOut(x1, y1), toOut(x1, y0), toOut(x0, y0) };
+            const float u0 = g.x * inv, v0 = g.y * inv;
+            const float u1 = (g.x + g.w) * inv, v1 = (g.y + g.h) * inv;
+            const glm::vec2 uvs[4] = { { u0, v1 }, { u1, v1 }, { u1, v0 }, { u0, v0 } };
+            DrawGlyphQuad(mvp, color, data.pages[g.page]->GetID(), corners, uvs);
+        }
+    };
+
     auto drawText = [&](const UIRect& rect, UITextAlignment alignment, const std::string& textStr,
                         float fontSize, const glm::vec4& color, bool pixelSpace,
-                        const glm::mat4& canvasWorld) {
+                        const glm::mat4& canvasWorld, const std::string& fontPath = std::string{}) {
+        if (!fontPath.empty()) {
+            if (const FontRenderData* data = GetFontRenderData(fontPath, CollectFontUsedText(scene, fontPath))) {
+                drawFontText(*data, rect, alignment, textStr, fontSize, color, pixelSpace, canvasWorld);
+                return;
+            }
+        }
         const char* text = textStr.c_str();
         ImFont* font = ImGui::GetFont();
         float drawX = 0.0f;
@@ -880,7 +920,8 @@ void UIRenderer::Render(Scene& scene, const Camera& camera, int viewportWidth, i
             }
 
             if (auto* text = entity.GetComponent<UITextComponent>(); text && text->enabled && !text->text.empty())
-                drawText(rect, text->alignment, text->text, text->fontSize, text->color, pixelSpace, canvasWorld);
+                drawText(rect, text->alignment, text->text, text->fontSize, text->color, pixelSpace, canvasWorld,
+                         text->fontPath);
 
             if (auto* spectrum = entity.GetComponent<UIAudioSpectrumComponent>(); spectrum && spectrum->enabled) {
                 if (spectrum->backgroundColor.a > 0.0f)

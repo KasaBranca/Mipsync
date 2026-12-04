@@ -2443,6 +2443,7 @@ Entity* Scene::DuplicateEntity(Entity& source) {
       dstText.color = srcText->color;
       dstText.fontSize = srcText->fontSize;
       dstText.alignment = srcText->alignment;
+      dstText.fontPath = srcText->fontPath;
     }
 
     if (auto* srcGroup = src->GetComponent<UIButtonGroupComponent>()) {

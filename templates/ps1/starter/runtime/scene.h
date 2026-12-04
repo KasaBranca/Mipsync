@@ -271,6 +271,34 @@ typedef struct ps1_ui_glyph {
     uint16_t row_offset;
 } ps1_ui_glyph;
 
+/* TTF/OTF fonts baked to 4-bit CLUT atlas pages (one 256x256 texture page
+ * each). Separate tables, not ps1_scene fields, so generated data still fits
+ * customized runtimes; those simply never reference them. */
+#define PS1_UI_FONTS 1
+typedef struct ps1_ui_font {
+    uint16_t glyph_offset;
+    uint16_t glyph_count;
+    uint8_t size;           /* baked em size in screen pixels */
+    uint8_t ascent;
+    uint8_t line_height;
+    uint8_t missing_advance;
+    uint8_t smooth;         /* CLUT index 2 texels blend at 50% */
+} ps1_ui_font;
+
+typedef struct ps1_ui_font_glyph {
+    uint32_t codepoint;
+    uint8_t texture_index;  /* atlas page */
+    uint8_t u, v, w, h;
+    int8_t xoff, yoff;      /* yoff: glyph top relative to the baseline */
+    uint8_t advance;
+} ps1_ui_font_glyph;
+
+extern const ps1_ui_font g_ps1_ui_fonts[];
+extern const unsigned int g_ps1_ui_font_count;
+extern const ps1_ui_font_glyph g_ps1_ui_font_glyphs[];
+/* Per ps1_scene.ui_elements entry: 0 = built-in font, 1+ into g_ps1_ui_fonts. */
+extern const uint8_t g_ps1_ui_element_fonts[];
+
 typedef struct ps1_ui_button_rect {
     int16_t x, y, w, h;
     uint16_t action_offset;

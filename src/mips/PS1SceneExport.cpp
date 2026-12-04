@@ -503,6 +503,50 @@ void ResolveEntityAppearances(const std::string& projectRoot, const fs::path& sc
         ui.textureIndex = RegisterTexturePath(data.texturePaths, texIndexByPath,
             ui.texturePath.empty() ? std::string{} : "mipsyncui://" + ui.texturePath);
     }
+    // TTF/OTF fonts: bake each with the characters its texts use, as the
+    // editor does, and register the atlas pages as 4-bit textures.
+    data.uiFonts.clear();
+    data.indexedTexturePages.clear();
+    for (auto& ui : data.uiElements) {
+        ui.fontIndex = 0;
+        if (ui.kind != 2 || ui.fontPath.empty())
+            continue;
+        auto found = std::find_if(data.uiFonts.begin(), data.uiFonts.end(),
+                                  [&](const Ps1ExportedUiFont& f) { return f.path == ui.fontPath; });
+        if (found == data.uiFonts.end()) {
+            std::string usedText;
+            for (const auto& other : data.uiElements)
+                if (other.kind == 2 && other.fontPath == ui.fontPath)
+                    usedText += data.uiTextBlob.substr(other.textOffset, other.textLength) + "\n";
+            const std::string abs = PathUtf8::ToString(BuiltinAssets::ResolveAssetPath(root, ui.fontPath));
+            const FontImportSettings settings = LoadFontImportSettings(abs);
+            Ps1ExportedUiFont font;
+            font.path = ui.fontPath;
+            std::string error;
+            if (!BakeFont(abs, settings, FontCodepoints(settings, usedText), font.font, error)) {
+                MIPSYNC_WARN("PS1 UI font '{}': {}; using the built-in font", ui.fontPath, error);
+                continue;
+            }
+            bool full = false;
+            for (size_t page = 0; page < font.font.pages.size(); ++page) {
+                const std::string key = "mipsyncfont://" + ui.fontPath + "#" + std::to_string(page);
+                const uint8_t index = RegisterTexturePath(data.texturePaths, texIndexByPath, key);
+                if (!index) { full = true; break; }
+                data.indexedTexturePages[key] = font.font.pages[page];
+                font.pageTextureIndices.push_back(index);
+            }
+            if (full || data.uiFonts.size() >= 255)
+                continue;
+            if (!font.font.missing.empty())
+                MIPSYNC_WARN("PS1 UI font '{}': {} characters are not in the font", ui.fontPath,
+                             font.font.missing.size());
+            MIPSYNC_INFO("PS1 UI font '{}': {} px, {} glyphs, {} atlas page(s)", ui.fontPath,
+                         font.font.size, font.font.glyphs.size(), font.font.pages.size());
+            data.uiFonts.push_back(std::move(font));
+            found = data.uiFonts.end() - 1;
+        }
+        ui.fontIndex = static_cast<uint8_t>(found - data.uiFonts.begin() + 1);
+    }
     for (auto& group : data.uiButtonGroups) {
         group.cursorTextureIndex =
             RegisterTexturePath(data.texturePaths, texIndexByPath,
@@ -4610,6 +4654,7 @@ struct Ps1UiNode {
     glm::vec4 textColor{ 1.0f };
     float fontSize = 18.0f;
     uint8_t alignment = 1;
+    std::string fontPath;
     bool hasSpectrum = false;
     glm::vec4 spectrumColor{ 0.1f, 0.9f, 0.65f, 1.0f };
     glm::vec4 spectrumBackground{ 0.02f, 0.03f, 0.04f, 0.65f };
@@ -4745,6 +4790,7 @@ static void AddUiNodeFromJson(const json& ent, uint32_t inheritedParent,
         ReadVec4Json(tx.value("color", json::array({ 1.0f, 1.0f, 1.0f, 1.0f })), node.textColor);
         node.fontSize = tx.value("fontSize", 18.0f);
         node.alignment = static_cast<uint8_t>(std::clamp(tx.value("alignment", 1), 0, 2));
+        node.fontPath = tx.value("font", std::string{});
     }
 
     if (ent.contains("uiAudioSpectrum") && ent["uiAudioSpectrum"].is_object()) {
@@ -4811,6 +4857,7 @@ static void AppendPs1UiElement(Ps1SceneExportResult& outResult, const Ps1UiNode&
         elem.preserveAspect = node.imagePreserveAspect ? 1 : 0;
     } else if (kind == 2) {
         elem.alignment = node.alignment;
+        elem.fontPath = node.fontPath;
         elem.fontSize = static_cast<uint8_t>(std::clamp(static_cast<int>(std::round(node.fontSize * 240.0f / safeH)),
                                                        4, 64));
         elem.textOffset = static_cast<uint16_t>(std::min<size_t>(outResult.uiTextBlob.size(), 65535));
@@ -5056,15 +5103,21 @@ static void BuildUiGlyphs(Ps1SceneExportResult& outResult) {
     std::vector<uint32_t> codepoints;
     std::unordered_set<uint32_t> seen;
 
-    size_t index = 0;
-    while (index < outResult.uiTextBlob.size()) {
-        uint32_t cp = 0;
-        if (!DecodeUtf8Next(outResult.uiTextBlob, index, cp))
-            break;
-        if (cp < 0x80u)
+    // Texts with a TTF/OTF font draw from its atlas instead.
+    for (const Ps1ExportedUiElement& ui : outResult.uiElements) {
+        if (ui.kind != 2 || !ui.fontPath.empty())
             continue;
-        if (seen.insert(cp).second)
-            codepoints.push_back(cp);
+        const std::string text = outResult.uiTextBlob.substr(ui.textOffset, ui.textLength);
+        size_t index = 0;
+        while (index < text.size()) {
+            uint32_t cp = 0;
+            if (!DecodeUtf8Next(text, index, cp))
+                break;
+            if (cp < 0x80u)
+                continue;
+            if (seen.insert(cp).second)
+                codepoints.push_back(cp);
+        }
     }
 
     std::sort(codepoints.begin(), codepoints.end());
@@ -5435,6 +5488,41 @@ bool EmitSceneDataC(const Ps1SceneExportResult& data, const std::string& outCFil
                 out << "\n";
         }
         out << "};\n\n";
+
+        // TTF/OTF fonts. Separate tables keep older scene.h layouts valid.
+        out << "#ifdef PS1_UI_FONTS\n";
+        {
+            size_t glyphTotal = 0;
+            out << "const ps1_ui_font g_ps1_ui_fonts[] = {\n";
+            for (const auto& f : data.uiFonts) {
+                out << "    { " << glyphTotal << "u, " << f.font.glyphs.size() << "u, "
+                    << f.font.size << ", " << f.font.ascent << ", " << f.font.lineHeight << ", "
+                    << f.font.MissingAdvance() << ", " << (f.font.smooth ? 1 : 0) << " },\n";
+                glyphTotal += f.font.glyphs.size();
+            }
+            if (data.uiFonts.empty())
+                out << "    { 0u, 0u, 0, 0, 0, 0, 0 },\n";
+            out << "};\nconst unsigned int g_ps1_ui_font_count = " << data.uiFonts.size() << "u;\n";
+            out << "const ps1_ui_font_glyph g_ps1_ui_font_glyphs[] = {\n";
+            for (const auto& f : data.uiFonts) {
+                for (const BakedGlyph& g : f.font.glyphs) {
+                    const int texture = g.page < f.pageTextureIndices.size() ? f.pageTextureIndices[g.page] : 0;
+                    out << "    { 0x" << std::hex << g.codepoint << std::dec << "u, " << texture << ", "
+                        << int(g.x) << ", " << int(g.y) << ", " << int(g.w) << ", " << int(g.h) << ", "
+                        << int(g.xoff) << ", " << int(g.yoff) << ", " << int(g.advance) << " },\n";
+                }
+            }
+            if (glyphTotal == 0)
+                out << "    { 0u, 0, 0, 0, 0, 0, 0, 0, 0 },\n";
+            out << "};\n";
+            out << "const uint8_t g_ps1_ui_element_fonts[] = {";
+            for (size_t i = 0; i < data.uiElements.size(); ++i)
+                out << (i % 32 == 0 ? "\n    " : " ") << int(data.uiElements[i].fontIndex) << ",";
+            if (data.uiElements.empty())
+                out << " 0";
+            out << "\n};\n";
+        }
+        out << "#endif\n\n";
 
         out << "static const ps1_ui_button_rect k_ps1_ui_button_rects[] = {\n";
         for (const auto& rect : data.uiButtonRects) {
@@ -9136,7 +9224,8 @@ bool ExportPs1SceneAndScripts(const std::string& projectRoot,
         for (const auto& group : outResult.uiButtonGroups)
             requestUiTexture(group.cursorTextureIndex, group.cursorW, group.cursorH);
         if (!EmitTexturesDataC(outResult.texturePaths, projectRoot, PathUtf8::ToString(texC), outError,
-                              outResult.backgroundImagePaths, textureMaxSizes))
+                              outResult.backgroundImagePaths, textureMaxSizes,
+                              outResult.indexedTexturePages))
             return false;
 
         const fs::path audioC = PathUtf8::FromString(generatedDir) / "audio_data.c";

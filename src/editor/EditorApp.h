@@ -228,6 +228,7 @@ private:
     std::vector<std::string> CollectProjectScripts() const;
     void DrawInspectorPanel();
     void DrawMipsScriptAssetInspector(const std::string& projectRelPath);
+    void DrawFontAssetInspector(const std::string& projectRelPath);
     void DrawMipsScriptIdeActions(const std::string& projectRelPath);
     void DrawMipsScriptIdeMenuItems(const std::string& projectRelPath);
     void DrawAnimatorControllerPanel();

@@ -369,7 +369,90 @@ static void draw_image(uint32_t* ot, char** pri, const char* packet_end, const p
     }
 }
 
-static void draw_text(uint32_t* ot, char** pri, const char* packet_end, const ps1_ui_element* ui) {
+static const ps1_ui_font_glyph* find_font_glyph(const ps1_ui_font* font, uint32_t cp) {
+    unsigned int lo = 0, hi = font->glyph_count;
+    const ps1_ui_font_glyph* glyphs = g_ps1_ui_font_glyphs + font->glyph_offset;
+    while (lo < hi) {
+        const unsigned int mid = (lo + hi) >> 1;
+        if (glyphs[mid].codepoint < cp) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo < font->glyph_count && glyphs[lo].codepoint == cp ? &glyphs[lo] : 0;
+}
+
+/* Glyphs from a baked atlas page, scaled by an integer factor. The editor
+ * (BitmapFont.cpp LayoutFontText) lays text out identically. */
+static void draw_font_text(uint32_t* ot, char** pri, const char* packet_end, const ps1_ui_element* ui,
+                           const char* text, const ps1_ui_font* font) {
+    unsigned int index, line_start, lines;
+    int scale, line_height, y;
+    const uint8_t r = (uint8_t)((ui->color_r + 1u) >> 1);
+    const uint8_t g = (uint8_t)((ui->color_g + 1u) >> 1);
+    const uint8_t b = (uint8_t)((ui->color_b + 1u) >> 1);
+
+    scale = font->size ? ((int)ui->font_size + font->size / 2) / font->size : 1;
+    if (scale < 1) scale = 1;
+    line_height = (int)font->line_height * scale;
+    lines = 1;
+    for (index = 0; index < ui->text_length; ++index)
+        if (text[index] == '\n') ++lines;
+    y = ui->y + (ui->h - (int)lines * line_height) / 2;
+
+    line_start = 0;
+    while (line_start <= ui->text_length) {
+        unsigned int line_end = line_start;
+        int width = 0, x;
+        while (line_end < ui->text_length && text[line_end] != '\n') ++line_end;
+        index = line_start;
+        while (index < line_end) {
+            const uint32_t cp = utf8_next(text, line_end, &index);
+            const ps1_ui_font_glyph* glyph = find_font_glyph(font, cp);
+            width += (glyph ? glyph->advance : font->missing_advance) * scale;
+        }
+        x = ui->x;
+        if (ui->alignment == 1) x = ui->x + (ui->w - width) / 2;
+        else if (ui->alignment == 2) x = ui->x + ui->w - width;
+
+        index = line_start;
+        while (index < line_end) {
+            const uint32_t cp = utf8_next(text, line_end, &index);
+            const ps1_ui_font_glyph* glyph = find_font_glyph(font, cp);
+            if (!glyph) {
+                x += font->missing_advance * scale;
+                continue;
+            }
+            if (glyph->w && glyph->h) {
+                const uint16_t tpage = ps1_texture_tpage(glyph->texture_index);
+                const int u = (int)ps1_texture_u_offset(glyph->texture_index) + glyph->u;
+                const int v = (int)ps1_texture_v_offset(glyph->texture_index) + glyph->v;
+                const int x0 = x + glyph->xoff * scale;
+                const int y0 = y + ((int)font->ascent + glyph->yoff) * scale;
+                const int x1 = x0 + glyph->w * scale;
+                const int y1 = y0 + glyph->h * scale;
+                POLY_FT4* poly;
+                if (!tpage) return;
+                if ((const char*)(*pri + sizeof(POLY_FT4)) > packet_end) return;
+                poly = (POLY_FT4*)*pri;
+                setPolyFT4(poly);
+                setXY4(poly, x0, y0, x1, y0, x0, y1, x1, y1);
+                setUV4(poly, u, v, u + glyph->w, v, u, v + glyph->h, u + glyph->w, v + glyph->h);
+                setRGB0(poly, r, g, b);
+                /* Smooth fonts: STP texels (CLUT index 2) blend 50/50. */
+                setSemiTrans(poly, font->smooth ? 1 : 0);
+                poly->tpage = tpage;
+                poly->clut = ps1_texture_clut(glyph->texture_index);
+                addPrim(ot + UI_OT_SLOT, poly);
+                *pri = (char*)(poly + 1);
+            }
+            x += glyph->advance * scale;
+        }
+        y += line_height;
+        line_start = line_end + 1;
+    }
+}
+
+static void draw_text(uint32_t* ot, char** pri, const char* packet_end, const ps1_ui_element* ui,
+                      unsigned int font_index) {
     const char* text;
     unsigned int index;
     int x;
@@ -383,6 +466,10 @@ static void draw_text(uint32_t* ot, char** pri, const char* packet_end, const ps
     else {if(!g_ps1_scene.ui_text||ui->text_offset+ui->text_length>g_ps1_scene.ui_text_size)return;text=g_ps1_scene.ui_text+ui->text_offset;}
     ui=&current;
     if(ui->color_a==0||ui->text_length==0)return;
+    if (font_index && font_index <= g_ps1_ui_font_count) {
+        draw_font_text(ot, pri, packet_end, ui, text, &g_ps1_ui_fonts[font_index - 1u]);
+        return;
+    }
     width = text_width_px(text, ui->text_length, ui);
     height = text_height_px(text, ui->text_length, ui);
     x = ui->x;
@@ -648,7 +735,7 @@ void ps1_ui_render(uint32_t* ot, char** nextpri, const char* packet_end) {
         if (ui->kind == PS1_UI_IMAGE)
             draw_image(ot, nextpri, packet_end, ui);
         else if (ui->kind == PS1_UI_TEXT)
-            draw_text(ot, nextpri, packet_end, ui);
+            draw_text(ot, nextpri, packet_end, ui, g_ps1_ui_element_fonts[i - 1]);
         else if (ui->kind == PS1_UI_AUDIO_SPECTRUM)
             draw_audio_spectrum(ot, nextpri, packet_end, ui);
     }

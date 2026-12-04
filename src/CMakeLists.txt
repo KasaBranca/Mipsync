@@ -142,6 +142,8 @@ set(MIPSYNC_ENGINE_SOURCES
     ui/RectTransform.cpp
     ui/UICanvasLayout.cpp
     ui/UILayout.cpp
+    ui/BitmapFont.cpp
+    ui/FontAtlasCache.cpp
     ui/UIRenderer.cpp
     ui/Mui.cpp
     ui/MuiScene.cpp
