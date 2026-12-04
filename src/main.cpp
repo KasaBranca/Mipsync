@@ -13,6 +13,7 @@
 #include "mips/MipsRuntime.h"
 #include "mips/MipsTest.h"
 #include "scene/Scene.h"
+#include "scene/SceneIO.h"
 #include <array>
 #include <cmath>
 #include <filesystem>
@@ -389,6 +390,42 @@ bool RunProModelerBevelRegression() {
     if (rock[3u * 9u + 3u] != 63u || rock[4u * 9u + 4u] != 63u || rock[0] != 0u) {
         std::cerr << "Terrain cell layers did not import as weights." << std::endl;
         return false;
+    }
+
+    // Every terrain gets a Terrain Collider, including scenes saved before it.
+    {
+        Scene scene;
+        std::string error;
+        const char* legacy = R"({"entities":[{"id":7,"name":"Terrain",
+            "transform":{"position":[0,1,0],"rotation":[0,0,0],"scale":[1,2,1]},
+            "terrain":{"size":10,"subdivisions":2,"heights":[0,0,0, 0,1.5,0, 0,0,0]}}]})";
+        if (!SceneIO::LoadFromJsonString(scene, legacy, error)) {
+            std::cerr << "Terrain scene load failed: " << error << std::endl;
+            return false;
+        }
+        Entity* terrainEntity = scene.FindEntity(7);
+        if (!terrainEntity || !terrainEntity->GetComponent<TerrainColliderComponent>()) {
+            std::cerr << "Loaded terrain has no Terrain Collider." << std::endl;
+            return false;
+        }
+        float y = 0.0f;
+        // Peak 1.5 at the centre, scaled by 2 and raised by 1.
+        if (!SampleTerrainColliderHeight(scene, glm::vec3(0.0f, 50.0f, 0.0f), y) || std::abs(y - 4.0f) > 1e-3f ||
+            SampleTerrainColliderHeight(scene, glm::vec3(6.0f, 0.0f, 0.0f), y)) {
+            std::cerr << "Terrain collider height is wrong: " << y << std::endl;
+            return false;
+        }
+        terrainEntity->GetComponent<TerrainColliderComponent>()->enabled = false;
+        if (SampleTerrainColliderHeight(scene, glm::vec3(0.0f), y)) {
+            std::cerr << "Disabled Terrain Collider still collides." << std::endl;
+            return false;
+        }
+        terrainEntity->RemoveComponent(terrainEntity->GetComponent<TerrainComponent>());
+        EnsureTerrainCollider(*terrainEntity);
+        if (terrainEntity->GetComponent<TerrainColliderComponent>()) {
+            std::cerr << "Terrain Collider outlived its Terrain." << std::endl;
+            return false;
+        }
     }
     return true;
 }

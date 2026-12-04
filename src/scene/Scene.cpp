@@ -498,6 +498,39 @@ float TerrainComponent::BrushFalloff(int shape, glm::vec2 p) {
     }
 }
 
+void EnsureTerrainCollider(Entity& entity) {
+    const bool hasTerrain = entity.GetComponent<TerrainComponent>() != nullptr;
+    auto* collider = entity.GetComponent<TerrainColliderComponent>();
+    if (hasTerrain && !collider)
+        entity.AddComponent<TerrainColliderComponent>();
+    else if (!hasTerrain && collider)
+        entity.RemoveComponent(collider);
+}
+
+bool SampleTerrainColliderHeight(const Scene& scene, const glm::vec3& worldPoint, float& outY,
+                                 const Entity* ignore) {
+    bool found = false;
+    for (const auto& entityPtr : scene.GetEntities()) {
+        Entity* entity = entityPtr.get();
+        if (!entity || entity == ignore || !entity->IsActive())
+            continue;
+        const auto* collider = entity->GetComponent<TerrainColliderComponent>();
+        const auto* terrain = entity->GetComponent<TerrainComponent>();
+        if (!collider || !collider->enabled || !terrain)
+            continue;
+        const glm::mat4 world = scene.GetWorldMatrix(*entity);
+        const glm::vec3 local = glm::vec3(glm::inverse(world) * glm::vec4(worldPoint, 1.0f));
+        const float half = terrain->size * 0.5f;
+        if (local.x < -half || local.x > half || local.z < -half || local.z > half)
+            continue;
+        const glm::vec3 surface = glm::vec3(world * glm::vec4(local.x, terrain->SampleHeight(local.x, local.z), local.z, 1.0f));
+        if (!found || surface.y > outY)
+            outY = surface.y;
+        found = true;
+    }
+    return found;
+}
+
 float TerrainComponent::SampleHeight(float localX, float localZ) const {
     const int row = subdivisions + 1;
     if (subdivisions < 1 || heights.size() != static_cast<size_t>(row * row)) return 0.0f;

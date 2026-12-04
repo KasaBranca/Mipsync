@@ -218,6 +218,7 @@ const char* ComponentOrderKey(const Component* component) {
     if (dynamic_cast<const MeshRendererComponent*>(component)) return "meshRenderer";
     if (dynamic_cast<const MeshSubdividerComponent*>(component)) return "meshSubdivider";
     if (dynamic_cast<const TerrainComponent*>(component)) return "terrain";
+    if (dynamic_cast<const TerrainColliderComponent*>(component)) return "terrainCollider";
     if (dynamic_cast<const ProModelerComponent*>(component)) return "proModeler";
     if (dynamic_cast<const SkinnedMeshRendererComponent*>(component)) return "skinnedMeshRenderer";
     if (dynamic_cast<const AnimatorComponent*>(component)) return "animator";
@@ -339,6 +340,9 @@ json EntityComponentsToJson(const Entity& entity) {
             terrainJson["enabled"] = false;
         ent["terrain"] = terrainJson;
     }
+    if (const auto* terrainCollider =
+            const_cast<Entity&>(entity).GetComponent<TerrainColliderComponent>())
+        ent["terrainCollider"] = { { "enabled", terrainCollider->enabled } };
 
     if (const auto* pb = const_cast<Entity&>(entity).GetComponent<ProModelerComponent>()) {
         json pbJson = {
@@ -890,6 +894,10 @@ void ApplyEntityJson(Entity& entity, const json& ent, const std::string& name) {
         }
         if (auto* mr = entity.GetComponent<MeshRendererComponent>())
             terrain.RebuildMesh(*mr);
+        // Every terrain collides; older scenes get their collider here.
+        auto& terrainCollider = entity.AddComponent<TerrainColliderComponent>();
+        if (ent.contains("terrainCollider") && ent["terrainCollider"].is_object())
+            terrainCollider.enabled = ent["terrainCollider"].value("enabled", true);
     }
 
     // Load ProModelerComponent (also supports old "proBuilder" key for backward compatibility)

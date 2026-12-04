@@ -18,6 +18,7 @@ bool VisitComponentValue(const Component& source, Visitor&& visitor) {
     MIPSYNC_VISIT_COMPONENT(MeshRendererComponent)
     MIPSYNC_VISIT_COMPONENT(MeshSubdividerComponent)
     MIPSYNC_VISIT_COMPONENT(TerrainComponent)
+    MIPSYNC_VISIT_COMPONENT(TerrainColliderComponent)
     MIPSYNC_VISIT_COMPONENT(ProModelerComponent)
     MIPSYNC_VISIT_COMPONENT(CameraComponent)
     MIPSYNC_VISIT_COMPONENT(DistanceCullComponent)

@@ -482,12 +482,19 @@ void PhysicsWorld::RebuildBodies(Scene& scene) {
 
     std::vector<Entity*> characterEntities;
     std::vector<Entity*> rigidEntities;
+    std::vector<Entity*> terrainEntities;
 
     for (const auto& entityPtr : scene.GetEntities()) {
         CheckPreparationCancelled();
         Entity* entity = entityPtr.get();
         if (!entity->IsActive()) continue;
         auto* collider = entity->GetComponent<ColliderComponent>();
+        if (auto* terrainCollider = entity->GetComponent<TerrainColliderComponent>();
+            terrainCollider && terrainCollider->enabled && entity->GetComponent<TerrainComponent>() &&
+            !(collider && collider->enabled) && entity->GetComponent<TransformComponent>()) {
+            terrainEntities.push_back(entity);
+            continue;
+        }
         if (!collider || !collider->enabled) continue;
         if (!entity->GetComponent<TransformComponent>()) continue;
 
@@ -572,6 +579,33 @@ void PhysicsWorld::RebuildBodies(Scene& scene) {
         m_Impl->characterEntityIds[character.GetPtr()] = entity->GetID();
     };
 
+    // Terrains: a static triangle mesh of the terrain surface.
+    for (Entity* entity : terrainEntities) {
+        CheckPreparationCancelled();
+        auto* renderer = entity->GetComponent<MeshRendererComponent>();
+        if (!renderer || !renderer->mesh)
+            continue;
+        ColliderComponent surface;
+        surface.shape = ColliderShape::Mesh;
+        surface.convex = false;
+        const ColliderUtils::ColliderWorldPose pose =
+            ColliderUtils::ComputePhysicsWorldPose(scene, *entity, surface, nullptr);
+        JPH::RefConst<JPH::Shape> shape =
+            ColliderUtils::CreateShape(surface, renderer->mesh.get(), pose.lossyScale);
+        if (!shape) {
+            MIPSYNC_WARN("Physics: failed to create terrain collider for '{}'", EntityDebugName(*entity));
+            continue;
+        }
+        JPH::BodyCreationSettings settings(shape, ToJoltPos(pose.center), ToJoltQuat(pose.rotation),
+                                           ToJoltMotion(RigidbodyType::Static),
+                                           ToObjectLayer(RigidbodyType::Static));
+        ConfigureBodySettings(settings, nullptr, RigidbodyType::Static);
+        settings.mUserData = static_cast<JPH::uint64>(entity->GetID());
+        const JPH::BodyID bodyId = m_Impl->bodyInterface->CreateAndAddBody(
+            settings, JPH::EActivation::DontActivate);
+        if (!bodyId.IsInvalid())
+            m_Impl->entityToBody[entity->GetID()] = bodyId;
+    }
     for (Entity* entity : rigidEntities)
         addRigidBody(entity);
     for (Entity* entity : characterEntities)

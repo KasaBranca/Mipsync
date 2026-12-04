@@ -43,6 +43,7 @@ EditorIcon IconForComponent(const Component& component) {
     if (dynamic_cast<const DistanceCullComponent*>(&component) ||
         dynamic_cast<const FrustumCullComponent*>(&component)) return EditorIcon::Cull;
     if (dynamic_cast<const TerrainComponent*>(&component)) return EditorIcon::Terrain;
+    if (dynamic_cast<const TerrainColliderComponent*>(&component)) return EditorIcon::ColliderMesh;
     if (dynamic_cast<const MeshSubdividerComponent*>(&component)) return EditorIcon::Subdivide;
     return EditorIcon::Model;
 }

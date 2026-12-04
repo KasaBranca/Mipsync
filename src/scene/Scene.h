@@ -281,6 +281,11 @@ struct TerrainComponent : public Component {
     void RebuildMesh(MeshRendererComponent& renderer);
 };
 
+/// Static collision following the terrain surface. Every Terrain has one
+/// (added automatically and not removable while the Terrain exists).
+struct TerrainColliderComponent : public Component {
+};
+
 struct ProModelerVertex {
     glm::vec3 position{ 0.0f };
     glm::vec3 normal{ 0.0f, 1.0f, 0.0f };
@@ -780,6 +785,17 @@ private:
     std::string m_PrefabSourcePath;
     std::vector<std::unique_ptr<Component>> m_Components;
 };
+
+/// Give a Terrain entity its TerrainCollider, and drop the collider from an
+/// entity that no longer has a Terrain.
+void EnsureTerrainCollider(Entity& entity);
+
+class Scene;
+
+/// Highest terrain surface (world Y) under a world XZ point, from every enabled
+/// TerrainCollider. False when no terrain lies under the point.
+bool SampleTerrainColliderHeight(const Scene& scene, const glm::vec3& worldPoint, float& outY,
+                                 const Entity* ignore = nullptr);
 
 // ─────────────────────────────────────────────────
 // Scene

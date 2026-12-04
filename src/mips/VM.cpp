@@ -108,6 +108,12 @@ bool IsGroundedWithinDistance(const Scene& scene, Entity& entity, float distance
         if (gap >= -kSkin && gap <= distance + kSkin)
             return true;
     }
+    float terrainY = 0.0f;
+    if (SampleTerrainColliderHeight(scene, (self.min + self.max) * 0.5f, terrainY, &entity)) {
+        const float gap = self.min.y - terrainY;
+        if (gap >= -kSkin && gap <= distance + kSkin)
+            return true;
+    }
     return false;
 }
 
@@ -249,6 +255,15 @@ void MoveEntityWithSimpleCollision(Scene& scene, Entity& entity,
             scene.SetWorldPosition(entity, worldPosition);
             movingAabb = ComputeSimpleColliderAabb(scene, entity, *movingCollider);
         }
+    }
+
+    // Terrains: stand on the surface under the collider's centre.
+    const SimpleColliderAabb finalAabb = ComputeSimpleColliderAabb(scene, entity, *movingCollider);
+    float terrainY = 0.0f;
+    if (SampleTerrainColliderHeight(scene, (finalAabb.min + finalAabb.max) * 0.5f, terrainY, &entity) &&
+        finalAabb.min.y < terrainY) {
+        worldPosition.y += terrainY - finalAabb.min.y;
+        scene.SetWorldPosition(entity, worldPosition);
     }
 }
 

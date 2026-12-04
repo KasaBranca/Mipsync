@@ -4423,6 +4423,15 @@ void FlattenEntityJson(const json& ent, Ps1SceneExportResult& result, uint32_t& 
         e.colliderCapsuleHeight = col.value("capsuleHeight", 0.0f);
         e.colliderIsTrigger = col.value("isTrigger", false);
         e.colliderConvex = col.value("convex", true);
+    } else if (ent.contains("terrain") &&
+               !(ent.contains("terrainCollider") && ent["terrainCollider"].is_object() &&
+                 !ent["terrainCollider"].value("enabled", true))) {
+        // Terrain Collider (implied for scenes saved before it existed): the
+        // terrain surface as a static concave mesh.
+        e.colliderShape = 3;
+        e.colliderConvex = false;
+        e.colliderCenter[0] = e.colliderCenter[1] = e.colliderCenter[2] = 0.0f;
+        e.colliderIsTrigger = false;
     }
 
     if (ent.contains("camera")) {

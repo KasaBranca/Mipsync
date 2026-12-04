@@ -150,6 +150,7 @@ size_t InspectorComponentSize(const Component& component) {
     MIPSYNC_COMPONENT_SIZE(MeshRendererComponent);
     MIPSYNC_COMPONENT_SIZE(MeshSubdividerComponent);
     MIPSYNC_COMPONENT_SIZE(TerrainComponent);
+    MIPSYNC_COMPONENT_SIZE(TerrainColliderComponent);
     MIPSYNC_COMPONENT_SIZE(ProModelerComponent);
     MIPSYNC_COMPONENT_SIZE(CameraComponent);
     MIPSYNC_COMPONENT_SIZE(DistanceCullComponent);
@@ -278,11 +279,16 @@ void PropagateInspectorString(const std::string* primary) {
 void RemoveCurrentInspectorComponents(Entity& primaryEntity, Component* primaryComponent) {
     const std::vector<Component*> peers = s_InspectorMultiEdit.peers;
     EndInspectorMultiEdit();
+    std::vector<Entity*> touched{ &primaryEntity };
     for (Component* peer : peers) {
-        if (peer && peer->entity)
+        if (peer && peer->entity) {
+            touched.push_back(peer->entity);
             peer->entity->RemoveComponent(peer);
+        }
     }
     primaryEntity.RemoveComponent(primaryComponent);
+    for (Entity* entity : touched)
+        EnsureTerrainCollider(*entity); // a removed Terrain takes its collider along
 }
 
 bool IsUIButtonCallableMethod(const Mips::CompiledMethod& method) {
@@ -635,7 +641,10 @@ bool BeginInspectableComponent(const char* title, Component& comp, bool& removeR
                                InspectorComponentLayout layout = InspectorComponentLayout::Component) {
     ImGui::PushID(&comp);
     const bool structural = layout == InspectorComponentLayout::Transform;
-    const bool removable = !dynamic_cast<TransformComponent*>(&comp);
+    // A Terrain's collider stays as long as the Terrain does.
+    const bool removable = !dynamic_cast<TransformComponent*>(&comp) &&
+        !(dynamic_cast<TerrainColliderComponent*>(&comp) && comp.entity &&
+          comp.entity->GetComponent<TerrainComponent>());
 
     // Godot-style inspector section: one coherent StyleBox row contains the
     // foldout, enabled state and context action. Keep the existing positions
@@ -5620,6 +5629,7 @@ void EditorApp::DrawHierarchyContextMenu(Entity* parentForNew) {
             mr.materialPath = BuiltinAssets::kTerrainMaterial;
             auto& terrain = entity->AddComponent<TerrainComponent>();
             terrain.RebuildMesh(mr);
+            EnsureTerrainCollider(*entity);
             if (auto* tr = entity->GetComponent<TransformComponent>())
                 tr->position.y = 0.0f;
             selectNew(entity);
@@ -7583,6 +7593,7 @@ void EditorApp::DrawInspectorPanel() {
                                     terrain = &selectedEntity->AddComponent<TerrainComponent>();
                                 terrain->size = meshRendererComp->meshSize;
                                 terrain->RebuildMesh(*meshRendererComp);
+                                EnsureTerrainCollider(*selectedEntity);
                             }
                         }
                         if (InspectorDragFloat("Mesh Size", &meshRendererComp->meshSize, 0.1f, 0.01f, 100.0f)) {
@@ -7664,6 +7675,25 @@ void EditorApp::DrawInspectorPanel() {
                 EndInspectableComponent(*meshSubdividerComp, open);
                 if (removeComponent) {
                     RemoveCurrentInspectorComponents(*selectedEntity, meshSubdividerComp);
+                    ImGui::End();
+                    return;
+                }
+            }
+
+            if (auto* terrainCollider = dynamic_cast<TerrainColliderComponent*>(orderedComponent)) {
+                removeComponent = false;
+                const bool open = BeginInspectableComponent(
+                    "Terrain Collider", *terrainCollider, removeComponent, this);
+                if (!removeComponent && open) {
+                    if (const auto* terrain = selectedEntity->GetComponent<TerrainComponent>())
+                        ImGui::TextDisabled("%.0f m, %d x %d cells", terrain->size,
+                                            terrain->subdivisions, terrain->subdivisions);
+                    ImGui::TextDisabled("Static collision following the terrain surface.");
+                    ImGui::TextDisabled("Required by Terrain.");
+                }
+                EndInspectableComponent(*terrainCollider, open);
+                if (removeComponent) {
+                    RemoveCurrentInspectorComponents(*selectedEntity, terrainCollider);
                     ImGui::End();
                     return;
                 }
@@ -8829,6 +8859,7 @@ void EditorApp::DrawInspectorPanel() {
                                     mr->materialPath = BuiltinAssets::kTerrainMaterial;
                                 }
                                 terrain.RebuildMesh(*mr);
+                                EnsureTerrainCollider(entity);
                             });
                         ImGui::CloseCurrentPopup();
                     });
