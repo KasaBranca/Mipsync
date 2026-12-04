@@ -26,6 +26,7 @@
 #include <charconv>
 #include "SceneObjectReferences.h"
 #include <limits>
+#include <chrono>
 
 namespace MipsyncEngine {
 
@@ -78,13 +79,13 @@ uint8_t Expand5To8(uint16_t v) {
     return static_cast<uint8_t>((v << 3) | (v >> 2));
 }
 
-std::shared_ptr<Texture> BuildPs1PreviewTexture(const std::string& projectRelPath) {
+std::shared_ptr<Texture> BuildPs1PreviewTexture(const std::string& projectRelPath, int maxSize) {
     if (projectRelPath.empty())
         return nullptr;
 
     Mips::PsxExportedTexture tex;
     std::string err;
-    if (!Mips::LoadPsxTextureFromFile(AssetManager::Get().ToAbsolute(projectRelPath), 128, tex, err)) {
+    if (!Mips::LoadPsxTextureFromFile(AssetManager::Get().ToAbsolute(projectRelPath), maxSize, tex, err)) {
         MIPSYNC_WARN("PS1 preview texture skipped '{}': {}", projectRelPath, err);
         return nullptr;
     }
@@ -116,17 +117,75 @@ std::shared_ptr<Texture> BuildPs1PreviewTexture(const std::string& projectRelPat
     return std::make_shared<Texture>(tex.width, tex.height, rgba.data(), 4, params);
 }
 
-const Texture* ResolveSceneViewTexture(MeshRendererComponent& meshRenderer, bool usePs1PreviewMeshes) {
-    if (!usePs1PreviewMeshes || meshRenderer.texturePath.empty())
-        return meshRenderer.texture.get();
-
-    if (!meshRenderer.ps1PreviewTexture ||
-        meshRenderer.ps1PreviewTexturePath != meshRenderer.texturePath) {
-        meshRenderer.ps1PreviewTexture = BuildPs1PreviewTexture(meshRenderer.texturePath);
-        meshRenderer.ps1PreviewTexturePath = meshRenderer.texturePath;
+/// The texture as the PS1 build shows it: downsized to the material's PS1
+/// Texture Size, or to an eighth of it per repeat when the export packs eight
+/// repeats into one texture (PS1 UVs cannot wrap). Nearest filtered.
+const Texture* Ps1ResolutionTexture(const std::string& texturePath, int ps1TextureMaxSize,
+                                    bool packedRepeats, const Texture* fallback) {
+    if (texturePath.empty())
+        return fallback;
+    int texels = std::clamp(ps1TextureMaxSize, 64, 256);
+    if (packedRepeats)
+        texels /= 8;
+    struct Entry {
+        std::filesystem::file_time_type writeTime{};
+        std::chrono::steady_clock::time_point checked{};
+        std::shared_ptr<Texture> texture;
+        bool built = false;
+    };
+    static std::unordered_map<std::string, Entry> cache;
+    Entry& entry = cache[texturePath + "@" + std::to_string(texels)];
+    // Pick up edited images, checking the file at most once a second.
+    const auto now = std::chrono::steady_clock::now();
+    if (entry.built && now - entry.checked < std::chrono::seconds(1))
+        return entry.texture ? entry.texture.get() : fallback;
+    entry.checked = now;
+    std::error_code ec;
+    const auto writeTime = std::filesystem::last_write_time(AssetManager::Get().ToAbsolute(texturePath), ec);
+    if (!entry.built || (!ec && writeTime != entry.writeTime)) {
+        entry.built = true;
+        entry.writeTime = ec ? std::filesystem::file_time_type{} : writeTime;
+        entry.texture = BuildPs1PreviewTexture(texturePath, texels);
     }
-    return meshRenderer.ps1PreviewTexture ? meshRenderer.ps1PreviewTexture.get()
-                                          : meshRenderer.texture.get();
+    return entry.texture ? entry.texture.get() : fallback;
+}
+
+/// Whether the PS1 export packs eight repeats of a mesh's texture into one
+/// (mirrors IsBakedRepeatMesh): repeating ProModeler and primitive meshes do,
+/// Planes only when very dense, imported meshes and terrains do not.
+bool Ps1PacksRepeats(const MeshRendererComponent& meshRenderer, const Mesh* mesh, glm::vec2 tiling, glm::vec2 offset) {
+    const float most = std::max(std::abs(tiling.x), std::abs(tiling.y));
+    if (meshRenderer.meshPrimitive == "Plane")
+        return most > 8.0f;
+    if (meshRenderer.meshPrimitive == "File" || meshRenderer.meshPrimitive == "Terrain")
+        return false;
+    if (most > 1.0001f)
+        return true;
+    if (!mesh)
+        return false;
+    // UVs crossing a repeat boundary also need packing.
+    static std::unordered_map<const Mesh*, std::pair<size_t, glm::vec4>> bounds;
+    auto& [count, range] = bounds[mesh];
+    const auto& vertices = mesh->GetVertices();
+    if (count != vertices.size()) {
+        count = vertices.size();
+        range = glm::vec4(std::numeric_limits<float>::max(), std::numeric_limits<float>::max(),
+                          std::numeric_limits<float>::lowest(), std::numeric_limits<float>::lowest());
+        for (const Vertex& v : vertices)
+            range = glm::vec4(glm::min(glm::vec2(range), v.uv), glm::max(glm::vec2(range.z, range.w), v.uv));
+    }
+    if (vertices.empty())
+        return false;
+    const glm::vec2 lo = glm::vec2(range.x, range.y) * tiling + offset;
+    const glm::vec2 hi = glm::vec2(range.z, range.w) * tiling + offset;
+    return std::floor(lo.x) != std::floor(hi.x - 1e-5f) || std::floor(lo.y) != std::floor(hi.y - 1e-5f);
+}
+
+int MaterialPs1Size(const std::string& materialPath);
+
+const Texture* ResolveSceneViewTexture(MeshRendererComponent& meshRenderer, bool packedRepeats) {
+    return Ps1ResolutionTexture(meshRenderer.texturePath, MaterialPs1Size(meshRenderer.materialPath),
+                                packedRepeats, meshRenderer.texture.get());
 }
 
 struct CachedFaceMaterial {
@@ -159,6 +218,11 @@ const CachedFaceMaterial* ResolveProModelerFaceMaterial(const std::string& proje
     return entry.valid ? &entry : nullptr;
 }
 
+int MaterialPs1Size(const std::string& materialPath) {
+    const CachedFaceMaterial* material = ResolveProModelerFaceMaterial(materialPath);
+    return material ? material->material.ps1TextureMaxSize : 64; // the exporter's size for bare textures
+}
+
 void DrawProModelerWithFaceMaterials(Renderer& renderer, ProModelerComponent& proModeler,
                                      MeshRendererComponent& meshRenderer, const Mesh& mesh,
                                      const glm::mat4& worldMatrix, float projectionDepthClamp) {
@@ -174,19 +238,26 @@ void DrawProModelerWithFaceMaterials(Renderer& renderer, ProModelerComponent& pr
         return it == proModeler.faceMaterialPaths.end() ? std::string{} : it->second;
     };
 
+    // As exported: face materials pack repeats when they tile or the mesh UVs
+    // cross a repeat; the base material when its own transform does.
+    const bool meshUvsRepeat = Ps1PacksRepeats(meshRenderer, &mesh, glm::vec2(1.0f), glm::vec2(0.0f));
     for (size_t first = 0; first < triangleCount; ) {
         const std::string materialPath = materialPathForTriangle(first);
         size_t end = first + 1u;
         while (end < triangleCount && materialPathForTriangle(end) == materialPath)
             ++end;
 
-        const Texture* texture = meshRenderer.texture.get();
+        const Texture* texture = ResolveSceneViewTexture(meshRenderer,
+            Ps1PacksRepeats(meshRenderer, &mesh, meshRenderer.textureTiling, meshRenderer.textureOffset));
         glm::vec4 color = meshRenderer.color;
         glm::vec2 tiling = meshRenderer.textureTiling;
         glm::vec2 offset = meshRenderer.textureOffset;
         if (const CachedFaceMaterial* faceMaterial =
                 ResolveProModelerFaceMaterial(materialPath)) {
-            texture = faceMaterial->texture.get();
+            const glm::vec2 faceTiling = faceMaterial->material.mainTextureTiling;
+            const bool packed = meshUvsRepeat || std::max(std::abs(faceTiling.x), std::abs(faceTiling.y)) > 1.0001f;
+            texture = Ps1ResolutionTexture(faceMaterial->material.texturePath, faceMaterial->material.ps1TextureMaxSize,
+                                           packed, faceMaterial->texture.get());
             color = faceMaterial->material.color;
             tiling = faceMaterial->material.mainTextureTiling;
             offset = faceMaterial->material.mainTextureOffset;
@@ -2862,9 +2933,23 @@ void Scene::Render(Renderer& renderer, const Camera& camera, Framebuffer* target
                    std::any_of(terrainLayers->layerMeshes.begin(), terrainLayers->layerMeshes.end(),
                                [](const std::shared_ptr<Mesh>& m) { return m != nullptr; })) {
             // Painted terrain: the base material, then each layer blended over it
-            // by its per-vertex weight.
+            // by its per-vertex weight. Textures at their PS1 resolution: whole
+            // per cell when the cells align with every repeat, else eight-packed.
+            std::vector<std::array<float, 4>> repeats;
+            repeats.push_back({ meshRenderer->textureTiling.x, meshRenderer->textureTiling.y,
+                                meshRenderer->textureOffset.x, meshRenderer->textureOffset.y });
+            for (size_t layer = 0; layer < terrainLayers->textureLayers.size(); ++layer) {
+                const auto& source = terrainLayers->textureLayers[layer];
+                if (layer >= terrainLayers->layerMeshes.size() || !terrainLayers->layerMeshes[layer])
+                    continue; // unpainted layers are not exported
+                if (const CachedFaceMaterial* material = ResolveProModelerFaceMaterial(source.material))
+                    repeats.push_back({ terrainLayers->size / source.tileSize * material->material.mainTextureTiling.x,
+                                        terrainLayers->size / source.tileSize * material->material.mainTextureTiling.y,
+                                        material->material.mainTextureOffset.x, material->material.mainTextureOffset.y });
+            }
+            const bool packedRepeats = Mips::Ps1TerrainTileAlignedGrid(repeats) == 0;
             renderer.DrawMesh(*drawMesh, worldMatrix,
-                              ResolveSceneViewTexture(*meshRenderer, usePs1PreviewMeshes), meshRenderer->color,
+                              ResolveSceneViewTexture(*meshRenderer, packedRepeats), meshRenderer->color,
                               meshRenderer->textureTiling, meshRenderer->textureOffset,
                               0, 0, projectionDepthClamp, false);
             renderer.SetBlendOverlay(true);
@@ -2880,7 +2965,9 @@ void Scene::Render(Renderer& renderer, const Camera& camera, Framebuffer* target
                 // Terrain UVs span 0..1; repeat once per tileSize world units.
                 const glm::vec2 tiling = material->material.mainTextureTiling *
                                          (terrainLayers->size / std::max(0.01f, source.tileSize));
-                renderer.DrawMesh(*layerMesh, worldMatrix, material->texture.get(), material->material.color,
+                const Texture* texture = Ps1ResolutionTexture(material->material.texturePath,
+                    material->material.ps1TextureMaxSize, packedRepeats, material->texture.get());
+                renderer.DrawMesh(*layerMesh, worldMatrix, texture, material->material.color,
                                   tiling, material->material.mainTextureOffset,
                                   0, 0, projectionDepthClamp, false);
             }
@@ -2888,7 +2975,10 @@ void Scene::Render(Renderer& renderer, const Camera& camera, Framebuffer* target
         } else {
             const auto* subdivider = entity->GetComponent<MeshSubdividerComponent>();
             renderer.DrawMesh(*drawMesh, worldMatrix,
-                              ResolveSceneViewTexture(*meshRenderer, usePs1PreviewMeshes), meshRenderer->color,
+                              ResolveSceneViewTexture(*meshRenderer,
+                                  Ps1PacksRepeats(*meshRenderer, drawMesh, meshRenderer->textureTiling,
+                                                  meshRenderer->textureOffset)),
+                              meshRenderer->color,
                               meshRenderer->textureTiling, meshRenderer->textureOffset,
                               0, 0, projectionDepthClamp, false);
         }

@@ -1,7 +1,7 @@
 {
   "color": [1.0, 1.0, 1.0, 1.0],
   "offset": [0.0, 0.0],
-  "ps1TextureMaxSize": 64,
+  "ps1TextureMaxSize": 128,
   "texture": "builtin/default.png",
   "tiling": [1.0, 1.0],
   "version": 1

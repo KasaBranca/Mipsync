@@ -162,6 +162,8 @@ static bool ProModelerUvCrossesRepeatCell(const Ps1SceneExportResult& data,
             continue;
         if (mesh.bakedRepeatUvs)
             return true;
+        if (mesh.tileAlignedUvs)
+            return false;
         float minU = std::numeric_limits<float>::max();
         float minV = std::numeric_limits<float>::max();
         float maxU = std::numeric_limits<float>::lowest();
@@ -195,6 +197,9 @@ static bool IsBakedRepeatMesh(const Ps1SceneExportResult& data,
                std::abs(entity.textureTiling[1])>8.f;
     if (entity.meshKind != 4)
         return false;
+    for (const Ps1ProModelerMeshData& mesh : data.proModelerMeshes)
+        if (mesh.key == entity.meshPath && mesh.tileAlignedUvs)
+            return false; // every face's UVs already lie within one repeat
     const bool supportsBakedRepeats =
         entity.meshPath.rfind("promodelerdata://", 0) == 0 ||
         entity.meshPath.rfind("probuilderdata://", 0) == 0 ||
@@ -486,7 +491,7 @@ void ResolveEntityAppearances(const std::string& projectRoot, const fs::path& sc
                 MIPSYNC_WARN("PS1 ProModeler face material load failed '{}': {}",
                              materialPath, error);
             }
-            if (!texturePath.empty() && (authoredRepeats || meshUvsRepeat))
+            if (!texturePath.empty() && (authoredRepeats || meshUvsRepeat) && !mesh.tileAlignedUvs)
                 texturePath = std::string(kPs1BakedTexturePrefix) + texturePath;
             mesh.faceMaterialTextureIndices.push_back(
                 RegisterTexturePath(data.texturePaths, texIndexByPath, texturePath));
@@ -736,7 +741,7 @@ static std::string RegisterTerrainMeshFromJson(const json& terrain, Ps1SceneExpo
     data.seed = terrain.value("seed", 1337);
     data.flat = terrain.value("flat", false);
 
-    const int exportSubdivisions = std::clamp(data.subdivisions, 1, 24);
+    int exportSubdivisions = std::clamp(data.subdivisions, 1, 24);
     const int sourceRow = data.subdivisions + 1;
     const int exportRow = exportSubdivisions + 1;
     const size_t sourceExpected = static_cast<size_t>(sourceRow * sourceRow);
@@ -882,6 +887,68 @@ static std::string RegisterTerrainMeshFromJson(const json& terrain, Ps1SceneExpo
         };
         static constexpr float kBayer[16] = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
 
+        // The MeshRenderer's material: the base under every layer.
+        Material baseMaterial;
+        {
+            std::string error;
+            if (baseMaterialPath.empty() ||
+                !Material::Load(AssetManager::Get().ToAbsolute(baseMaterialPath), baseMaterial, error))
+                baseMaterial.texturePath = baseTexturePath;
+        }
+
+        // Like PS1 games, give each terrain cell whole texture repeats where the
+        // tile sizes allow it: every face then maps the full texture once, at
+        // its full PS1 size, instead of packing eight repeats into one texture.
+        std::vector<std::array<float, 4>> repeats;
+        repeats.push_back({ baseMaterial.mainTextureTiling.x, baseMaterial.mainTextureTiling.y,
+                            baseMaterial.mainTextureOffset.x, baseMaterial.mainTextureOffset.y });
+        for (const LayerInfo& info : layers)
+            if (info.valid)
+                repeats.push_back({ data.size / info.tileSize * info.loaded.mainTextureTiling.x,
+                                    data.size / info.tileSize * info.loaded.mainTextureTiling.y,
+                                    info.loaded.mainTextureOffset.x, info.loaded.mainTextureOffset.y });
+        const int tileGrid = anyWeights ? Ps1TerrainTileAlignedGrid(repeats) : 0;
+        const bool tileAligned = tileGrid > 0;
+        if (tileAligned && tileGrid != exportSubdivisions) {
+            // Resample heights and paint colours onto the aligned grid (bilinear).
+            const int sourceRow = sourceSub + 1;
+            auto resample = [&](const json& source, auto read, auto& out, auto fallback) {
+                const bool valid = source.is_array() && source.size() == static_cast<size_t>(sourceRow * sourceRow);
+                const int row = tileGrid + 1;
+                out.assign(static_cast<size_t>(row * row), fallback);
+                if (!valid) return;
+                for (int z = 0; z < row; ++z) {
+                    for (int x = 0; x < row; ++x) {
+                        const float fx = static_cast<float>(x) / tileGrid * sourceSub;
+                        const float fz = static_cast<float>(z) / tileGrid * sourceSub;
+                        const int x0 = std::min(static_cast<int>(fx), sourceSub - 1);
+                        const int z0 = std::min(static_cast<int>(fz), sourceSub - 1);
+                        const float tx = fx - x0, tz = fz - z0;
+                        auto at = [&](int sx, int sz) { return read(source[static_cast<size_t>(sz * sourceRow + sx)]); };
+                        out[static_cast<size_t>(z * row + x)] =
+                            (at(x0, z0) * (1 - tx) + at(x0 + 1, z0) * tx) * (1 - tz) +
+                            (at(x0, z0 + 1) * (1 - tx) + at(x0 + 1, z0 + 1) * tx) * tz;
+                    }
+                }
+            };
+            resample(terrain.value("heights", json::array()),
+                     [](const json& v) { return v.is_number() ? v.get<float>() : 0.0f; }, data.heights, 0.0f);
+            std::vector<glm::vec4> colors;
+            resample(terrain.value("colors", json::array()),
+                     [](const json& v) {
+                         return TerrainPackedColorToVec4(v.is_number_unsigned() ? v.get<uint32_t>()
+                             : v.is_number_integer() ? static_cast<uint32_t>(v.get<int64_t>()) : 0xFFFFFFFFu);
+                     }, colors, glm::vec4(1.0f));
+            data.colors.clear();
+            for (const glm::vec4& c : colors)
+                data.colors.push_back((static_cast<uint32_t>(ToByte01(c.r)) << 24) | (static_cast<uint32_t>(ToByte01(c.g)) << 16) |
+                                      (static_cast<uint32_t>(ToByte01(c.b)) << 8) | 0xFFu);
+            exportSubdivisions = tileGrid;
+            data.subdivisions = tileGrid;
+        }
+        // Texels in one repeat of a texture as the PS1 will show it.
+        const float repeatDivisor = tileAligned ? 1.0f : kPs1BakedTextureRepeats;
+
         // Share of the base (index 0) and of each layer at a 0..1 terrain
         // position: the Editor's order, each layer blended over the ones below.
         auto coverage = [&](float u, float v, std::vector<float>& out) {
@@ -932,21 +999,16 @@ static std::string RegisterTerrainMeshFromJson(const json& terrain, Ps1SceneExpo
         constexpr int kAtlasSize = 128;
         constexpr int kMaxAtlases = 4;
         float finestTexel = std::numeric_limits<float>::max(); // world units per texel
-        {
-            Material base;
-            std::string error;
-            if (!baseMaterialPath.empty() &&
-                Material::Load(AssetManager::Get().ToAbsolute(baseMaterialPath), base, error)) {
-                const float baseRepeat = data.size / std::max(0.01f, std::max(std::abs(base.mainTextureTiling.x),
-                                                                              std::abs(base.mainTextureTiling.y)));
-                finestTexel = baseRepeat / (std::clamp(base.ps1TextureMaxSize, 64, 256) / kPs1BakedTextureRepeats);
-            }
+        if (!baseMaterial.texturePath.empty()) {
+            const float baseRepeat = data.size / std::max(0.01f, std::max(std::abs(baseMaterial.mainTextureTiling.x),
+                                                                          std::abs(baseMaterial.mainTextureTiling.y)));
+            finestTexel = baseRepeat / (std::clamp(baseMaterial.ps1TextureMaxSize, 64, 256) / repeatDivisor);
         }
         for (const LayerInfo& info : layers) {
             if (!info.valid) continue;
             const float tiling = std::max(0.01f, std::max(std::abs(info.loaded.mainTextureTiling.x),
                                                           std::abs(info.loaded.mainTextureTiling.y)));
-            const float texels = std::clamp(info.loaded.ps1TextureMaxSize, 64, 256) / kPs1BakedTextureRepeats;
+            const float texels = std::clamp(info.loaded.ps1TextureMaxSize, 64, 256) / repeatDivisor;
             finestTexel = std::min(finestTexel, info.tileSize / tiling / texels);
         }
         const float wantedPx = (data.size / exportSubdivisions) / std::max(1e-4f, finestTexel);
@@ -967,9 +1029,9 @@ static std::string RegisterTerrainMeshFromJson(const json& terrain, Ps1SceneExpo
             // ps1TextureMaxSize / 8 texels. Sampling those keeps baked cells
             // the same texel size and colours as the tiled cells beside them.
             using Image = PsxExportedTexture;
-            auto loadImage = [](const std::string& texturePath, int ps1MaxSize, Image& image) {
+            auto loadImage = [&](const std::string& texturePath, int ps1MaxSize, Image& image) {
                 if (texturePath.empty()) return;
-                const int repeatSize = std::clamp(ps1MaxSize, 64, 256) / static_cast<int>(kPs1BakedTextureRepeats);
+                const int repeatSize = static_cast<int>(std::clamp(ps1MaxSize, 64, 256) / repeatDivisor);
                 std::string error;
                 if (!LoadPsxTextureFromFile(AssetManager::Get().ToAbsolute(texturePath), repeatSize, image, error))
                     MIPSYNC_WARN("PS1 terrain bake could not load texture '{}': {}", texturePath, error);
@@ -983,21 +1045,32 @@ static std::string RegisterTerrainMeshFromJson(const json& terrain, Ps1SceneExpo
                 const uint16_t c = image.pixels565[static_cast<size_t>(py) * image.width + px];
                 return glm::vec3(c & 31u, (c >> 5) & 31u, (c >> 10) & 31u) / 31.0f;
             };
+            // A texture mapped `uv * scale + offset`, as the PS1 draws it on the
+            // cell at `uv`: aligned cells get integer UVs at their corners
+            // (UvToPsxU) that the GPU steps between, so sample the same texels
+            // and baked cells line up with the plain cells beside them.
+            auto sampleCell = [&](const Image& image, glm::vec2 scale, glm::vec2 offset, glm::vec2 uv) {
+                if (!tileAligned || image.width <= 0)
+                    return sample(image, uv * scale + offset);
+                glm::vec2 texel;
+                for (int axis = 0; axis < 2; ++axis) {
+                    const int size = axis == 0 ? image.width : image.height;
+                    const float cell = std::min(std::floor(uv[axis] * exportSubdivisions), exportSubdivisions - 1.0f);
+                    const float t = uv[axis] * exportSubdivisions - cell;
+                    const float start = cell / exportSubdivisions * scale[axis] + offset[axis];
+                    const float end = (cell + 1.0f) / exportSubdivisions * scale[axis] + offset[axis];
+                    const float base = std::floor((start + end) * 0.5f);
+                    const float q0 = std::floor(std::clamp(start - base, 0.0f, 0.99999f) * (size - 1) + 0.5f);
+                    const float q1 = std::floor(std::clamp(end - base, 0.0f, 0.99999f) * (size - 1) + 0.5f);
+                    texel[axis] = std::clamp(std::floor(q0 + t * (q1 - q0)), 0.0f, size - 1.0f);
+                }
+                const uint16_t c = image.pixels565[static_cast<size_t>(texel.y) * image.width + static_cast<size_t>(texel.x)];
+                return glm::vec3(c & 31u, (c >> 5) & 31u, (c >> 10) & 31u) / 31.0f;
+            };
 
             Image baseImage;
-            glm::vec2 baseTiling(1.0f), baseOffset(0.0f);
-            {
-                Material base;
-                std::string error;
-                if (!baseMaterialPath.empty() &&
-                    Material::Load(AssetManager::Get().ToAbsolute(baseMaterialPath), base, error)) {
-                    loadImage(base.texturePath, base.ps1TextureMaxSize, baseImage);
-                    baseTiling = base.mainTextureTiling;
-                    baseOffset = base.mainTextureOffset;
-                } else {
-                    loadImage(baseTexturePath, 64, baseImage);
-                }
-            }
+            const glm::vec2 baseTiling = baseMaterial.mainTextureTiling, baseOffset = baseMaterial.mainTextureOffset;
+            loadImage(baseMaterial.texturePath, baseMaterial.ps1TextureMaxSize, baseImage);
             std::vector<Image> layerImages(layers.size());
             for (size_t layer = 0; layer < layers.size(); ++layer)
                 if (layers[layer].valid)
@@ -1029,13 +1102,13 @@ static std::string RegisterTerrainMeshFromJson(const json& terrain, Ps1SceneExpo
                                 const glm::vec2 uv((cx + (tx + (sx + 0.5f) / kSuper) / cellPx) / exportSubdivisions,
                                                    (cz + (ty + (sy + 0.5f) / kSuper) / cellPx) / exportSubdivisions);
                                 coverage(uv.x, uv.y, share);
-                                glm::vec3 color = share[0] * sample(baseImage, uv * baseTiling + baseOffset);
+                                glm::vec3 color = share[0] * sampleCell(baseImage, baseTiling, baseOffset, uv);
                                 for (size_t layer = 0; layer < layers.size(); ++layer) {
                                     if (share[layer + 1u] <= 0.0f) continue;
                                     const LayerInfo& info = layers[layer];
-                                    const glm::vec2 layerUv = uv * (data.size / info.tileSize) *
-                                        info.loaded.mainTextureTiling + info.loaded.mainTextureOffset;
-                                    color += share[layer + 1u] * sample(layerImages[layer], layerUv) *
+                                    color += share[layer + 1u] *
+                                             sampleCell(layerImages[layer], (data.size / info.tileSize) * info.loaded.mainTextureTiling,
+                                                        info.loaded.mainTextureOffset, uv) *
                                              glm::vec3(info.loaded.color);
                                 }
                                 sum += color;
@@ -1072,8 +1145,10 @@ static std::string RegisterTerrainMeshFromJson(const json& terrain, Ps1SceneExpo
                 mesh.faceMaterialPaths.push_back(std::string(kPs1TerrainBakePrefix) + PathUtf8::ToString(file));
                 atlasMaterialSlots.push_back(static_cast<uint8_t>(mesh.faceMaterialPaths.size()));
             }
-            mesh.bakedRepeatUvs = true; // atlas UVs share the eight-repeat UV space
+            // Without aligned cells, atlas UVs share the eight-repeat UV space.
+            mesh.bakedRepeatUvs = !tileAligned;
         }
+        mesh.tileAlignedUvs = tileAligned;
 
         // Layer per triangle (0 = base material, N = layers[N - 1]) for cells
         // not baked: pure cells take their layer; blended cells that did not
@@ -1113,18 +1188,16 @@ static std::string RegisterTerrainMeshFromJson(const json& terrain, Ps1SceneExpo
             };
             // The entity's material transform is applied to every mesh UV on
             // export; faces with their own texture pre-apply its inverse.
-            glm::vec2 entityTiling(1.0f), entityOffset(0.0f);
-            {
-                Material base;
-                std::string error;
-                if (!baseMaterialPath.empty() &&
-                    Material::Load(AssetManager::Get().ToAbsolute(baseMaterialPath), base, error)) {
-                    entityTiling = base.mainTextureTiling;
-                    entityOffset = base.mainTextureOffset;
-                }
-                for (int axis = 0; axis < 2; ++axis)
-                    if (std::abs(entityTiling[axis]) < 1e-4f) entityTiling[axis] = 1.0f;
-            }
+            glm::vec2 entityTiling = baseMaterial.mainTextureTiling, entityOffset = baseMaterial.mainTextureOffset;
+            for (int axis = 0; axis < 2; ++axis)
+                if (std::abs(entityTiling[axis]) < 1e-4f) entityTiling[axis] = 1.0f;
+            // Aligned cells: the repeat a face sits in is chosen at the cell
+            // centre, and its UVs are made local to it (0 to just under 1, so
+            // the far edge stays on the last texel).
+            auto cellLocal = [&](glm::vec2 uv, glm::vec2 centerUv) {
+                uv -= glm::floor(centerUv);
+                return glm::clamp(uv, glm::vec2(0.0f), glm::vec2(0.99999f));
+            };
             const float repeatSpan = mesh.bakedRepeatUvs ? kPs1BakedTextureRepeats : 1.0f;
             // Unshared vertices per triangle: each has its own UVs and material slot.
             for (int z = 0; z < exportSubdivisions; ++z) {
@@ -1145,6 +1218,7 @@ static std::string RegisterTerrainMeshFromJson(const json& terrain, Ps1SceneExpo
                             n = glm::length(n) > 0.0f ? glm::normalize(n) : glm::vec3(0, 1, 0);
                             glm::vec2 uv(static_cast<float>(c[0]) / exportSubdivisions, static_cast<float>(c[1]) / exportSubdivisions);
                             uint32_t color = data.colors[static_cast<size_t>(c[1] * row + c[0])] & 0xFFFFFF00u;
+                            const glm::vec2 centerUv((x + 0.5f) / exportSubdivisions, (z + 0.5f) / exportSubdivisions);
                             if (bakedSlot) {
                                 // The cell's square in its atlas page, inset half a texel.
                                 const int ax = (baked.slot % cellsPerRow) * cellPx, ay = (baked.slot / cellsPerRow) * cellPx;
@@ -1154,13 +1228,21 @@ static std::string RegisterTerrainMeshFromJson(const json& terrain, Ps1SceneExpo
                                 uv = (atlasUv * repeatSpan - entityOffset) / entityTiling;
                                 color |= bakedSlot;
                             } else if (info) {
-                                uv = uv * (size / info->tileSize) * info->loaded.mainTextureTiling + info->loaded.mainTextureOffset;
+                                const glm::vec2 scale = (size / info->tileSize) * info->loaded.mainTextureTiling;
+                                uv = uv * scale + info->loaded.mainTextureOffset;
+                                if (tileAligned)
+                                    uv = cellLocal(uv, centerUv * scale + info->loaded.mainTextureOffset);
                                 uv = (uv - entityOffset) / entityTiling;
                                 auto mul = [](uint32_t a, float b) { return static_cast<uint32_t>(std::clamp(a * b + 0.5f, 0.0f, 255.0f)); };
                                 color = (mul((color >> 24) & 0xFFu, info->loaded.color.r) << 24) |
                                         (mul((color >> 16) & 0xFFu, info->loaded.color.g) << 16) |
                                         (mul((color >> 8) & 0xFFu, info->loaded.color.b) << 8);
                                 color |= info->slot;
+                            } else if (tileAligned) {
+                                // Base material: the exporter applies its tiling to every UV.
+                                const glm::vec2 local = cellLocal(uv * entityTiling + entityOffset,
+                                                                  centerUv * entityTiling + entityOffset);
+                                uv = (local - entityOffset) / entityTiling;
                             }
                             mesh.positions.insert(mesh.positions.end(), { px, h(c[0], c[1]), pz });
                             mesh.normals.insert(mesh.normals.end(), { n.x, n.y, n.z });
@@ -8813,6 +8895,27 @@ bool ExportPs1SceneAndScripts(const std::string& projectRoot,
         outError = ex.what();
         return false;
     }
+}
+
+int Ps1TerrainTileAlignedGrid(const std::vector<std::array<float, 4>>& repeats, int maxGrid, int minGrid) {
+    for (int grid = maxGrid; grid >= std::max(1, minGrid); --grid) {
+        bool aligned = true;
+        for (const auto& r : repeats) {
+            for (int axis = 0; axis < 2 && aligned; ++axis) {
+                const float span = std::abs(r[axis]), offset = r[axis + 2];
+                if (span / grid > 1.0001f) { aligned = false; break; }
+                for (int cell = 0; cell < grid; ++cell) {
+                    const float u0 = static_cast<float>(cell) / grid * span + offset;
+                    const float u1 = static_cast<float>(cell + 1) / grid * span + offset;
+                    if (std::floor(u0 + 1e-3f) != std::floor(u1 - 1e-3f)) { aligned = false; break; }
+                }
+            }
+            if (!aligned) break;
+        }
+        if (aligned)
+            return grid;
+    }
+    return 0;
 }
 
 } // namespace MipsyncEngine::Mips

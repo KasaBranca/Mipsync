@@ -5,6 +5,7 @@
 #include "Bytecode.h"
 #include "../audio/MidiFile.h"
 #include "PS1Export.h"
+#include <array>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -271,6 +272,9 @@ struct Ps1ProModelerMeshData {
     /// UVs are laid out for eight-repeat textures even where no material
     /// repeats (terrain blend atlases), so every texture uses that UV space.
     bool bakedRepeatUvs = false;
+    /// Every face's UVs lie within one texture repeat (aligned terrain cells),
+    /// so textures are used whole, never packed eight repeats to a texture.
+    bool tileAlignedUvs = false;
 };
 
 struct Ps1SkinnedAnimMeshData {
@@ -413,6 +417,14 @@ void UpdatePs1SkinnedPreview(Ps1SkinnedPreview& preview, const SkeletalModelAsse
                               const glm::mat4* bones);
 
 
+
+/// Terrain export grid (cells per side) at which every cell holds whole
+/// texture repeats of every texture, given per texture its repeats across the
+/// terrain and offset {u, v, offsetU, offsetV}. The PS1 then maps each texture
+/// whole onto a cell, at its full PS1 size, as PS1 terrains do. The largest
+/// such grid up to `maxGrid` (vertex budget), or 0 if none.
+int Ps1TerrainTileAlignedGrid(const std::vector<std::array<float, 4>>& repeats,
+                              int maxGrid = 25, int minGrid = 4);
 
 /// Build a simplified SkinnedMesh for editor preview mirroring the PS1
 /// rigid bone pipeline.

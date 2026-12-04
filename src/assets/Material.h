@@ -18,7 +18,7 @@ struct Material {
     /// Main texture offset (Unity Offset), default 0×0.
     glm::vec2 mainTextureOffset = { 0.0f, 0.0f };
     /// Longest PS1 texture edge; larger textures reserve multiple VRAM cells.
-    int ps1TextureMaxSize = 64;
+    int ps1TextureMaxSize = 128; // PS1 Texture Size: longest edge in the PS1 build
     /// Unset in legacy assets. A renderer can then retain its old lighting mode.
     std::optional<bool> renderUnlit;
 
