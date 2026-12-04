@@ -8,6 +8,9 @@
 #include <windows.h>
 #endif
 #include "../core/MacProcess.h"
+#ifdef __APPLE__
+#include "../core/MacPlatform.h"
+#endif
 #include "AssetBrowserPanel.h"
 #include "EditorAnimatorControllerInspector.h"
 #include "EditorAnimatorGraph.h"
@@ -916,6 +919,10 @@ void EditorApp::Init() {
     s_EditorForWindowClose = this;
     glfwSetWindowCloseCallback(window, GLFWWindowCloseCallback);
     ImGui_ImplGlfw_InitForOpenGL(window, true);
+#ifdef __APPLE__
+    if (!m_Engine->IsPlayerMode())
+        MacPlatform::InstallImeSupport();
+#endif
     ImGui_ImplGlfw_SetCallbacksChainForAllWindows(true);
     s_DestroyInputViewport = ImGui::GetPlatformIO().Platform_DestroyWindow;
     ImGui::GetPlatformIO().Platform_DestroyWindow = DestroyInputViewport;
@@ -973,6 +980,9 @@ void EditorApp::Shutdown() {
         s_EditorForWindowClose = nullptr;
 
     if (ImGui::GetCurrentContext() != nullptr) {
+#ifdef __APPLE__
+        MacPlatform::FinishImeFrame(0);
+#endif
         if (const char* iniPath = ImGui::GetIO().IniFilename)
             ImGui::SaveIniSettingsToDisk(iniPath);
         ReleaseEditorIconTextures();
@@ -2106,6 +2116,9 @@ void EditorApp::EndFrame() {
     // GetWidth/GetHeight are framebuffer dimensions; overwriting DisplaySize
     // with them breaks the projection on scaled displays and blurs all chrome.
     ImGui::Render();
+#ifdef __APPLE__
+    MacPlatform::FinishImeFrame(ImGui::GetActiveID());
+#endif
     ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
 
     if (io.ConfigFlags & ImGuiConfigFlags_ViewportsEnable) {

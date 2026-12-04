@@ -13,6 +13,9 @@ string(REPLACE "${mipsync_tab_fill_old}" "${mipsync_tab_fill_new}"
        mipsync_imgui_widgets "${mipsync_imgui_widgets}")
 file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/generated/imgui")
 include("${CMAKE_CURRENT_LIST_DIR}/ImGuiRaisedControls.cmake")
+if(APPLE)
+    include("${CMAKE_CURRENT_LIST_DIR}/ImGuiMacIme.cmake")
+endif()
 file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/generated/imgui/imgui_widgets.cpp"
      CONTENT "${mipsync_imgui_widgets}" @ONLY)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS

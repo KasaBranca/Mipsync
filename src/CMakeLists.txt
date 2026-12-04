@@ -636,7 +636,6 @@ target_link_libraries(MipsyncEngine PRIVATE
 target_compile_definitions(MipsyncEngine PRIVATE GLFW_INCLUDE_NONE)
 
 if(APPLE)
-    target_sources(MipsyncEngine PRIVATE core/MacPlatform.mm)
     target_link_libraries(MipsyncEngine PRIVATE 
         "-framework Cocoa" "-framework CoreText" "-framework AudioToolbox")
 endif()
