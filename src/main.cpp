@@ -9,6 +9,7 @@
 #include "ps1/Ps1Build.h"
 #include "assets/AssetManager.h"
 #include "physics/ColliderUtils.h"
+#include "physics/PhysicsWorld.h"
 #include "renderer/Mesh.h"
 #include "mips/MipsRuntime.h"
 #include "mips/MipsTest.h"
@@ -470,6 +471,47 @@ bool RunMeshColliderRegression() {
     if (!convexHull || convexHull->GetSubType() != JPH::EShapeSubType::ConvexHull) {
         std::cerr << "Convex collider did not create a convex hull shape." << std::endl;
         return false;
+    }
+
+    // A falling character controller lands on a terrain's Terrain Collider.
+    {
+        Scene scene;
+        Entity* terrainEntity = scene.CreateEntity("Terrain");
+        auto& renderer = terrainEntity->AddComponent<MeshRendererComponent>();
+        auto& terrain = terrainEntity->AddComponent<TerrainComponent>();
+        terrain.size = 20.0f;
+        terrain.subdivisions = 4;
+        terrain.heights.assign(25u, 1.0f);
+        terrain.paintColors.assign(25u, glm::vec4(1.0f));
+        renderer.meshPrimitive = "Terrain";
+        renderer.mesh = std::make_shared<Mesh>(Mesh::CreateTerrainFromData(
+            terrain.size, terrain.subdivisions, terrain.heights, terrain.paintColors, true));
+        EnsureTerrainCollider(*terrainEntity);
+
+        Entity* player = scene.CreateEntity("Player");
+        player->GetComponent<TransformComponent>()->position = glm::vec3(2.0f, 3.0f, 1.0f);
+        auto& capsule = player->AddComponent<ColliderComponent>();
+        capsule.shape = ColliderShape::Capsule;
+        capsule.radius = 0.35f;
+        capsule.capsuleHeight = 1.0f;
+        capsule.center = glm::vec3(0.0f, 0.85f, 0.0f);
+        auto& body = player->AddComponent<RigidbodyComponent>();
+        body.bodyType = RigidbodyType::Kinematic;
+        body.characterController = true;
+        body.useGravity = false;
+
+        PhysicsWorld physics;
+        physics.BeginPlay(scene);
+        for (int frame = 0; frame < 120; ++frame) {
+            physics.SetCharacterVelocity(*player, glm::vec3(0.0f, -10.0f, 0.0f));
+            physics.Simulate(scene, 1.0f / 60.0f);
+        }
+        const float feet = player->GetComponent<TransformComponent>()->position.y;
+        physics.EndPlay();
+        if (std::abs(feet - 1.0f) > 0.1f) {
+            std::cerr << "Character did not land on the terrain: feet at " << feet << std::endl;
+            return false;
+        }
     }
     return true;
 }

@@ -4428,9 +4428,37 @@ void FlattenEntityJson(const json& ent, Ps1SceneExportResult& result, uint32_t& 
                  !ent["terrainCollider"].value("enabled", true))) {
         // Terrain Collider (implied for scenes saved before it existed): the
         // terrain surface as a static concave mesh.
+        // The runtime rejects colliders by their box before testing triangles,
+        // so give it the terrain's bounds.
+        const json& terrain = ent["terrain"];
+        const float half = std::max(0.01f, terrain.value("size", 32.0f)) * 0.5f;
+        float minY = 0.0f, maxY = 0.0f;
+        bool anyHeight = false;
+        if (terrain.contains("heights") && terrain["heights"].is_array()) {
+            for (const json& h : terrain["heights"]) {
+                if (!h.is_number())
+                    continue;
+                const float y = h.get<float>();
+                minY = anyHeight ? std::min(minY, y) : y;
+                maxY = anyHeight ? std::max(maxY, y) : y;
+                anyHeight = true;
+            }
+        }
+        if (!anyHeight) { // procedural noise stays within +/- heightScale
+            const float scale = std::abs(terrain.value("heightScale", 2.0f));
+            minY = -scale;
+            maxY = scale;
+        }
+        minY -= 0.05f;
+        maxY += 0.05f;
         e.colliderShape = 3;
         e.colliderConvex = false;
-        e.colliderCenter[0] = e.colliderCenter[1] = e.colliderCenter[2] = 0.0f;
+        e.colliderCenter[0] = 0.0f;
+        e.colliderCenter[1] = (minY + maxY) * 0.5f;
+        e.colliderCenter[2] = 0.0f;
+        e.colliderHalfExtents[0] = half;
+        e.colliderHalfExtents[1] = (maxY - minY) * 0.5f;
+        e.colliderHalfExtents[2] = half;
         e.colliderIsTrigger = false;
     }
 
