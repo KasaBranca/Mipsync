@@ -336,6 +336,42 @@ bool RunProModelerBevelRegression() {
             return false;
         }
     }
+
+    // Terrain Paint Texture: whole cells switch layer, Shift erases, and the
+    // mesh groups cells by layer so each layer is one index range.
+    TerrainComponent paintedTerrain;
+    paintedTerrain.size = 8.0f;
+    paintedTerrain.subdivisions = 8;
+    paintedTerrain.EnsureData();
+    paintedTerrain.textureLayers = { { "materials/grass.nmat", 2.0f } };
+    paintedTerrain.brushMode = TerrainComponent::BrushMode::Paint;
+    paintedTerrain.brushShape = 0;
+    paintedTerrain.brushRadius = 2.0f;
+    paintedTerrain.brushStrength = 10.0f;
+    if (!paintedTerrain.ApplyBrush(glm::vec3(0.0f)) ||
+        paintedTerrain.cellLayers[3u * 8u + 3u] != 1u || paintedTerrain.cellLayers[0] != 0u) {
+        std::cerr << "Terrain paint did not set the cells under the brush." << std::endl;
+        return false;
+    }
+    const size_t paintedCells = static_cast<size_t>(
+        std::count(paintedTerrain.cellLayers.begin(), paintedTerrain.cellLayers.end(), uint8_t{ 1 }));
+    const Mesh groupedTerrain = Mesh::CreateTerrainFromData(paintedTerrain.size, paintedTerrain.subdivisions,
+        paintedTerrain.heights, paintedTerrain.paintColors, true, paintedTerrain.cellLayers);
+    const auto& terrainIndices = groupedTerrain.GetIndices();
+    const size_t baseIndexCount = (64u - paintedCells) * 6u;
+    // The first index of the painted range must belong to a painted cell (3,3 region).
+    if (terrainIndices.size() != 64u * 6u || paintedCells == 0 ||
+        terrainIndices[baseIndexCount] % 9u == 0u || terrainIndices[baseIndexCount] / 9u == 0u) {
+        std::cerr << "Terrain mesh did not group cells by layer." << std::endl;
+        return false;
+    }
+    paintedTerrain.brushErase = true;
+    paintedTerrain.ApplyBrush(glm::vec3(0.0f));
+    if (std::any_of(paintedTerrain.cellLayers.begin(), paintedTerrain.cellLayers.end(),
+                    [](uint8_t v) { return v != 0u; })) {
+        std::cerr << "Terrain paint erase left painted cells." << std::endl;
+        return false;
+    }
     return true;
 }
 

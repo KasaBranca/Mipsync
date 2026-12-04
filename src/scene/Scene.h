@@ -244,14 +244,20 @@ struct TerrainComponent : public Component {
     float brushStrength = 10.0f; // Opacity, 0..10
     glm::vec4 brushColor = { 0.42f, 0.30f, 0.16f, 1.0f };
     int brushShape = 0; // index into BrushShapeName / BrushFalloff
-    /// Paint Texture layers (tint colors); brushColor follows the selected one.
-    std::vector<glm::vec4> paintLayers = {
-        { 0.42f, 0.30f, 0.16f, 1.0f }, // dirt
-        { 0.36f, 0.56f, 0.24f, 1.0f }, // grass
-        { 0.55f, 0.55f, 0.52f, 1.0f }, // rock
-        { 0.86f, 0.78f, 0.56f, 1.0f }, // sand
+    /// Paint Texture layers. Each terrain cell (quad) shows one layer, like a
+    /// PS1 polygon with one texture: 0 is the MeshRenderer's material, N is
+    /// textureLayers[N - 1]. `tileSize` is the world size of one texture repeat.
+    struct TextureLayer {
+        std::string material;
+        float tileSize = 4.0f;
     };
-    int paintLayer = 0;
+    static constexpr int kMaxTextureLayers = 32;
+    std::vector<TextureLayer> textureLayers;
+    std::vector<uint8_t> cellLayers; // subdivisions x subdivisions
+    int paintLayer = 0;              // selected textureLayers index
+    bool brushErase = false;         // Paint: return cells to the base material (Shift)
+    /// Index range of each layer id in the mesh after RebuildMesh (not saved).
+    std::vector<std::pair<uint32_t, uint32_t>> layerIndexRanges;
 
     static constexpr int kBrushShapeCount = 7;
     static const char* BrushShapeName(int shape);

@@ -4375,11 +4375,9 @@ bool EditorApp::HandleTerrainBrush(const ImVec2& imageMin, const ImVec2& imageSi
     m_PointerEditGesture = (uint64_t(2) << 32) | selected->GetID();
 
     const TerrainComponent::BrushMode savedMode = terrain->brushMode;
-    const glm::vec4 savedColor = terrain->brushColor;
     if (shiftDown && terrain->brushMode == TerrainComponent::BrushMode::Raise)
         terrain->brushMode = TerrainComponent::BrushMode::Lower;
-    if (shiftDown && terrain->brushMode == TerrainComponent::BrushMode::Paint)
-        terrain->brushColor = glm::vec4(1.0f); // erase back to unpainted
+    terrain->brushErase = shiftDown; // Paint: back to the base material
     // Dabs spaced a quarter of the brush apart along the mouse path, so a fast
     // drag leaves a continuous stroke; together they apply one frame's worth.
     const glm::vec2 from(m_TerrainStrokeLast.x, m_TerrainStrokeLast.z), to(local.x, local.z);
@@ -4392,7 +4390,7 @@ bool EditorApp::HandleTerrainBrush(const ImVec2& imageMin, const ImVec2& imageSi
         applied |= terrain->ApplyBrush(glm::vec3(p.x, local.y, p.y), amount);
     }
     terrain->brushMode = savedMode;
-    terrain->brushColor = savedColor;
+    terrain->brushErase = false;
     m_TerrainStrokeLast = local;
 
     if (applied) {
@@ -7672,11 +7670,12 @@ void EditorApp::DrawInspectorPanel() {
                             terrainComp->ClearPaint();
                             rebuildTerrain();
                         }
-                        if (EditorMenu::MenuItem("Fill Layer")) {
+                        if (EditorMenu::MenuItem("Fill With Selected Layer", nullptr, false,
+                                                 !terrainComp->textureLayers.empty())) {
                             RecordUndoSnapshot();
                             terrainComp->EnsureData();
-                            std::fill(terrainComp->paintColors.begin(),
-                                      terrainComp->paintColors.end(), terrainComp->brushColor);
+                            std::fill(terrainComp->cellLayers.begin(), terrainComp->cellLayers.end(),
+                                      static_cast<uint8_t>(terrainComp->paintLayer + 1));
                             rebuildTerrain();
                         }
                     });
@@ -7815,66 +7814,102 @@ void EditorApp::DrawInspectorPanel() {
                             terrainComp->subdivisions * terrainComp->subdivisions * 2);
                     } else {
                         const bool paint = tool == kPaint;
-                        infoBox(paint ? "Left click to paint the selected layer.\n\nHold Shift and left click to erase paint."
+                        infoBox(paint ? "Left click to paint the selected layer onto the terrain cells.\n\nHold Shift and left click to erase back to the base material."
                                 : tool == kSmooth ? "Left click to smooth the terrain height."
                                 : "Left click to raise.\n\nHold Shift and left click to lower.");
 
                         const float cell = std::round(ImGui::GetFrameHeight() * 1.9f);
                         if (paint) {
-                            // Layers: the colors this terrain is painted with.
-                            auto& layers = terrainComp->paintLayers;
-                            if (layers.empty())
-                                layers.push_back(terrainComp->brushColor);
-                            terrainComp->paintLayer = std::clamp(terrainComp->paintLayer, 0, static_cast<int>(layers.size()) - 1);
-                            if (sectionHeader("Layers", layers.size() < 16 ? "Add Layer" : nullptr)) {
-                                layers.push_back(layers[static_cast<size_t>(terrainComp->paintLayer)]);
+                            // Layers: materials painted onto whole cells (one texture per
+                            // PS1 polygon). Each shows its material's texture.
+                            auto& layers = terrainComp->textureLayers;
+                            static std::unordered_map<std::string, std::shared_ptr<Texture>> s_LayerTextures;
+                            const auto layerTexture = [&](const std::string& materialPath) -> Texture* {
+                                if (materialPath.empty())
+                                    return nullptr;
+                                auto [it, inserted] = s_LayerTextures.try_emplace(materialPath);
+                                if (inserted) {
+                                    Material material;
+                                    std::string error;
+                                    if (Material::Load(AssetManager::Get().ToAbsolute(materialPath), material, error) &&
+                                        !material.texturePath.empty())
+                                        it->second = AssetManager::Get().GetTexture(material.texturePath);
+                                }
+                                return it->second.get();
+                            };
+                            terrainComp->paintLayer = std::clamp(terrainComp->paintLayer, 0, std::max(0, static_cast<int>(layers.size()) - 1));
+                            if (sectionHeader("Layers", layers.size() < TerrainComponent::kMaxTextureLayers ? "Add Layer" : nullptr)) {
+                                RecordUndoSnapshot();
+                                layers.push_back({});
                                 terrainComp->paintLayer = static_cast<int>(layers.size()) - 1;
                                 brushSettingsChanged = true;
                             }
-                            int removeLayer = -1;
-                            const int picked = cellGrid("layers", static_cast<int>(layers.size()), terrainComp->paintLayer, cell, 0.0f,
-                                ImGui::GetContentRegionAvail().x,
-                                [&](int i, ImVec2 cmin, ImVec2 cmax) {
-                                    const ImVec2 a(cmin.x + 5, cmin.y + 5), b(cmax.x - 5, cmax.y - 5);
-                                    dl->AddRectFilled(a, b, ImGui::ColorConvertFloat4ToU32(
-                                        ImVec4(layers[i].r, layers[i].g, layers[i].b, 1.0f)), corner);
-                                    dl->AddRect(a, b, IM_COL32(0, 0, 0, 90), corner);
-                                },
-                                [&](int i) {
-                                    ImGui::SetTooltip("Layer %d (right-click for options)", i + 1);
-                                    if (ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
-                                        terrainComp->paintLayer = i;
-                                        ImGui::OpenPopup("##layerMenu");
+                            if (layers.empty()) {
+                                infoBox("No layers yet. Press Add Layer, then pick a material for it.");
+                            } else {
+                                int removeLayer = -1;
+                                const int picked = cellGrid("layers", static_cast<int>(layers.size()), terrainComp->paintLayer, cell, 0.0f,
+                                    ImGui::GetContentRegionAvail().x,
+                                    [&](int i, ImVec2 cmin, ImVec2 cmax) {
+                                        const ImVec2 a(cmin.x + 4, cmin.y + 4), b(cmax.x - 4, cmax.y - 4);
+                                        if (Texture* texture = layerTexture(layers[static_cast<size_t>(i)].material))
+                                            dl->AddImageRounded(static_cast<ImTextureID>(static_cast<intptr_t>(texture->GetID())),
+                                                                a, b, ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, corner);
+                                        else {
+                                            dl->AddRectFilled(a, b, col(UiTokens::BgTertiary), corner);
+                                            DrawEditorIcon(dl, EditorIcon::Material, ImVec2((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f),
+                                                           std::round(ImGui::GetFontSize()), col(UiTokens::IconTertiary));
+                                        }
+                                    },
+                                    [&](int i) {
+                                        const std::string& material = layers[static_cast<size_t>(i)].material;
+                                        ImGui::SetTooltip("Layer %d: %s\nRight-click for options", i + 1,
+                                                          material.empty() ? "no material" : material.c_str());
+                                        if (ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+                                            terrainComp->paintLayer = i;
+                                            ImGui::OpenPopup("##layerMenu");
+                                        }
+                                    }, 0.0f);
+                                if (picked >= 0) {
+                                    terrainComp->paintLayer = picked;
+                                    brushSettingsChanged = true;
+                                }
+                                if (ImGui::BeginPopup("##layerMenu")) {
+                                    if (EditorMenu::MenuItem("Fill Terrain With Layer")) {
+                                        RecordUndoSnapshot();
+                                        terrainComp->EnsureData();
+                                        std::fill(terrainComp->cellLayers.begin(), terrainComp->cellLayers.end(),
+                                                  static_cast<uint8_t>(terrainComp->paintLayer + 1));
+                                        changed = true;
                                     }
-                                }, 0.0f);
-                            if (picked >= 0) {
-                                terrainComp->paintLayer = picked;
-                                brushSettingsChanged = true;
-                            }
-                            if (ImGui::BeginPopup("##layerMenu")) {
-                                if (EditorMenu::MenuItem("Fill Terrain With Layer")) {
+                                    if (EditorMenu::MenuItem("Remove Layer"))
+                                        removeLayer = terrainComp->paintLayer;
+                                    ImGui::EndPopup();
+                                }
+                                if (removeLayer >= 0) {
+                                    // Cells on the removed layer go back to the base material;
+                                    // later layers shift down by one.
                                     RecordUndoSnapshot();
                                     terrainComp->EnsureData();
-                                    const glm::vec4 fill = layers[static_cast<size_t>(terrainComp->paintLayer)];
-                                    std::fill(terrainComp->paintColors.begin(), terrainComp->paintColors.end(), glm::vec4(glm::vec3(fill), 1.0f));
+                                    const uint8_t removed = static_cast<uint8_t>(removeLayer + 1);
+                                    for (uint8_t& c : terrainComp->cellLayers)
+                                        c = c == removed ? uint8_t{ 0 } : (c > removed ? static_cast<uint8_t>(c - 1) : c);
+                                    layers.erase(layers.begin() + removeLayer);
+                                    terrainComp->paintLayer = std::max(0, std::min(terrainComp->paintLayer, static_cast<int>(layers.size()) - 1));
                                     changed = true;
+                                } else {
+                                    auto& layer = layers[static_cast<size_t>(terrainComp->paintLayer)];
+                                    ImGui::Dummy(ImVec2(0.0f, 2.0f));
+                                    std::string material = layer.material;
+                                    if (DrawAssetReferenceField(this, "Material", AssetKind::Material, material, "None (Material)")) {
+                                        RecordUndoSnapshot();
+                                        layer.material = material;
+                                        s_LayerTextures.erase(material);
+                                        brushSettingsChanged = true;
+                                    }
+                                    brushSettingsChanged |= sliderWithField("Tile Size", &layer.tileSize, 0.25f, 64.0f);
                                 }
-                                ImGui::BeginDisabled(layers.size() <= 1);
-                                if (EditorMenu::MenuItem("Remove Layer"))
-                                    removeLayer = terrainComp->paintLayer;
-                                ImGui::EndDisabled();
-                                ImGui::EndPopup();
                             }
-                            if (removeLayer >= 0) {
-                                layers.erase(layers.begin() + removeLayer);
-                                terrainComp->paintLayer = std::min(terrainComp->paintLayer, static_cast<int>(layers.size()) - 1);
-                                brushSettingsChanged = true;
-                            }
-                            ImGui::Dummy(ImVec2(0.0f, 2.0f));
-                            glm::vec4& layerColor = layers[static_cast<size_t>(terrainComp->paintLayer)];
-                            brushSettingsChanged |= InspectorColorEdit4("Layer Color", glm::value_ptr(layerColor));
-                            layerColor.a = 1.0f;
-                            terrainComp->brushColor = layerColor;
                         }
 
                         // Brushes: the selected one large on the left, the rest in a grid.

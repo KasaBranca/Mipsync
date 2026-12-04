@@ -160,60 +160,90 @@ void DrawPreview(ImDrawList* draw, const TerrainComponent& terrain, const glm::m
     const float half = terrain.size * 0.5f;
     const glm::mat4 mvp = viewProjection * world;
 
-    constexpr int kGrid = 40;
-    struct Sample { glm::vec3 p; float w; ImVec2 s; float depth; bool ok; };
-    std::vector<Sample> samples(static_cast<size_t>((kGrid + 1) * (kGrid + 1)));
-    for (int j = 0; j <= kGrid; ++j) {
-        for (int i = 0; i <= kGrid; ++i) {
-            const glm::vec2 u(i * 2.0f / kGrid - 1.0f, j * 2.0f / kGrid - 1.0f);
-            Sample& s = samples[static_cast<size_t>(j * (kGrid + 1) + i)];
-            const float x = std::clamp(center.x + u.x * radius, -half, half);
-            const float z = std::clamp(center.z + u.y * radius, -half, half);
-            s.w = TerrainComponent::BrushFalloff(terrain.brushShape, u);
-            s.p = glm::vec3(x, terrain.SampleHeight(x, z) + drape + lift * s.w, z);
-            s.ok = ToScreen(mvp, s.p, imageMin, imageSize, s.s, s.depth);
-        }
-    }
-
-    // Quads that carry any influence, farthest first so the blend reads correctly.
-    struct Quad { int index; float depth; };
-    std::vector<Quad> quads;
-    quads.reserve(kGrid * kGrid);
-    for (int j = 0; j < kGrid; ++j) {
-        for (int i = 0; i < kGrid; ++i) {
-            const int a = j * (kGrid + 1) + i;
-            const Sample* c[4] = { &samples[a], &samples[a + 1], &samples[a + kGrid + 2], &samples[a + kGrid + 1] };
-            if (!(c[0]->ok && c[1]->ok && c[2]->ok && c[3]->ok)) continue;
-            if (c[0]->w + c[1]->w + c[2]->w + c[3]->w <= 0.004f) continue;
-            quads.push_back({ a, c[0]->depth + c[1]->depth + c[2]->depth + c[3]->depth });
-        }
-    }
-    std::sort(quads.begin(), quads.end(), [](const Quad& x, const Quad& y) { return x.depth > y.depth; });
-
     const bool paint = terrain.brushMode == TerrainComponent::BrushMode::Paint;
     const glm::vec3 base = paint && lowering ? glm::vec3(0.95f)  // Shift erases paint
-        : paint ? glm::clamp(glm::vec3(terrain.brushColor) * 0.75f + 0.25f, 0.0f, 1.0f)
+        : paint ? glm::vec3(0.55f, 0.85f, 0.6f)
         : glm::vec3(0.45f, 0.58f, 1.0f);
-    const glm::vec3 light = glm::normalize(glm::vec3(-0.35f, 1.0f, 0.45f));
-    const ImVec2 uv = ImGui::GetFontTexUvWhitePixel();
-    auto color = [&](const Sample& s, const glm::vec3& normal) {
-        const float shade = 0.55f + 0.45f * std::max(0.0f, glm::dot(normal, light));
-        const glm::vec3 c = base * shade;
-        const float alpha = std::clamp(0.12f + 0.55f * s.w, 0.0f, 0.7f) * (s.w > 0.0f ? 1.0f : 0.4f);
-        return IM_COL32(static_cast<int>(c.r * 255), static_cast<int>(c.g * 255), static_cast<int>(c.b * 255),
-                        static_cast<int>(alpha * 255));
-    };
-    for (const Quad& q : quads) {
-        const int a = q.index;
-        const int idx[4] = { a, a + 1, a + kGrid + 2, a + kGrid + 1 };
-        const glm::vec3 normal = glm::normalize(glm::cross(samples[idx[3]].p - samples[idx[0]].p,
-                                                          samples[idx[1]].p - samples[idx[0]].p));
-        const glm::vec3 n = glm::length(normal) > 0.0f ? (normal.y < 0.0f ? -normal : normal) : glm::vec3(0, 1, 0);
-        draw->PrimReserve(6, 4);
-        const ImDrawIdx first = static_cast<ImDrawIdx>(draw->_VtxCurrentIdx);
-        for (int k = 0; k < 4; ++k) draw->PrimWriteVtx(samples[idx[k]].s, uv, color(samples[idx[k]], n));
-        draw->PrimWriteIdx(first); draw->PrimWriteIdx(first + 1); draw->PrimWriteIdx(first + 2);
-        draw->PrimWriteIdx(first); draw->PrimWriteIdx(first + 2); draw->PrimWriteIdx(first + 3);
+    if (paint) {
+        // Paint switches whole cells: highlight exactly the cells a click would change.
+        const int sub = std::max(1, terrain.subdivisions);
+        const float step = terrain.size / static_cast<float>(sub);
+        const float threshold = 1.0f - 0.9f * std::clamp(terrain.brushStrength / 10.0f, 0.0f, 1.0f);
+        const ImU32 fill = lowering ? IM_COL32(240, 240, 240, 90) : IM_COL32(120, 220, 140, 95);
+        const int x0 = std::max(0, static_cast<int>(std::floor((center.x - radius + half) / step)));
+        const int x1 = std::min(sub - 1, static_cast<int>(std::floor((center.x + radius + half) / step)));
+        const int z0 = std::max(0, static_cast<int>(std::floor((center.z - radius + half) / step)));
+        const int z1 = std::min(sub - 1, static_cast<int>(std::floor((center.z + radius + half) / step)));
+        for (int z = z0; z <= z1; ++z) {
+            for (int x = x0; x <= x1; ++x) {
+                const float cx = -half + (x + 0.5f) * step, cz = -half + (z + 0.5f) * step;
+                if (TerrainComponent::BrushFalloff(terrain.brushShape, glm::vec2(cx - center.x, cz - center.z) / radius) <= threshold)
+                    continue;
+                ImVec2 q[4];
+                bool ok = true;
+                const float corners[4][2] = { { 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 1 } };
+                for (int k = 0; k < 4 && ok; ++k) {
+                    const float px = -half + (x + corners[k][0]) * step, pz = -half + (z + corners[k][1]) * step;
+                    float depth;
+                    ok = ToScreen(mvp, glm::vec3(px, terrain.SampleHeight(px, pz) + drape, pz), imageMin, imageSize, q[k], depth);
+                }
+                if (ok)
+                    draw->AddQuadFilled(q[0], q[1], q[2], q[3], fill);
+            }
+        }
+    } else {
+        constexpr int kGrid = 40;
+        struct Sample { glm::vec3 p; float w; ImVec2 s; float depth; bool ok; };
+        std::vector<Sample> samples(static_cast<size_t>((kGrid + 1) * (kGrid + 1)));
+        for (int j = 0; j <= kGrid; ++j) {
+            for (int i = 0; i <= kGrid; ++i) {
+                const glm::vec2 u(i * 2.0f / kGrid - 1.0f, j * 2.0f / kGrid - 1.0f);
+                Sample& s = samples[static_cast<size_t>(j * (kGrid + 1) + i)];
+                const float x = std::clamp(center.x + u.x * radius, -half, half);
+                const float z = std::clamp(center.z + u.y * radius, -half, half);
+                s.w = TerrainComponent::BrushFalloff(terrain.brushShape, u);
+                s.p = glm::vec3(x, terrain.SampleHeight(x, z) + drape + lift * s.w, z);
+                s.ok = ToScreen(mvp, s.p, imageMin, imageSize, s.s, s.depth);
+            }
+        }
+
+        // Quads that carry any influence, farthest first so the blend reads correctly.
+        struct Quad { int index; float depth; };
+        std::vector<Quad> quads;
+        quads.reserve(kGrid * kGrid);
+        for (int j = 0; j < kGrid; ++j) {
+            for (int i = 0; i < kGrid; ++i) {
+                const int a = j * (kGrid + 1) + i;
+                const Sample* c[4] = { &samples[a], &samples[a + 1], &samples[a + kGrid + 2], &samples[a + kGrid + 1] };
+                if (!(c[0]->ok && c[1]->ok && c[2]->ok && c[3]->ok)) continue;
+                if (c[0]->w + c[1]->w + c[2]->w + c[3]->w <= 0.004f) continue;
+                quads.push_back({ a, c[0]->depth + c[1]->depth + c[2]->depth + c[3]->depth });
+            }
+        }
+        std::sort(quads.begin(), quads.end(), [](const Quad& x, const Quad& y) { return x.depth > y.depth; });
+
+        const glm::vec3 light = glm::normalize(glm::vec3(-0.35f, 1.0f, 0.45f));
+        const ImVec2 uv = ImGui::GetFontTexUvWhitePixel();
+        auto color = [&](const Sample& s, const glm::vec3& normal) {
+            const float shade = 0.55f + 0.45f * std::max(0.0f, glm::dot(normal, light));
+            const glm::vec3 c = base * shade;
+            const float alpha = std::clamp(0.12f + 0.55f * s.w, 0.0f, 0.7f) * (s.w > 0.0f ? 1.0f : 0.4f);
+            return IM_COL32(static_cast<int>(c.r * 255), static_cast<int>(c.g * 255), static_cast<int>(c.b * 255),
+                            static_cast<int>(alpha * 255));
+        };
+        for (const Quad& q : quads) {
+            const int a = q.index;
+            const int idx[4] = { a, a + 1, a + kGrid + 2, a + kGrid + 1 };
+            const glm::vec3 normal = glm::normalize(glm::cross(samples[idx[3]].p - samples[idx[0]].p,
+                                                              samples[idx[1]].p - samples[idx[0]].p));
+            const glm::vec3 n = glm::length(normal) > 0.0f ? (normal.y < 0.0f ? -normal : normal) : glm::vec3(0, 1, 0);
+            draw->PrimReserve(6, 4);
+            const ImDrawIdx first = static_cast<ImDrawIdx>(draw->_VtxCurrentIdx);
+            for (int k = 0; k < 4; ++k) draw->PrimWriteVtx(samples[idx[k]].s, uv, color(samples[idx[k]], n));
+            draw->PrimWriteIdx(first); draw->PrimWriteIdx(first + 1); draw->PrimWriteIdx(first + 2);
+            draw->PrimWriteIdx(first); draw->PrimWriteIdx(first + 2); draw->PrimWriteIdx(first + 3);
+        }
+
     }
 
     // Brush bounds drawn on the surface, and the centre.

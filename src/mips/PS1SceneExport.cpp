@@ -745,6 +745,99 @@ static std::string RegisterTerrainMeshFromJson(const json& terrain, Ps1SceneExpo
         data.colors.assign(static_cast<size_t>(exportRow * exportRow), 0xFFFFFFFFu);
 
     data.subdivisions = exportSubdivisions;
+
+    // Painted texture layers: export as a mesh with per-face materials (the
+    // ProModeler path), one material per cell, so each PS1 polygon keeps its
+    // own texture. Cells are resampled to the export grid like the heights.
+    const int sourceSub = std::clamp(terrain.value("subdivisions", 32), 1, 128);
+    if (terrain.contains("cellLayers") && terrain["cellLayers"].is_array() &&
+        terrain["cellLayers"].size() == static_cast<size_t>(sourceSub * sourceSub) &&
+        terrain.contains("textureLayers") && terrain["textureLayers"].is_array()) {
+        struct LayerInfo { std::string material; float tileSize = 4.0f; Material loaded; bool valid = false; uint8_t slot = 0; };
+        std::vector<LayerInfo> layers;
+        Ps1ProModelerMeshData mesh;
+        for (const json& layer : terrain["textureLayers"]) {
+            LayerInfo info;
+            if (layer.is_object()) {
+                info.material = layer.value("material", std::string{});
+                info.tileSize = std::max(0.05f, layer.value("tileSize", 4.0f));
+            }
+            std::string error;
+            if (!info.material.empty() &&
+                Material::Load(AssetManager::Get().ToAbsolute(info.material), info.loaded, error)) {
+                info.valid = true;
+                const auto found = std::find(mesh.faceMaterialPaths.begin(), mesh.faceMaterialPaths.end(), info.material);
+                if (found != mesh.faceMaterialPaths.end()) {
+                    info.slot = static_cast<uint8_t>(found - mesh.faceMaterialPaths.begin() + 1);
+                } else if (mesh.faceMaterialPaths.size() < 254u) {
+                    mesh.faceMaterialPaths.push_back(info.material);
+                    info.slot = static_cast<uint8_t>(mesh.faceMaterialPaths.size());
+                }
+            } else if (!info.material.empty()) {
+                MIPSYNC_WARN("PS1 terrain layer material load failed '{}': {}", info.material, error);
+            }
+            layers.push_back(std::move(info));
+        }
+        const json& cells = terrain["cellLayers"];
+        bool painted = false;
+        std::vector<int> exportCells(static_cast<size_t>(exportSubdivisions * exportSubdivisions), 0);
+        for (int z = 0; z < exportSubdivisions; ++z) {
+            for (int x = 0; x < exportSubdivisions; ++x) {
+                const int sx = std::clamp(static_cast<int>((x + 0.5f) / exportSubdivisions * sourceSub), 0, sourceSub - 1);
+                const int sz = std::clamp(static_cast<int>((z + 0.5f) / exportSubdivisions * sourceSub), 0, sourceSub - 1);
+                const json& v = cells[static_cast<size_t>(sz * sourceSub + sx)];
+                const int layer = v.is_number_integer() ? v.get<int>() : 0;
+                const bool valid = layer > 0 && layer <= static_cast<int>(layers.size()) && layers[layer - 1].valid &&
+                                   layers[layer - 1].slot != 0;
+                exportCells[static_cast<size_t>(z * exportSubdivisions + x)] = valid ? layer : 0;
+                painted |= valid;
+            }
+        }
+        if (painted) {
+            const int row = exportSubdivisions + 1;
+            const float size = std::max(data.size, 0.01f);
+            const float half = size * 0.5f, step = size / exportSubdivisions;
+            auto h = [&](int x, int z) {
+                x = std::clamp(x, 0, exportSubdivisions);
+                z = std::clamp(z, 0, exportSubdivisions);
+                return data.heights[static_cast<size_t>(z * row + x)];
+            };
+            // Unshared vertices per cell: each cell has its own UVs and material slot.
+            for (int z = 0; z < exportSubdivisions; ++z) {
+                for (int x = 0; x < exportSubdivisions; ++x) {
+                    const int layer = exportCells[static_cast<size_t>(z * exportSubdivisions + x)];
+                    const LayerInfo* info = layer > 0 ? &layers[static_cast<size_t>(layer - 1)] : nullptr;
+                    const uint32_t base = static_cast<uint32_t>(mesh.colors.size());
+                    const int corners[4][2] = { { x, z }, { x + 1, z }, { x, z + 1 }, { x + 1, z + 1 } };
+                    for (const auto& c : corners) {
+                        const float px = -half + c[0] * step, pz = -half + c[1] * step;
+                        glm::vec3 n(h(c[0] - 1, c[1]) - h(c[0] + 1, c[1]), step * 2.0f, h(c[0], c[1] - 1) - h(c[0], c[1] + 1));
+                        n = glm::length(n) > 0.0f ? glm::normalize(n) : glm::vec3(0, 1, 0);
+                        glm::vec2 uv(static_cast<float>(c[0]) / exportSubdivisions, static_cast<float>(c[1]) / exportSubdivisions);
+                        uint32_t color = data.colors[static_cast<size_t>(c[1] * row + c[0])] & 0xFFFFFF00u;
+                        if (info) {
+                            uv = uv * (size / info->tileSize) * info->loaded.mainTextureTiling + info->loaded.mainTextureOffset;
+                            auto mul = [](uint32_t a, float b) { return static_cast<uint32_t>(std::clamp(a * b + 0.5f, 0.0f, 255.0f)); };
+                            color = (mul((color >> 24) & 0xFFu, info->loaded.color.r) << 24) |
+                                    (mul((color >> 16) & 0xFFu, info->loaded.color.g) << 16) |
+                                    (mul((color >> 8) & 0xFFu, info->loaded.color.b) << 8);
+                            color |= info->slot;
+                        }
+                        mesh.positions.insert(mesh.positions.end(), { px, h(c[0], c[1]), pz });
+                        mesh.normals.insert(mesh.normals.end(), { n.x, n.y, n.z });
+                        mesh.uvs.insert(mesh.uvs.end(), { uv.x, uv.y });
+                        mesh.colors.push_back(color);
+                    }
+                    // Same winding as Mesh::CreateTerrainFromData: tl, bl, tr, tr, bl, br.
+                    mesh.indices.insert(mesh.indices.end(), { base, base + 2, base + 1, base + 1, base + 2, base + 3 });
+                }
+            }
+            mesh.key = "promodelerdata://" + std::to_string(result.proModelerMeshes.size());
+            result.proModelerMeshes.push_back(std::move(mesh));
+            return result.proModelerMeshes.back().key;
+        }
+    }
+
     result.terrainMeshes.push_back(std::move(data));
     return result.terrainMeshes.back().key;
 }

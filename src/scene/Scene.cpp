@@ -359,6 +359,10 @@ void TerrainComponent::EnsureData() {
 
     const int row = subdivisions + 1;
     const size_t expected = static_cast<size_t>(row * row);
+    const size_t cells = static_cast<size_t>(subdivisions * subdivisions);
+    if (cellLayers.size() != cells)
+        cellLayers.assign(cells, 0);
+    paintLayer = std::clamp(paintLayer, 0, std::max(0, static_cast<int>(textureLayers.size()) - 1));
     if (heights.size() == expected && paintColors.size() == expected)
         return;
 
@@ -450,6 +454,28 @@ bool TerrainComponent::ApplyBrush(const glm::vec3& localPoint, float amount) {
     const float strength = std::clamp(brushStrength, 0.0f, 10.0f) * std::max(0.0f, amount);
     bool touched = false;
 
+    if (brushMode == BrushMode::Paint) {
+        // Whole cells switch layer, as a PS1 polygon carries one texture. Higher
+        // opacity lets weaker parts of the brush paint too.
+        const uint8_t value = brushErase || textureLayers.empty()
+            ? uint8_t{ 0 } : static_cast<uint8_t>(std::clamp(paintLayer, 0, kMaxTextureLayers - 1) + 1);
+        const float threshold = 1.0f - 0.9f * std::clamp(brushStrength / 10.0f, 0.0f, 1.0f);
+        for (int z = 0; z < subdivisions; ++z) {
+            for (int x = 0; x < subdivisions; ++x) {
+                const float px = -half + (static_cast<float>(x) + 0.5f) * step;
+                const float pz = -half + (static_cast<float>(z) + 0.5f) * step;
+                const float influence = BrushFalloff(brushShape,
+                    glm::vec2(px - localPoint.x, pz - localPoint.z) / radius);
+                uint8_t& cell = cellLayers[static_cast<size_t>(z * subdivisions + x)];
+                if (influence > threshold && cell != value) {
+                    cell = value;
+                    touched = true;
+                }
+            }
+        }
+        return touched;
+    }
+
     if (brushMode == BrushMode::Smooth) {
         std::vector<float> smoothed = heights;
         for (int z = 0; z <= subdivisions; ++z) {
@@ -509,12 +535,14 @@ bool TerrainComponent::ApplyBrush(const glm::vec3& localPoint, float amount) {
 void TerrainComponent::ResetProcedural() {
     heights.clear();
     paintColors.clear();
+    cellLayers.clear();
     EnsureData();
 }
 
 void TerrainComponent::ClearPaint() {
     EnsureData();
     std::fill(paintColors.begin(), paintColors.end(), glm::vec4(1.0f));
+    std::fill(cellLayers.begin(), cellLayers.end(), uint8_t{ 0 });
 }
 
 void TerrainComponent::RebuildMesh(MeshRendererComponent& renderer) {
@@ -527,7 +555,19 @@ void TerrainComponent::RebuildMesh(MeshRendererComponent& renderer) {
     renderer.ps1PreviewTexture.reset();
     renderer.ps1PreviewTexturePath.clear();
     renderer.mesh = std::make_shared<Mesh>(Mesh::CreateTerrainFromData(
-        size, subdivisions, heights, paintColors));
+        size, subdivisions, heights, paintColors, false, cellLayers));
+    // Same grouping as CreateTerrainFromData: ascending layer id, 6 indices a cell.
+    std::vector<uint32_t> counts;
+    for (uint8_t layer : cellLayers) {
+        if (layer >= counts.size()) counts.resize(static_cast<size_t>(layer) + 1u, 0u);
+        ++counts[layer];
+    }
+    layerIndexRanges.clear();
+    uint32_t first = 0;
+    for (uint32_t count : counts) {
+        layerIndexRanges.emplace_back(first, count * 6u);
+        first += count * 6u;
+    }
 }
 
 namespace {
@@ -2749,10 +2789,36 @@ void Scene::Render(Renderer& renderer, const Camera& camera, Framebuffer* target
         drawMesh = ResolveSubdivisionPreview(*entity, drawMesh, worldMatrix);
         const bool usesSubdivisionPreview = drawMesh != preSubdivisionMesh;
 
+        auto* terrainLayers = entity->GetComponent<TerrainComponent>();
         if (auto* proModeler = entity->GetComponent<ProModelerComponent>();
             proModeler && !usesSubdivisionPreview) {
             DrawProModelerWithFaceMaterials(renderer, *proModeler, *meshRenderer, *drawMesh,
                                             worldMatrix, projectionDepthClamp);
+        } else if (terrainLayers && !usesSubdivisionPreview && terrainLayers->layerIndexRanges.size() > 1 &&
+                   drawMesh == meshRenderer->mesh.get()) {
+            // Painted terrain: one draw per texture layer.
+            for (size_t layer = 0; layer < terrainLayers->layerIndexRanges.size(); ++layer) {
+                const auto [first, count] = terrainLayers->layerIndexRanges[layer];
+                if (count == 0)
+                    continue;
+                const Texture* texture = ResolveSceneViewTexture(*meshRenderer, usePs1PreviewMeshes);
+                glm::vec4 color = meshRenderer->color;
+                glm::vec2 tiling = meshRenderer->textureTiling;
+                glm::vec2 offset = meshRenderer->textureOffset;
+                if (layer > 0 && layer <= terrainLayers->textureLayers.size()) {
+                    const auto& source = terrainLayers->textureLayers[layer - 1];
+                    if (const CachedFaceMaterial* material = ResolveProModelerFaceMaterial(source.material)) {
+                        texture = material->texture.get();
+                        color = material->material.color;
+                        // Terrain UVs span 0..1; repeat once per tileSize world units.
+                        tiling = material->material.mainTextureTiling *
+                                 (terrainLayers->size / std::max(0.01f, source.tileSize));
+                        offset = material->material.mainTextureOffset;
+                    }
+                }
+                renderer.DrawMesh(*drawMesh, worldMatrix, texture, color, tiling, offset,
+                                  first, count, projectionDepthClamp, false);
+            }
         } else {
             const auto* subdivider = entity->GetComponent<MeshSubdividerComponent>();
             renderer.DrawMesh(*drawMesh, worldMatrix,
