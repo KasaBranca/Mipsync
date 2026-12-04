@@ -101,7 +101,9 @@ void DrawEmulatorPanel(EditorApp& editor) {
     }
 
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
-    const bool open = ImGui::Begin("Emulator");
+    // No keyboard navigation: the arrow keys and Enter drive the game, and
+    // should neither move ImGui's focus outline nor press the toolbar.
+    const bool open = ImGui::Begin("Emulator", nullptr, ImGuiWindowFlags_NoNavInputs | ImGuiWindowFlags_NoNavFocus);
     ImGui::PopStyleVar();
     if (!open) {
         bridge.SetPad(0);
@@ -159,10 +161,6 @@ void DrawEmulatorPanel(EditorApp& editor) {
         const ImVec2 size = ImGui::CalcTextSize(hint);
         draw->AddText(ImVec2(areaMin.x + (area.x - size.x) * 0.5f, areaMin.y + (area.y - size.y) * 0.5f),
                       ImGui::GetColorU32(EditorTheme::TextMuted), hint);
-    }
-    if (running && focused) {
-        draw->AddRect(areaMin, ImVec2(areaMin.x + area.x, areaMin.y + area.y),
-                      ImGui::GetColorU32(EditorTheme::PsAccent), 0.0f, 0, 1.0f);
     }
 
     // Input goes to the game only while the panel has focus.
