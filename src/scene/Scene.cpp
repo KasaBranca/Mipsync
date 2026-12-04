@@ -540,7 +540,12 @@ float TerrainComponent::SampleHeight(float localX, float localZ) const {
     const int x0 = std::min(static_cast<int>(fx), subdivisions - 1), z0 = std::min(static_cast<int>(fz), subdivisions - 1);
     const float tx = fx - x0, tz = fz - z0;
     auto h = [&](int x, int z) { return heights[static_cast<size_t>(z * row + x)]; };
-    return glm::mix(glm::mix(h(x0, z0), h(x0 + 1, z0), tx), glm::mix(h(x0, z0 + 1), h(x0 + 1, z0 + 1), tx), tz);
+    // The surface as drawn: each cell is split along its (x+1, z)-(x, z+1)
+    // diagonal (Mesh::CreateTerrainFromData, physics.c heightfields).
+    if (tx + tz <= 1.0f)
+        return h(x0, z0) + (h(x0 + 1, z0) - h(x0, z0)) * tx + (h(x0, z0 + 1) - h(x0, z0)) * tz;
+    return h(x0 + 1, z0 + 1) + (h(x0, z0 + 1) - h(x0 + 1, z0 + 1)) * (1.0f - tx) +
+           (h(x0 + 1, z0) - h(x0 + 1, z0 + 1)) * (1.0f - tz);
 }
 
 bool TerrainComponent::ApplyBrush(const glm::vec3& localPoint, float amount) {

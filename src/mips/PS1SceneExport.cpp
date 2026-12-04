@@ -4426,7 +4426,8 @@ void FlattenEntityJson(const json& ent, Ps1SceneExportResult& result, uint32_t& 
             for (size_t i = 0; i < row * row; ++i)
                 heights[i] = terrain["heights"][i].is_number() ? terrain["heights"][i].get<float>() : 0.0f;
         }
-        grid.subdivisions = Ps1TerrainCollisionGrid(subdivisions, heights, grid.heights);
+        grid.subdivisions = subdivisions;
+        grid.heights = std::move(heights);
         e.colliderMeshPath = grid.key;
         result.terrainMeshes.push_back(std::move(grid));
     };
@@ -7182,6 +7183,7 @@ bool EmitMeshDataC(const std::string& projectRoot, Ps1SceneExportResult& data,
         std::vector<uint16_t> meshBoundsRadii(data.meshPaths.size(), 1024u);
         std::vector<uint32_t> meshRigidLightBinMasks(data.meshPaths.size(), 0u);
         std::vector<bool> meshVertexLit(data.meshPaths.size(), false);
+        std::vector<bool> meshHeightfield(data.meshPaths.size(), false);
         std::vector<size_t> meshVertexCounts(data.meshPaths.size(), 0u);
         std::vector<size_t> meshTriangleCounts(data.meshPaths.size(), 0u);
         std::vector<size_t> skinnedTopologyBase(data.meshPaths.size(), SIZE_MAX);
@@ -7240,6 +7242,33 @@ bool EmitMeshDataC(const std::string& projectRoot, Ps1SceneExportResult& data,
             const auto& verts = loadedMesh.GetVertices();
             const auto& indices = loadedMesh.GetIndices();
             if (verts.empty() || indices.size() < 3) continue;
+
+            if (isCollisionMesh && sourceRel.rfind("terraindata://collision", 0) == 0) {
+                // A terrain collides as a heightfield (physics.c ps1_heightfield).
+                const Ps1TerrainMeshData* terrain = nullptr;
+                for (const Ps1TerrainMeshData& candidate : data.terrainMeshes)
+                    if (candidate.key == sourceRel)
+                        terrain = &candidate;
+                if (!terrain)
+                    continue;
+                const Ps1Heightfield field = BuildPs1Heightfield(terrain->size, terrain->subdivisions, terrain->heights);
+                meshScaleQ12[mi] = 1;
+                meshBoundsCenters[mi] = { 0, 0, 0 };
+                meshBoundsRadii[mi] = 0;
+                meshVertexCounts[mi] = 1;
+                meshTriangleCounts[mi] = 1;
+                meshHeightfield[mi] = true;
+                out << "static const SVECTOR k_ps1_mesh_" << mi << "_verts[] = { { 0, 0, 0, 0 } };\n"
+                    << "static const SVECTOR k_ps1_mesh_" << mi << "_norms[] = { { 0, 4096, 0, 0 } };\n"
+                    << "static const ps1_mesh_tri k_ps1_mesh_" << mi << "_tris[] = { { 0u, 0u, 0u, 0, 4096, 0, 128, 255, 255, 255, 0 } };\n"
+                    << "static const int16_t k_ps1_mesh_" << mi << "_heights[] = {";
+                for (size_t i = 0; i < field.heights.size(); ++i)
+                    out << (i % 16 == 0 ? "\n    " : " ") << field.heights[i] << ",";
+                out << "\n};\nstatic const ps1_heightfield k_ps1_mesh_" << mi << "_heightfield = { "
+                    << field.grid << "u, " << field.halfSize << ", " << field.cellSize << ", "
+                    << field.heightUnit << ", k_ps1_mesh_" << mi << "_heights };\n\n";
+                continue;
+            }
 
             if (isCollisionMesh) {
                 // Shared with the editor's play-mode physics.
@@ -7916,6 +7945,8 @@ bool EmitMeshDataC(const std::string& projectRoot, Ps1SceneExportResult& data,
                     ? "k_ps1_mesh_" + std::to_string(mi) + "_face_norms" : "0")
                 << ", "
                 << (meshVertexLit[mi] ? "k_ps1_mesh_" + std::to_string(mi) + "_vertex_colors" : std::string("0"))
+                << ", "
+                << (meshHeightfield[mi] ? "&k_ps1_mesh_" + std::to_string(mi) + "_heightfield" : std::string("0"))
                 << " },\n";
         }
         out << "};\n";
@@ -8052,33 +8083,26 @@ bool BuildPs1CollisionMesh(const std::vector<Vertex>& vertices, const std::vecto
     return !out.tris.empty();
 }
 
-int Ps1TerrainCollisionGrid(int subdivisions, const std::vector<float>& heights,
-                            std::vector<float>& outHeights) {
-    // (n + 1)^2 vertices <= 1024 and 2 n^2 triangles <= 768.
-    constexpr int kMaxCollisionGrid = 19;
-    subdivisions = std::max(1, subdivisions);
-    const int sourceRow = subdivisions + 1;
-    const bool valid = heights.size() == static_cast<size_t>(sourceRow * sourceRow);
-    const int grid = std::min(subdivisions, kMaxCollisionGrid);
-    const int row = grid + 1;
-    outHeights.assign(static_cast<size_t>(row * row), 0.0f);
-    if (!valid)
-        return grid;
-    auto at = [&](int x, int z) { return heights[static_cast<size_t>(z * sourceRow + x)]; };
-    for (int z = 0; z < row; ++z) {
-        const float fz = static_cast<float>(z) * subdivisions / grid;
-        const int z0 = std::min(static_cast<int>(fz), subdivisions - 1);
-        const float tz = fz - z0;
-        for (int x = 0; x < row; ++x) {
-            const float fx = static_cast<float>(x) * subdivisions / grid;
-            const int x0 = std::min(static_cast<int>(fx), subdivisions - 1);
-            const float tx = fx - x0;
-            const float top = at(x0, z0) + (at(x0 + 1, z0) - at(x0, z0)) * tx;
-            const float bottom = at(x0, z0 + 1) + (at(x0 + 1, z0 + 1) - at(x0, z0 + 1)) * tx;
-            outHeights[static_cast<size_t>(z * row + x)] = top + (bottom - top) * tz;
-        }
-    }
-    return grid;
+Ps1Heightfield BuildPs1Heightfield(float size, int subdivisions, const std::vector<float>& heights) {
+    Ps1Heightfield field;
+    field.grid = std::clamp(subdivisions, 1, 128);
+    const size_t row = static_cast<size_t>(field.grid + 1);
+    const bool valid = heights.size() == row * row;
+    size = std::max(size, 0.01f);
+    field.halfSize = ToFixed16(size * 0.5f);
+    field.cellSize = std::max<int32_t>(1, ToFixed16(size / static_cast<float>(field.grid)));
+    float maxAbs = 0.0f;
+    if (valid)
+        for (float h : heights)
+            maxAbs = std::max(maxAbs, std::abs(h));
+    // As fine as int16 allows, but at least 1/1024 world unit per step.
+    field.heightUnit = std::max<int32_t>(64, static_cast<int32_t>(std::ceil(maxAbs * 65536.0f / 32000.0f)));
+    field.heights.assign(row * row, 0);
+    if (valid)
+        for (size_t i = 0; i < row * row; ++i)
+            field.heights[i] = static_cast<int16_t>(std::clamp(
+                std::lround(heights[i] * 65536.0f / static_cast<float>(field.heightUnit)), -32767L, 32767L));
+    return field;
 }
 
 Ps1EntityWorldTransform Ps1WorldTransformFromLocals(const std::vector<std::array<glm::vec3, 3>>& rootToLeafLocals) {

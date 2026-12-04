@@ -29,6 +29,17 @@ typedef struct ps1_uv8 {
     uint8_t v;
 } ps1_uv8;
 
+/* A terrain's collision surface as edited: (grid + 1)^2 heights, row-major
+ * from local (-half, -half) with X fastest, each cell split along the
+ * (x + 1, z)-(x, z + 1) diagonal like the editor's terrain mesh. */
+typedef struct ps1_heightfield {
+    uint16_t       grid;        /* cells per side */
+    fix16_t        half_size;   /* local half extent in world units */
+    fix16_t        cell_size;   /* local cell size in world units */
+    fix16_t        height_unit; /* world units per height step */
+    const int16_t* heights;
+} ps1_heightfield;
+
 typedef struct ps1_mesh {
     const SVECTOR*      verts;     /* local space, PSX units */
     const SVECTOR*      norms;     /* local space normals, 12.4 fixed (ONE=4096) */
@@ -53,6 +64,9 @@ typedef struct ps1_mesh {
     /* PS1_MESH_FLAG_VERTEX_LIT: paint colour per vertex (RGB, 255 = white),
      * multiplied into per-vertex scene lighting and drawn Gouraud shaded. */
     const uint8_t*      vertex_colors;
+    /* Collision only: when set, the collider is this heightfield and the
+     * vertex and triangle arrays are unused. */
+    const ps1_heightfield* heightfield;
 } ps1_mesh;
 
 static inline SVECTOR ps1_mesh_face_normal(const ps1_mesh* mesh,

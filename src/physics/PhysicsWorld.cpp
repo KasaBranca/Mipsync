@@ -37,6 +37,8 @@ struct HostPs1Scene {
     std::vector<ps1_mesh> meshes;
     std::deque<std::vector<SVECTOR>> vertexStore;
     std::deque<std::vector<ps1_mesh_tri>> triangleStore;
+    std::deque<Mips::Ps1Heightfield> heightfieldStore;
+    std::deque<ps1_heightfield> heightfields;
     unsigned int revision = 1;
 };
 
@@ -200,12 +202,27 @@ uint16_t AddBoundsMesh(const Mesh& source, bool alignBottom) {
     return AddMesh(box);
 }
 
-std::vector<Vertex> TerrainGridVertices(const TerrainComponent& terrain, std::vector<uint32_t>& indices) {
-    std::vector<float> heights;
-    const int subdivisions = Mips::Ps1TerrainCollisionGrid(terrain.subdivisions, terrain.heights, heights);
-    const Mesh grid = Mesh::CreateTerrainFromData(terrain.size, subdivisions, heights, {}, true);
-    indices = grid.GetIndices();
-    return grid.GetVertices();
+/// A terrain's collision heightfield, as exported.
+uint16_t AddHeightfieldMesh(const TerrainComponent& terrain) {
+    static const SVECTOR kVertex = { 0, 0, 0, 0 };
+    static const ps1_mesh_tri kTriangle = { 0, 0, 0, 0, 4096, 0, 128, 255, 255, 255, 0 };
+    const Mips::Ps1Heightfield& field = g_host.heightfieldStore.emplace_back(
+        Mips::BuildPs1Heightfield(terrain.size, terrain.subdivisions, terrain.heights));
+    ps1_heightfield& runtime = g_host.heightfields.emplace_back();
+    runtime.grid = static_cast<uint16_t>(field.grid);
+    runtime.half_size = field.halfSize;
+    runtime.cell_size = field.cellSize;
+    runtime.height_unit = field.heightUnit;
+    runtime.heights = field.heights.data();
+    ps1_mesh m{};
+    m.verts = &kVertex;
+    m.vert_count = 1;
+    m.tris = &kTriangle;
+    m.tri_count = 1;
+    m.scale_q12 = 1;
+    m.heightfield = &runtime;
+    g_host.meshes.push_back(m);
+    return static_cast<uint16_t>(g_host.meshes.size());
 }
 
 bool ActiveInHierarchy(const Scene& scene, const Entity& entity) {
@@ -267,7 +284,9 @@ ps1_entity BuildEntity(Scene& scene, Entity& entity, const std::unordered_map<ui
         e.collider_capsule_height = Fix(collider->capsuleHeight);
         e.collider_is_trigger = collider->isTrigger ? 1 : 0;
         e.collider_convex = collider->convex ? 1 : 0;
-        if (collider->shape == ColliderShape::Mesh && !collider->convex && renderer && renderer->mesh) {
+        if (collider->shape == ColliderShape::Mesh && !collider->convex && terrain) {
+            e.collider_mesh_index = AddHeightfieldMesh(*terrain);
+        } else if (collider->shape == ColliderShape::Mesh && !collider->convex && renderer && renderer->mesh) {
             collisionVertices = renderer->mesh->GetVertices();
             collisionIndices = renderer->mesh->GetIndices();
             alignBottom = renderer->meshPrimitive == "File";
@@ -288,7 +307,7 @@ ps1_entity BuildEntity(Scene& scene, Entity& entity, const std::unordered_map<ui
         e.collider_half_extents[0] = Fix(half);
         e.collider_half_extents[1] = Fix((maxY - minY) * 0.5f);
         e.collider_half_extents[2] = Fix(half);
-        collisionVertices = TerrainGridVertices(*terrain, collisionIndices);
+        e.collider_mesh_index = AddHeightfieldMesh(*terrain);
     }
     if (!collisionVertices.empty()) {
         Mips::Ps1CollisionMesh mesh;

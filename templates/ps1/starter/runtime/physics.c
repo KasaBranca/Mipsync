@@ -269,6 +269,141 @@ static const ps1_mesh* nonconvex_mesh_data(const ps1_entity* entity) {
     return &ps1_scene_meshes()[entity->collider_mesh_index - 1u];
 }
 
+static const ps1_heightfield* heightfield_data(const ps1_entity* entity) {
+    const ps1_mesh* mesh = nonconvex_mesh_data(entity);
+    return mesh ? mesh->heightfield : 0;
+}
+
+/* Surface height of a terrain heightfield below the world point (x, z), in
+ * world Y. Returns 0 outside the terrain. */
+static int heightfield_height_at(const ps1_entity* entity,
+                                 const ps1_heightfield* field,
+                                 fix16_t x, fix16_t z,
+                                 fix16_t* out_height) {
+    fix16_t right[3], up[3], forward[3];
+    const fix16_t dx = fix16_sub(x, entity->position[0]);
+    const fix16_t dz = fix16_sub(z, entity->position[2]);
+    const int64_t grid_q16 = (int64_t)field->grid << 16;
+    const unsigned int row = (unsigned int)field->grid + 1u;
+    fix16_t local_x, local_z;
+    int64_t grid_x, grid_z, tx, tz, tl, tr, bl, br, height;
+    unsigned int cell_x, cell_z;
+    if (!field->heights || field->grid == 0 || field->cell_size <= 0 ||
+        entity->scale[0] == 0 || entity->scale[2] == 0)
+        return 0;
+    collider_rotation_axes(entity, right, up, forward);
+    /* Yaw only for the footprint; a terrain's surface is taken as level. */
+    local_x = fix16_div(fix16_add(fix16_mul(right[0], dx),
+                                  fix16_mul(right[2], dz)),
+                        entity->scale[0]);
+    local_z = fix16_div(fix16_add(fix16_mul(forward[0], dx),
+                                  fix16_mul(forward[2], dz)),
+                        entity->scale[2]);
+    grid_x = ((int64_t)fix16_add(local_x, field->half_size) << 16) /
+             field->cell_size;
+    grid_z = ((int64_t)fix16_add(local_z, field->half_size) << 16) /
+             field->cell_size;
+    if (grid_x < 0 || grid_z < 0 || grid_x > grid_q16 || grid_z > grid_q16)
+        return 0;
+    cell_x = (unsigned int)(grid_x >> 16);
+    cell_z = (unsigned int)(grid_z >> 16);
+    if (cell_x >= field->grid) cell_x = field->grid - 1u;
+    if (cell_z >= field->grid) cell_z = field->grid - 1u;
+    tx = grid_x - ((int64_t)cell_x << 16);
+    tz = grid_z - ((int64_t)cell_z << 16);
+    tl = (int64_t)field->heights[cell_z * row + cell_x] * field->height_unit;
+    tr = (int64_t)field->heights[cell_z * row + cell_x + 1u] * field->height_unit;
+    bl = (int64_t)field->heights[(cell_z + 1u) * row + cell_x] * field->height_unit;
+    br = (int64_t)field->heights[(cell_z + 1u) * row + cell_x + 1u] * field->height_unit;
+    if (tx + tz <= FIX16_ONE)
+        height = tl + (((tr - tl) * tx + (bl - tl) * tz) >> 16);
+    else
+        height = br + (((bl - br) * (FIX16_ONE - tx) +
+                        (tr - br) * (FIX16_ONE - tz)) >> 16);
+    *out_height = fix16_add(entity->position[1],
+                            fix16_mul((fix16_t)height, entity->scale[1]));
+    return 1;
+}
+
+/* Heightfield against a collider moving along one axis. The ground under
+ * the collider's center is solid all the way down, so a collider below it
+ * is put back on top (nothing falls through, however fast). Moving
+ * sideways into ground that rises faster than a ~50 degree slope stops. */
+static int resolve_heightfield_axis(ps1_entity* active,
+                                    const ps1_entity* terrain,
+                                    const ps1_heightfield* field,
+                                    int axis,
+                                    fix16_t disp,
+                                    const fix16_t previous_min[3],
+                                    fix16_t min_a[3],
+                                    fix16_t max_a[3]) {
+    fix16_t surface, previous_surface;
+    const fix16_t center_x = (fix16_t)(((int64_t)min_a[0] + max_a[0]) >> 1);
+    const fix16_t center_z = (fix16_t)(((int64_t)min_a[2] + max_a[2]) >> 1);
+    if (!heightfield_height_at(terrain, field, center_x, center_z, &surface) ||
+        min_a[1] >= surface)
+        return 0;
+    if (axis != 1) {
+        const fix16_t climb = fix16_add(
+            fix16_mul(fix16_abs(disp), FIX16_ONE * 6 / 5), FIX16_ONE / 20);
+        fix16_t previous_center[2];
+        previous_center[0] = axis == 0 ? fix16_sub(center_x, disp) : center_x;
+        previous_center[1] = axis == 2 ? fix16_sub(center_z, disp) : center_z;
+        /* Only a collider that stood on or above the ground is stopped;
+         * one already below it is recovered upward instead. */
+        if (fix16_sub(surface, min_a[1]) > climb &&
+            (!heightfield_height_at(terrain, field, previous_center[0],
+                                    previous_center[1], &previous_surface) ||
+             previous_min[1] >= fix16_sub(previous_surface, FIX16_ONE / 20))) {
+            active->position[axis] = fix16_sub(active->position[axis], disp);
+            get_world_aabb(active, min_a, max_a);
+            return 1;
+        }
+    }
+    active->position[1] = fix16_add(active->position[1],
+                                    fix16_sub(surface, min_a[1]));
+    if (s_vertical_vel < 0)
+        s_vertical_vel = 0;
+    get_world_aabb(active, min_a, max_a);
+    return 0;
+}
+
+/* First point of the segment from -> desired that comes within clearance
+ * of the heightfield, as t in [0, 1]. */
+static int heightfield_segment_hit(const ps1_entity* terrain,
+                                   const ps1_heightfield* field,
+                                   const fix16_t from[3],
+                                   const fix16_t desired[3],
+                                   fix16_t clearance,
+                                   fix16_t* out_t) {
+    const fix16_t dx = fix16_sub(desired[0], from[0]);
+    const fix16_t dz = fix16_sub(desired[2], from[2]);
+    const fix16_t step_length = fix16_mul(field->cell_size,
+        fix16_abs(terrain->scale[0]) < fix16_abs(terrain->scale[2])
+            ? fix16_abs(terrain->scale[0]) : fix16_abs(terrain->scale[2]));
+    const fix16_t horizontal = fix16_add(fix16_abs(dx), fix16_abs(dz));
+    int steps = 8;
+    if (step_length > 0) {
+        const int needed = (int)(((int64_t)horizontal * 2) / step_length) + 1;
+        if (needed > steps) steps = needed;
+    }
+    if (steps > 64) steps = 64;
+    for (int i = 1; i <= steps; ++i) {
+        const fix16_t t = (fix16_t)(((int64_t)FIX16_ONE * i) / steps);
+        fix16_t surface;
+        const fix16_t y = fix16_add(from[1],
+            fix16_mul(fix16_sub(desired[1], from[1]), t));
+        if (heightfield_height_at(terrain, field,
+                fix16_add(from[0], fix16_mul(dx, t)),
+                fix16_add(from[2], fix16_mul(dz, t)), &surface) &&
+            y < fix16_add(surface, clearance)) {
+            *out_t = (fix16_t)(((int64_t)FIX16_ONE * (i - 1)) / steps);
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static void mesh_vertex_world(const ps1_entity* entity,
                               const ps1_mesh* mesh,
                               const SVECTOR* vertex,
@@ -656,6 +791,9 @@ static int camera_collider_hit(const ps1_entity* collider,
     const fix16_t effective_clearance = collider->mesh == PS1_MESH_PLANE
         ? max_fix16(clearance, FIX16_ONE / 2)
         : clearance;
+    if (mesh && mesh->heightfield)
+        return heightfield_segment_hit(collider, mesh->heightfield, from,
+                                       desired, effective_clearance, out_t);
     if (camera_primitive_plane_hit(collider, from, desired,
                                    effective_clearance, out_t))
         return 1;
@@ -826,6 +964,19 @@ static int nonconvex_mesh_floor_height_footprint(const ps1_entity* entity,
     const int64_t max_z = max_bounds[2] >> 8;
     fix16_t best = (fix16_t)0x80000000;
     int found = 0;
+    if (mesh && mesh->heightfield) {
+        fix16_t surface;
+        if (!heightfield_height_at(
+                entity, mesh->heightfield,
+                (fix16_t)(((int64_t)min_bounds[0] + max_bounds[0]) >> 1),
+                (fix16_t)(((int64_t)min_bounds[2] + max_bounds[2]) >> 1),
+                &surface) ||
+            surface > max_surface)
+            return 0;
+        if (out_height)
+            *out_height = surface;
+        return 1;
+    }
     if (!mesh || !mesh->verts || !mesh->tris)
         return 0;
     for (uint16_t i = 0; i < mesh->tri_count; ++i) {
@@ -1753,6 +1904,15 @@ void ps1_physics_move(fix16_t vx, fix16_t vy, fix16_t vz, fix16_t dt) {
                     const ps1_entity* mesh_entity =
                         ps1_scene_entity(other->entity_index);
                     if (!mesh_entity) continue;
+                    if (heightfield_data(mesh_entity)) {
+                        if (resolve_heightfield_axis(
+                                e, mesh_entity, heightfield_data(mesh_entity),
+                                axis, disp, previous_min, min_a, max_a))
+                            stop_axis = 1;
+                        if (stop_axis)
+                            break;
+                        continue;
+                    }
                     if (nonconvex_mesh_data(mesh_entity)) {
                         if (resolve_nonconvex_mesh_axis(
                                 e, mesh_entity, axis, disp,
@@ -1791,6 +1951,15 @@ void ps1_physics_move(fix16_t vx, fix16_t vy, fix16_t vz, fix16_t dt) {
                 if (collider_is_related(e, other_index,
                                         other->rigid_root_entity_index))
                     continue;
+                if (heightfield_data(other)) {
+                    if (resolve_heightfield_axis(
+                            e, other, heightfield_data(other), axis, disp,
+                            previous_min, min_a, max_a))
+                        stop_axis = 1;
+                    if (stop_axis)
+                        break;
+                    continue;
+                }
                 if (nonconvex_mesh_data(other)) {
                     if (resolve_nonconvex_mesh_axis(
                             e, other, axis, disp,
