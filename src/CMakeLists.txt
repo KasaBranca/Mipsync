@@ -73,6 +73,7 @@ set(MIPSYNC_ENGINE_SOURCES
     editor/EditorAnimatorGraph.cpp
     editor/EditorSlider.cpp
     editor/EditorGameView.cpp
+    editor/EditorCanvasView.cpp
     editor/EditorDropdown.cpp
     editor/EditorMenu.cpp
     editor/EditorComponentPicker.cpp

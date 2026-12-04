@@ -233,6 +233,10 @@ private:
     void DrawAnimatorControllerPanel();
     void DrawAnimationPanel();
     void DrawConsolePanel();
+    void DrawCanvasViewPanel();
+    void EnsureCanvasViewDocked();
+    /// Hierarchy selection: show the Canvas tab for UI, the Scene View otherwise.
+    void FollowSelectionWithCanvasTab();
     void DrawProjectPanel();
     void DrawProModelerWindow();
     void DrawMainToolbar();
@@ -305,6 +309,23 @@ private:
     bool m_PendingReparentAfterSibling = false;
     EditorSceneCamera m_SceneCamera;
     Framebuffer m_SceneViewFBO;
+    Framebuffer m_CanvasViewFBO;
+    struct CanvasViewState {
+        enum DragMode { DragNone, DragMove, DragResize };
+        uint32_t canvasId = 0;
+        float zoom = 0.0f; ///< 0 = fit
+        ImVec2 pan{ 0.0f, 0.0f };
+        DragMode dragMode = DragNone;
+        int dragCorner = -1;
+        uint32_t dragEntityId = 0;
+        uint32_t dragSerial = 0;
+        ImVec2 dragStartMouse{ 0.0f, 0.0f };
+        glm::vec2 startAnchored{ 0.0f };
+        glm::vec2 startSizeDelta{ 0.0f };
+        glm::vec2 startRectMin{ 0.0f }; ///< layout rect at drag start
+        glm::vec2 startRectMax{ 0.0f };
+    } m_CanvasView;
+    bool m_CanvasViewDockEnsured = false;
     Framebuffer m_GameViewFBO;
     std::unordered_map<std::string, std::shared_ptr<Texture>> m_PrerenderedBackgroundTextures;
     Camera m_FallbackGameCamera;

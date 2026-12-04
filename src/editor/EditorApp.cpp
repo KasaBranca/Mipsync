@@ -2485,6 +2485,7 @@ void EditorApp::ApplyDockLayout(DockLayoutPreset preset, ImGuiID dockspaceId) {
         ImGui::DockBuilderSplitNode(dockIdRightMid, ImGuiDir_Right, 0.50f, &dockIdProject, &dockIdHierarchy);
 
         ImGui::DockBuilderDockWindow("Console", dockIdScene);
+        ImGui::DockBuilderDockWindow("Canvas", dockIdScene);
         ImGui::DockBuilderDockWindow("Scene View", dockIdScene);
         ImGui::DockBuilderDockWindow(kAnimatorControllerWindowTitle, dockIdScene);
         ImGui::DockBuilderDockWindow("Game View", dockIdGame);
@@ -2511,6 +2512,7 @@ void EditorApp::ApplyDockLayout(DockLayoutPreset preset, ImGuiID dockspaceId) {
 
         ImGui::DockBuilderDockWindow("Scene View", dockMainId);
         ImGui::DockBuilderDockWindow("Game View", dockMainId);
+        ImGui::DockBuilderDockWindow("Canvas", dockMainId);
         ImGui::DockBuilderDockWindow(kAnimatorControllerWindowTitle, dockMainId);
         ImGui::DockBuilderDockWindow("Scene Hierarchy", dockIdLeft);
         ImGui::DockBuilderDockWindow("Inspector", dockIdRight);
@@ -2531,6 +2533,7 @@ void EditorApp::ApplyDockLayout(DockLayoutPreset preset, ImGuiID dockspaceId) {
 
 void EditorApp::RequestDockLayoutApply() {
     m_AnimatorControllerDockEnsured = false;
+    m_CanvasViewDockEnsured = false;
     m_PendingDockLayoutApply = true;
     m_InitialTabSelectionRestored = false;
     m_LoadedTabSelections.clear();
@@ -2624,8 +2627,50 @@ void EditorApp::EnsureAnimatorControllerDocked() {
     }
 }
 
+void EditorApp::EnsureCanvasViewDocked() {
+    // Layouts saved before the Canvas window existed: tab it with the Scene View once.
+    if (m_CanvasViewDockEnsured)
+        return;
+    if (!(ImGui::GetIO().ConfigFlags & ImGuiConfigFlags_DockingEnable))
+        return;
+    ImGuiWindow* sceneWin = ImGui::FindWindowByName("Scene View");
+    ImGuiWindow* canvasWin = ImGui::FindWindowByName("Canvas");
+    if (!sceneWin || !sceneWin->DockNode || !canvasWin)
+        return;
+    m_CanvasViewDockEnsured = true;
+    if (canvasWin->DockNode)
+        return;
+    ImGui::DockBuilderDockWindow("Canvas", sceneWin->DockNode->ID);
+    ImGui::DockBuilderFinish(ImGui::GetID("MyDockSpace"));
+}
+
+void EditorApp::FollowSelectionWithCanvasTab() {
+    Scene& scene = m_Engine->GetScene();
+    Entity* selected = m_SelectedEntityID ? scene.FindEntity(m_SelectedEntityID) : nullptr;
+    const bool isUi = FindCanvasAncestor(scene, selected) != nullptr;
+    ImGuiWindow* canvasWin = ImGui::FindWindowByName("Canvas");
+    if (!canvasWin)
+        return;
+    if (!canvasWin->DockNode) {
+        if (isUi)
+            ImGui::FocusWindow(canvasWin);
+        return;
+    }
+    ImGuiDockNode* node = canvasWin->DockNode;
+    const ImGuiID canvasTab = CalcWindowTabId("Canvas");
+    if (isUi) {
+        SetDockNodeSelectedTab(node->ID, canvasTab);
+        return;
+    }
+    ImGuiWindow* sceneWin = ImGui::FindWindowByName("Scene View");
+    if (node->SelectedTabId == canvasTab && sceneWin && sceneWin->DockNode == node)
+        SetDockNodeSelectedTab(node->ID, CalcWindowTabId("Scene View"));
+}
+
 void EditorApp::DrawSceneViewConsolePanels() {
     // ImGui selects the last tab added on the first frame; draw the preferred tab last.
+    DrawCanvasViewPanel();
+    EnsureCanvasViewDocked();
     if (GetSceneConsolePreferredTab() == "Console") {
         DrawSceneViewPanel();
         DrawAnimatorControllerPanel();
@@ -3954,6 +3999,10 @@ void EditorApp::CommandRevealEntity(uint32_t entityId, bool frameInSceneView) {
         return;
 
     SelectSingleEntity(entityId);
+    if (FindCanvasAncestor(m_Engine->GetScene(), entity)) {
+        FollowSelectionWithCanvasTab();  // UI: shown in the Canvas window
+        return;
+    }
     m_ForceSceneViewTab = true;
     if (frameInSceneView)
         FrameEntityInSceneView(*entity);
@@ -4028,6 +4077,7 @@ void EditorApp::HandleHierarchySelection(uint32_t entityId) {
     }
     QueueHierarchyReveal(m_SelectedEntityID);
     if (m_AssetBrowser) m_AssetBrowser->ClearAssetSelection();
+    FollowSelectionWithCanvasTab();
     SyncAnimatorWindowToSelectedEntity();
 }
 

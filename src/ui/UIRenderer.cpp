@@ -457,6 +457,24 @@ void UIRenderer::DrawCanvasPlaneText(const char* text, float fontSize, const glm
     }
 }
 
+void UIRenderer::RenderCanvasFlat(Scene& scene, uint32_t canvasEntityId, int width, int height,
+                                  Framebuffer* targetFBO) {
+    const bool active = m_PointerActive, held = m_PointerHeld;
+    const bool pressed = m_PointerPressed, released = m_PointerReleased;
+    const glm::vec2 position = m_PointerPosition;
+    const uint32_t pressedButton = m_PointerPressedButtonEntityId;
+    m_PointerActive = m_PointerHeld = m_PointerPressed = m_PointerReleased = false;
+    m_OnlyCanvasEntityId = canvasEntityId;
+    Render(scene, Camera{}, width, height, targetFBO, 0, false, width, height);
+    m_OnlyCanvasEntityId = 0;
+    m_PointerActive = active;
+    m_PointerHeld = held;
+    m_PointerPressed = pressed;
+    m_PointerReleased = released;
+    m_PointerPosition = position;
+    m_PointerPressedButtonEntityId = pressedButton;
+}
+
 void UIRenderer::Render(Scene& scene, const Camera& camera, int viewportWidth, int viewportHeight,
                           Framebuffer* targetFBO, uint32_t activeCameraEntityId, bool sceneView3D,
                           int layoutWidth, int layoutHeight) {
@@ -473,12 +491,18 @@ void UIRenderer::Render(Scene& scene, const Camera& camera, int viewportWidth, i
         auto* canvas = entityPtr->GetComponent<CanvasComponent>();
         if (!canvas || !canvas->enabled)
             continue;
-        if (!CanvasUsesCamera(*canvas, activeCameraEntityId, scene))
+        if (m_OnlyCanvasEntityId != 0) {
+            if (entityPtr->GetID() != m_OnlyCanvasEntityId)
+                continue;
+        } else if (!CanvasUsesCamera(*canvas, activeCameraEntityId, scene)) {
             continue;
+        }
         canvases.push_back({ entityPtr.get(), canvas, canvas->sortOrder });
     }
 
     if (canvases.empty()) {
+        if (m_OnlyCanvasEntityId != 0)
+            return;
         m_PointerPressed = false;
         m_PointerReleased = false;
         return;
@@ -498,9 +522,9 @@ void UIRenderer::Render(Scene& scene, const Camera& camera, int viewportWidth, i
     const glm::mat4 ortho = glm::ortho(0.0f, vpW, 0.0f, vpH);
     const glm::mat4 view = camera.GetViewMatrix();
     const glm::mat4 proj = camera.GetProjectionMatrix();
-    const bool acceptRuntimeInput = !sceneView3D &&
+    const bool acceptRuntimeInput = !sceneView3D && m_OnlyCanvasEntityId == 0 &&
         Engine::Get().GetMipsRuntime().IsPlaying();
-    if (!acceptRuntimeInput)
+    if (!acceptRuntimeInput && m_OnlyCanvasEntityId == 0)
         m_PointerPressedButtonEntityId = 0;
 
     auto invokeButton = [&](UIButtonComponent& button) {
@@ -624,7 +648,9 @@ void UIRenderer::Render(Scene& scene, const Camera& camera, int viewportWidth, i
         const float scaleFactor = ComputeCanvasScaleFactor(*entry.canvas, layoutW, layoutH);
 
         bool pixelSpace = false;
-        if (sceneView3D) {
+        if (m_OnlyCanvasEntityId != 0) {
+            pixelSpace = true;
+        } else if (sceneView3D) {
             pixelSpace = false;
         } else {
             pixelSpace = entry.canvas->renderMode == UICanvasRenderMode::ScreenSpaceOverlay;

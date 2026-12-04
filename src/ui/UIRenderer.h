@@ -25,6 +25,11 @@ public:
                   Framebuffer* targetFBO, uint32_t activeCameraEntityId, bool sceneView3D = false,
                   int layoutWidth = 0, int layoutHeight = 0);
 
+    /// Canvas window: draw one canvas flat in pixel space (layout = viewport),
+    /// whatever its render mode, without touching pointer or button state.
+    void RenderCanvasFlat(Scene& scene, uint32_t canvasEntityId, int width, int height,
+                          Framebuffer* targetFBO);
+
     /// Supplies pointer coordinates in canvas layout space (origin at bottom-left).
     void SetPointerState(bool active, float x, float y, bool held, bool pressed, bool released);
 
@@ -55,6 +60,7 @@ private:
     bool m_PointerReleased = false;
     glm::vec2 m_PointerPosition{};
     uint32_t m_PointerPressedButtonEntityId = 0;
+    uint32_t m_OnlyCanvasEntityId = 0; ///< RenderCanvasFlat
 };
 
 } // namespace MipsyncEngine
