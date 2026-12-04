@@ -32,6 +32,18 @@ These projects are not copied into this Git repository. CMake FetchContent downl
 | ufbx 0.14.1 | `2aef1971276442f9f6ce14c42b37deb8da9f4d3d` | MIT or Public Domain | `third_party/licenses/UFBX.txt` |
 | Jolt Physics 5.2.0 | `a63aa3b8e24cf95f3fab2613f9a3015b164ef62c` | MIT | `third_party/licenses/JOLT_PHYSICS.txt` |
 
+## Bundled with the editor installation (PS1 toolchain and emulator)
+
+Editor builds bundle these next to the executable (`ps1_runtime/`, `ps1_sdk/`). They are built from source by the scripts named below; their license texts are copied into the installation.
+
+| Component | Version / source | License | Notes |
+|---|---|---|---|
+| PCSX-Redux (Mipsync fork) | `pcsx-redux-mipsync`, branch `mipsync`, based on upstream `749b070317991e9b386c6223156a73ae35542220` | GPL-2.0-or-later | Runs headless in the editor's Emulator panel (`-mipsync-shm`). Its corresponding source, including the Mipsync changes, must accompany every distribution. Its own third-party libraries are listed in the fork's `LICENSES.md`. |
+| OpenBIOS | From the pcsx-redux `nugget` tree, built with the bundled toolchain | MIT | Free PS1 BIOS replacement used by the emulator; no Sony BIOS is shipped. |
+| PSn00bSDK 0.24 libraries, headers, CMake scripts, `elf2x` and other SDK tools | <https://github.com/Lameguy64/PSn00bSDK> tag `v0.24` | MPL-2.0 | Linked into PS1 games; unmodified. Games may use any license; changes to SDK files must be shared under MPL-2.0. |
+| mkpsxiso / dumpsxiso | PSn00bSDK submodule | GPL-2.0-or-later | Separate command-line programs run by the build; not linked into games. |
+| GNU Binutils 2.42 and GCC 12.3.0 (`mipsel-none-elf`) | <https://ftp.gnu.org/gnu/> | GPL-3.0-or-later (libgcc: GPL-3.0 with the GCC Runtime Library Exception) | Unmodified; built by `scripts/build_psn00bsdk_macos.sh`. The exact source archives are available from GNU and must be offered with binary distributions. The runtime exception lets games link libgcc under any license. |
+
 ## Hub dependencies downloaded by npm
 
 No `node_modules` content is stored in this repository. The checked lockfile currently resolves 135 packages with declared license metadata: 111 MIT, 13 Apache-2.0 OR MIT, 2 MIT OR Apache-2.0, 2 Apache-2.0, 5 ISC, 1 BSD-3-Clause, and 1 CC-BY-4.0 package (`caniuse-lite`). Direct runtime and build dependencies include Tauri API and plugins (MIT or Apache-2.0), React and React DOM (MIT), Vite and its React plugin (MIT), TypeScript (Apache-2.0), and the Tauri CLI (MIT or Apache-2.0).
@@ -46,10 +58,9 @@ Transitive metadata also includes permissive BSD, ISC, Zlib, Boost, CC0, Unicode
 
 ## External tools and runtimes not distributed here
 
-- PSn00bSDK is an external PS1 toolchain. It is not vendored, downloaded, or redistributed by this repository.
 - Ninja is expected on `PATH` for PS1 builds and is not bundled.
-- PCSX-Redux, DuckStation, and other emulators are not bundled.
-- OpenBIOS, retail BIOS images, Sony SDK files, PlayStation disc license data, and prebuilt PS1 executables/disc images are not bundled.
+- DuckStation and other emulators besides the PCSX-Redux fork are not bundled.
+- Retail BIOS images, Sony SDK files, PlayStation disc license data, and prebuilt PS1 executables/disc images are not bundled.
 - Windows SDK and system libraries are supplied by the user's development environment and are not redistributed.
 
 The original Mipsync GTE compatibility source and its provenance statement are located in `templates/ps1/starter/runtime/`. That implementation does not include Sony SDK, PSn00bSDK `libpsxgte`, or other third-party GTE source.

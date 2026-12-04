@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="#license"><img alt="license MIT" src="https://img.shields.io/badge/license-MIT-3da639?style=flat-square"></a>
+  <a href="#license"><img alt="license GPL-2.0-or-later (editor), MIT (runtime)" src="https://img.shields.io/badge/license-GPL--2.0--or--later%20%2F%20MIT%20runtime-3da639?style=flat-square"></a>
   <img alt="C++ 20" src="https://img.shields.io/badge/C%2B%2B-20-00599C?style=flat-square">
   <img alt="platform Windows and macOS" src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS-0078D4?style=flat-square">
   <img alt="target PlayStation" src="https://img.shields.io/badge/target-PlayStation-6f2da8?style=flat-square">
@@ -266,7 +266,7 @@ Mipsync is under active development. Project formats, editor workflows, Mips# be
 
 ## License
 
-Original Mipsync source code is available under the MIT License. Third-party components remain governed by their respective licenses and retained notices.
+The Mipsync editor is distributed under the GNU General Public License, version 2 or later ([`LICENSE`](LICENSE)): it bundles and drives a fork of PCSX-Redux in its Emulator panel. The PS1 runtime, the PC game player, templates and all other original sources without a GPL header remain available under the MIT License ([`LICENSE-MIT`](LICENSE-MIT)), so games made with Mipsync can use any license. See [`LICENSING.md`](LICENSING.md) for details. Third-party components remain governed by their respective licenses and retained notices.
 
 <p align="center">
   <strong>Make something wonderfully strange for a console from 1994.</strong><br>

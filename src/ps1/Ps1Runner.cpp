@@ -102,6 +102,8 @@ LaunchResult LaunchInEmulator(const LaunchRequest& request) {
         MIPSYNC_INFO("DuckStation uses the BIOS from its own settings; not passing {}", biosArg);
     std::ostringstream args;
     args << EmulatorArguments(family, PathUtf8::ToString(hasCue ? cue : exe), hasCue, biosArg, extraArgs);
+    if (!request.bridgeShm.empty() && family == EmulatorFamily::PcsxRedux)
+        args << " -mipsync-shm " << request.bridgeShm;
 
 #ifdef _WIN32
     auto utf8ToWide = [](const std::string& s) {
@@ -138,6 +140,7 @@ LaunchResult LaunchInEmulator(const LaunchRequest& request) {
 
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
+    result.processId = static_cast<long long>(pi.dwProcessId);
 
     result.success = true;
     result.message = "Launched emulator: " + PathUtf8::ToString(emuPath.filename());
@@ -151,10 +154,13 @@ LaunchResult LaunchInEmulator(const LaunchRequest& request) {
         family == EmulatorFamily::PcsxRedux
             ? emuPath.parent_path()
             : (hasExe ? exe.parent_path() : emuPath.parent_path());
-    if (!MacProcess::Launch(command, workDir)) {
+    const pid_t pid = MacProcess::Spawn(command, workDir, -1, true);
+    if (pid < 0) {
         result.message = "Cannot start emulator: " + emulator;
         return result;
     }
+    std::thread([pid] { int status = 0; waitpid(pid, &status, 0); }).detach();
+    result.processId = pid;
 
     result.success = true;
     result.message = "Launched emulator: " + PathUtf8::ToString(emuPath.filename());
@@ -166,6 +172,17 @@ LaunchResult LaunchInEmulator(const LaunchRequest& request) {
     result.message = "PS1 emulator launch is only implemented on Windows.";
     return result;
 #endif
+}
+
+bool EmulatorSupportsBridge(const std::string& emulatorPath) {
+    // Bundles built from the fork carry a marker beside the emulator
+    // (ps1_runtime/emulator/MIPSYNC_BRIDGE).
+    std::error_code ec;
+    fs::path dir = PathUtf8::FromString(emulatorPath).parent_path();
+    for (int i = 0; i < 5 && !dir.empty(); ++i, dir = dir.parent_path())
+        if (fs::is_regular_file(dir / "MIPSYNC_BRIDGE", ec))
+            return true;
+    return false;
 }
 
 } // namespace MipsyncEngine::Ps1

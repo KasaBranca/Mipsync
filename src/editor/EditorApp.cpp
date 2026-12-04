@@ -36,6 +36,7 @@
 #include "GameViewSettings.h"
 #include "../ui/UILayout.h"
 #include "../ui/FontAtlasCache.h"
+#include "EditorExtensions.h"
 #include "../ui/UICanvasLayout.h"
 #include "../core/Engine.h"
 #include "../core/Win32AppIcon.h"
@@ -2181,6 +2182,10 @@ void EditorApp::OnImGuiRender() {
     ApplyLoadedTabIdsToNodes();
 
     DrawSceneViewConsolePanels();
+    // Extension panels (the Emulator) before the Game View, so that it stays
+    // the default tab of their node.
+    if (auto drawPanels = GetEditorExtensionHooks().drawPanels)
+        drawPanels(*this);
     DrawGameViewPanel();
     DrawHierarchyPanel();
     DrawInspectorPanel();
@@ -2504,6 +2509,7 @@ void EditorApp::ApplyDockLayout(DockLayoutPreset preset, ImGuiID dockspaceId) {
         ImGui::DockBuilderDockWindow("Canvas", dockIdScene);
         ImGui::DockBuilderDockWindow("Scene View", dockIdScene);
         ImGui::DockBuilderDockWindow(kAnimatorControllerWindowTitle, dockIdScene);
+        ImGui::DockBuilderDockWindow("Emulator", dockIdGame);
         ImGui::DockBuilderDockWindow("Game View", dockIdGame);
         ImGui::DockBuilderDockWindow("Scene Hierarchy", dockIdHierarchy);
         ImGui::DockBuilderDockWindow("Project", dockIdProject);
@@ -2529,6 +2535,7 @@ void EditorApp::ApplyDockLayout(DockLayoutPreset preset, ImGuiID dockspaceId) {
         ImGui::DockBuilderDockWindow("Scene View", dockMainId);
         ImGui::DockBuilderDockWindow("Game View", dockMainId);
         ImGui::DockBuilderDockWindow("Canvas", dockMainId);
+        ImGui::DockBuilderDockWindow("Emulator", dockMainId);
         ImGui::DockBuilderDockWindow(kAnimatorControllerWindowTitle, dockMainId);
         ImGui::DockBuilderDockWindow("Scene Hierarchy", dockIdLeft);
         ImGui::DockBuilderDockWindow("Inspector", dockIdRight);

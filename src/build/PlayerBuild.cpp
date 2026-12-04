@@ -131,7 +131,15 @@ PlayerBuildResult PlayerBuild::BuildWindows(const PlayerBuildRequest& request) {
         progress(.2f,"Compiling scripts and collecting runtime assets");auto files=Collect(root,engineDir,settings);
         progress(.5f,"Encrypting player data");std::string error;
         if(!AssetFiles::WritePack(data/"game.mpak",files,key,error))throw std::runtime_error(error);files.clear();
-        auto exe=staging/PathUtf8::FromString(settings.productName+kExecutableSuffix);NativePaths::CopyRegularFile(engineDir/(std::string("MipsyncEngine")+kExecutableSuffix),exe);
+        auto exe=staging/PathUtf8::FromString(settings.productName+kExecutableSuffix);
+        // Games ship MipsyncPlayer: the engine without the GPL-licensed editor
+        // parts (MIT). Older installs only have the editor executable.
+        auto playerSource=engineDir/(std::string("MipsyncPlayer")+kExecutableSuffix);
+        if(!fs::is_regular_file(NativePaths::FilePath(playerSource))){
+            MIPSYNC_WARN("MipsyncPlayer not found next to the editor; the game uses the GPL-licensed editor executable");
+            playerSource=engineDir/(std::string("MipsyncEngine")+kExecutableSuffix);
+        }
+        NativePaths::CopyRegularFile(playerSource,exe);
         if(!AssetFiles::BindPlayerKey(exe,key,error))throw std::runtime_error(error);
 #ifdef __APPLE__
         // Patching the key invalidates the linker's signature, and macOS kills

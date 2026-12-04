@@ -74,6 +74,7 @@ set(MIPSYNC_ENGINE_SOURCES
     editor/EditorSlider.cpp
     editor/EditorGameView.cpp
     editor/EditorCanvasView.cpp
+    editor/EditorExtensions.cpp
     editor/EditorDropdown.cpp
     editor/EditorMenu.cpp
     editor/EditorComponentPicker.cpp
@@ -149,7 +150,15 @@ set(MIPSYNC_ENGINE_SOURCES
     ui/MuiScene.cpp
 )
 
-add_executable(MipsyncEngine ${MIPSYNC_ENGINE_SOURCES})
+# GPL-2.0-or-later: the Emulator panel, which drives the bundled PCSX-Redux
+# fork. Only the editor links these; the PC game player (MipsyncPlayer,
+# below) is built from the MIT-licensed sources alone.
+set(MIPSYNC_EDITOR_GPL_SOURCES
+    editor/EditorEmulatorPanel.cpp
+    editor/EmulatorBridge.cpp
+)
+
+add_executable(MipsyncEngine ${MIPSYNC_ENGINE_SOURCES} ${MIPSYNC_EDITOR_GPL_SOURCES})
 
 # The PS1 runtime's physics, compiled for the editor so play mode collides
 # exactly as the PS1 build does (see physics/PhysicsWorld.cpp).
@@ -783,7 +792,24 @@ endif()
 if(APPLE AND (CMAKE_OSX_ARCHITECTURES STREQUAL "arm64" OR
               (NOT CMAKE_OSX_ARCHITECTURES AND CMAKE_SYSTEM_PROCESSOR STREQUAL "arm64")))
     option(MIPSYNC_BUNDLE_PS1_RUNTIME "Bundle the Apple Silicon PCSX-Redux runtime" ON)
-    if(MIPSYNC_BUNDLE_PS1_RUNTIME)
+    # A runtime packaged from the Mipsync PCSX-Redux fork
+    # (tools/mipsync/package-macos.sh there) runs inside the editor's
+    # Emulator panel. Without one, the official release is fetched and runs
+    # in its own window.
+    set(MIPSYNC_PS1_EMULATOR_PACKAGE "" CACHE PATH
+        "Packaged Mipsync PCSX-Redux runtime (emulator/, bios/); empty: fetch the official release")
+    if(MIPSYNC_BUNDLE_PS1_RUNTIME AND MIPSYNC_PS1_EMULATOR_PACKAGE)
+        if(NOT EXISTS "${MIPSYNC_PS1_EMULATOR_PACKAGE}/BUILD.txt")
+            message(FATAL_ERROR "MIPSYNC_PS1_EMULATOR_PACKAGE has no BUILD.txt: ${MIPSYNC_PS1_EMULATOR_PACKAGE}")
+        endif()
+        set(_runtime "${MIPSYNC_PS1_EMULATOR_PACKAGE}")
+        set_property(TARGET MipsyncEngine APPEND PROPERTY LINK_DEPENDS "${_runtime}/BUILD.txt")
+        add_custom_command(TARGET MipsyncEngine POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E rm -rf "$<TARGET_FILE_DIR:MipsyncEngine>/ps1_runtime"
+            COMMAND /usr/bin/ditto "${_runtime}" "$<TARGET_FILE_DIR:MipsyncEngine>/ps1_runtime"
+            COMMENT "Bundling the Mipsync PCSX-Redux fork and OpenBIOS"
+            VERBATIM)
+    elseif(MIPSYNC_BUNDLE_PS1_RUNTIME)
         set(_runtime "${CMAKE_BINARY_DIR}/pcsx-redux-macos-arm64")
         set(_fetch "${CMAKE_SOURCE_DIR}/scripts/fetch_ps1_runtime_macos.sh")
         add_custom_command(
@@ -818,6 +844,36 @@ elseif(WIN32)
     message(STATUS "Run scripts/fetch_ps1_runtime.ps1 to bundle PCSX-Redux and OpenBIOS.")
 endif()
 
+# Bundle PSn00bSDK (GCC, binutils, libraries, mkpsxiso) as ps1_sdk/ next to
+# the editor, so PS1 builds need no separate toolchain install. The SDK is
+# built from source once by scripts/build_psn00bsdk_macos.sh (slow: GCC).
+if(APPLE)
+    option(MIPSYNC_BUNDLE_PS1_SDK "Bundle PSn00bSDK with the editor" ON)
+    set(MIPSYNC_PS1_SDK_CACHE "${CMAKE_SOURCE_DIR}/third_party/.cache/psn00bsdk-macos" CACHE PATH
+        "Where scripts/build_psn00bsdk_macos.sh builds the bundled PSn00bSDK")
+    if(MIPSYNC_BUNDLE_PS1_SDK)
+        set(_sdk "${MIPSYNC_PS1_SDK_CACHE}/sdk")
+        set(_sdk_script "${CMAKE_SOURCE_DIR}/scripts/build_psn00bsdk_macos.sh")
+        set(_sdk_dst "$<TARGET_FILE_DIR:MipsyncEngine>/ps1_sdk")
+        add_custom_command(
+            OUTPUT "${_sdk}/SOURCES.txt"
+            COMMAND /bin/bash "${_sdk_script}" "${MIPSYNC_PS1_SDK_CACHE}"
+            COMMENT "Building PSn00bSDK (GCC, binutils) from source"
+            VERBATIM)
+        set(_sdk_stamp "${CMAKE_CURRENT_BINARY_DIR}/ps1_sdk.stamp")
+        add_custom_command(
+            OUTPUT "${_sdk_stamp}"
+            COMMAND ${CMAKE_COMMAND} -E rm -rf "${_sdk_dst}"
+            COMMAND /usr/bin/ditto "${_sdk}" "${_sdk_dst}"
+            COMMAND ${CMAKE_COMMAND} -E touch "${_sdk_stamp}"
+            DEPENDS "${_sdk}/SOURCES.txt"
+            COMMENT "Bundling PSn00bSDK"
+            VERBATIM)
+        add_custom_target(MipsyncPs1Sdk DEPENDS "${_sdk_stamp}")
+        add_dependencies(MipsyncEngine MipsyncPs1Sdk)
+    endif()
+endif()
+
 # Bundle Ninja next to the editor so Build PS1 works without a separate install.
 # The bundled Ninja is a Windows program; other hosts use the one on PATH.
 set(_MIPSYNC_NINJA "${CMAKE_SOURCE_DIR}/third_party/.cache/ninja/ninja.exe")
@@ -843,4 +899,34 @@ if(WIN32 AND MIPSYNC_DEPLOY_LATEST_INSTALL)
             -P "${CMAKE_SOURCE_DIR}/cmake/DeployLatestInstalledEditor.cmake"
         COMMENT "Deploying editor build to newest installed version"
     )
+endif()
+
+# PC game player: the engine without the GPL-licensed editor sources, so
+# games built with Mipsync ship an MIT-licensed binary (PlayerBuild copies
+# it in place of the editor executable). It mirrors MipsyncEngine's build
+# settings; MIPSYNC_BUILD_PLAYER=OFF skips it for quicker local builds.
+option(MIPSYNC_BUILD_PLAYER "Build the MIT-licensed PC game player" ON)
+if(MIPSYNC_BUILD_PLAYER)
+    add_executable(MipsyncPlayer ${MIPSYNC_ENGINE_SOURCES})
+    foreach(_prop INCLUDE_DIRECTORIES COMPILE_DEFINITIONS COMPILE_OPTIONS COMPILE_FEATURES
+                  LINK_LIBRARIES LINK_OPTIONS)
+        get_target_property(_value MipsyncEngine ${_prop})
+        if(_value)
+            set_property(TARGET MipsyncPlayer APPEND PROPERTY ${_prop} ${_value})
+        endif()
+    endforeach()
+    foreach(_prop CXX_STANDARD CXX_STANDARD_REQUIRED CXX_EXTENSIONS RUNTIME_OUTPUT_DIRECTORY
+                  RUNTIME_OUTPUT_DIRECTORY_DEBUG RUNTIME_OUTPUT_DIRECTORY_RELEASE WIN32_EXECUTABLE
+                  MSVC_RUNTIME_LIBRARY)
+        get_target_property(_value MipsyncEngine ${_prop})
+        if(_value)
+            set_target_properties(MipsyncPlayer PROPERTIES ${_prop} "${_value}")
+        endif()
+    endforeach()
+    if(WIN32 AND EXISTS "${CMAKE_SOURCE_DIR}/resources/MipsyncEngine.rc")
+        target_sources(MipsyncPlayer PRIVATE "${CMAKE_SOURCE_DIR}/resources/MipsyncEngine.rc")
+    endif()
+    add_dependencies(MipsyncPlayer MipsyncPs1BootBrandAssets)
+    # The editor's install copies the player beside itself.
+    add_dependencies(MipsyncEngine MipsyncPlayer)
 endif()

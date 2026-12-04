@@ -88,6 +88,14 @@ std::optional<fs::path> ScanToolchainInstalls() {
     return best;
 }
 
+// The SDK bundled with the editor installation (ps1_sdk/ next to the executable).
+std::optional<fs::path> FromBundle(const fs::path& engineDir) {
+    const fs::path bundled = engineDir / "ps1_sdk";
+    if (IsValidSdkRoot(bundled))
+        return bundled;
+    return std::nullopt;
+}
+
 std::optional<fs::path> FromDevCache(const fs::path& engineDir) {
     const fs::path candidates[] = {
         engineDir / "third_party" / ".cache" / "psn00bsdk-build" / "sdk" /
@@ -110,6 +118,8 @@ std::optional<fs::path> ResolvePsn00bsdkRoot(const fs::path& engineDir) {
     if (auto sdk = FromEnvVar("PSN00BSDK"))
         return sdk;
     if (auto sdk = FromHubSettings())
+        return sdk;
+    if (auto sdk = FromBundle(engineDir))
         return sdk;
     if (auto sdk = ScanToolchainInstalls())
         return sdk;

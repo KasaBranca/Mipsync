@@ -1,4 +1,5 @@
 #include "EditorBuildSettings.h"
+#include "EditorExtensions.h"
 #include "../build/PlayerBuild.h"
 #include "../core/Engine.h"
 #include "../core/Log.h"
@@ -1207,7 +1208,11 @@ void EditorBuildSettings::FinishBuildProcess(unsigned long exitCode) {
         launch.prefs = m_Ps1Prefs;
         launch.psxExePath = m_LastPs1Build.psxExePath;
         launch.discCuePath = m_LastPs1Build.discCuePath;
-        const Ps1::LaunchResult run = Ps1::LaunchInEmulator(launch);
+        // The bundled Mipsync PCSX-Redux runs inside the editor's Emulator panel.
+        Ps1::LaunchResult run;
+        auto launchPs1 = GetEditorExtensionHooks().launchPs1;
+        if (!launchPs1 || !launchPs1(launch, run))
+            run = Ps1::LaunchInEmulator(launch);
         m_LastBuildOk = run.success;
         m_LastPs1Build.success = run.success;
         if (!m_LastBuildMessage.empty())
