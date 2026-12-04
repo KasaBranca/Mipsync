@@ -606,6 +606,43 @@ bool FindMeshUvTransform(const Ps1SceneExportResult& data, const std::string& me
     return false;
 }
 
+/// Size of a registered texture as EmitTexturesDataC writes it (eight-repeat
+/// textures included), for turning UVs into texels. False if unknown.
+static bool ExportedTextureSize(const Ps1SceneExportResult& data, uint8_t textureIndex,
+                                int& outWidth, int& outHeight) {
+    if (textureIndex == 0 || textureIndex > data.texturePaths.size())
+        return false;
+    std::string path = data.texturePaths[textureIndex - 1u];
+    int maxSize = textureIndex <= data.textureMaxSizes.size()
+        ? std::clamp(data.textureMaxSizes[textureIndex - 1u], 64, 256) : 64;
+    int repeats = 1;
+    std::string absPath;
+    if (path.rfind(kPs1BakedTexturePrefix, 0) == 0) {
+        path.erase(0, std::char_traits<char>::length(kPs1BakedTexturePrefix));
+        repeats = static_cast<int>(kPs1BakedTextureRepeats);
+        maxSize /= repeats;
+    }
+    if (path.rfind(kPs1TerrainBakePrefix, 0) == 0)
+        absPath = path.substr(std::char_traits<char>::length(kPs1TerrainBakePrefix));
+    else
+        absPath = AssetManager::Get().ToAbsolute(path);
+    int w = 0, h = 0, comp = 0;
+    const auto bytes = AssetFiles::Exists(PathUtf8::FromString(absPath))
+        ? AssetFiles::Read(PathUtf8::FromString(absPath)) : AssetFiles::Bytes{};
+    if (!stbi_info_from_memory(bytes.data(), static_cast<int>(bytes.size()), &w, &h, &comp))
+        return false;
+    if (w > maxSize || h > maxSize) {
+        const float scale = static_cast<float>(maxSize) / static_cast<float>(std::max(w, h));
+        w = std::max(1, static_cast<int>(std::lround(static_cast<float>(w) * scale)));
+        h = std::max(1, static_cast<int>(std::lround(static_cast<float>(h) * scale)));
+    }
+    w = (w < 2) ? 2 : ((w + 1) & ~1);
+    h = (h < 2) ? 2 : ((h + 1) & ~1);
+    outWidth = w * repeats;
+    outHeight = h * repeats;
+    return true;
+}
+
 uint8_t ProModelerFaceTextureIndex(const Ps1SceneExportResult& data,
                                    const std::string& meshPath,
                                    uint8_t localMaterialSlot) {
@@ -888,20 +925,34 @@ static std::string RegisterTerrainMeshFromJson(const json& terrain, Ps1SceneExpo
             }
         }
 
-        // Atlas pages match the base texture's PS1 size: the exporter turns
-        // every face's UVs into texels using the entity texture's size (the
-        // base is an eight-repeat texture, so its size is ps1TextureMaxSize).
-        // About 32 KB of VRAM in total; 16px cells, 8px when many cells blend.
-        int kAtlasSize = 64;
+        // Atlas pages of 128x128, at most four (128 KB of VRAM). A cell gets
+        // about as many texels as the finest tiled texture has over the same
+        // distance (8 to 32), fewer when many cells blend. Faces convert UVs
+        // with their own texture's size, so pages need not match the base.
+        constexpr int kAtlasSize = 128;
+        constexpr int kMaxAtlases = 4;
+        float finestTexel = std::numeric_limits<float>::max(); // world units per texel
         {
             Material base;
             std::string error;
             if (!baseMaterialPath.empty() &&
-                Material::Load(AssetManager::Get().ToAbsolute(baseMaterialPath), base, error))
-                kAtlasSize = std::clamp(base.ps1TextureMaxSize, 64, 256);
+                Material::Load(AssetManager::Get().ToAbsolute(baseMaterialPath), base, error)) {
+                const float baseRepeat = data.size / std::max(0.01f, std::max(std::abs(base.mainTextureTiling.x),
+                                                                              std::abs(base.mainTextureTiling.y)));
+                finestTexel = baseRepeat / (std::clamp(base.ps1TextureMaxSize, 64, 256) / kPs1BakedTextureRepeats);
+            }
         }
-        const int kMaxAtlases = std::max(1, (128 * 128) / (kAtlasSize * kAtlasSize));
-        int cellPx = 16;
+        for (const LayerInfo& info : layers) {
+            if (!info.valid) continue;
+            const float tiling = std::max(0.01f, std::max(std::abs(info.loaded.mainTextureTiling.x),
+                                                          std::abs(info.loaded.mainTextureTiling.y)));
+            const float texels = std::clamp(info.loaded.ps1TextureMaxSize, 64, 256) / kPs1BakedTextureRepeats;
+            finestTexel = std::min(finestTexel, info.tileSize / tiling / texels);
+        }
+        const float wantedPx = (data.size / exportSubdivisions) / std::max(1e-4f, finestTexel);
+        int cellPx = 8;
+        while (cellPx < 32 && cellPx * 1.5f < wantedPx)
+            cellPx *= 2;
         while (cellPx > 8 && blendedCells.size() >
                static_cast<size_t>(kMaxAtlases * (kAtlasSize / cellPx) * (kAtlasSize / cellPx)))
             cellPx /= 2;
@@ -911,27 +962,26 @@ static std::string RegisterTerrainMeshFromJson(const json& terrain, Ps1SceneExpo
         std::vector<AtlasCell> atlasCells(static_cast<size_t>(cellCount));
         std::vector<uint8_t> atlasMaterialSlots;
         if (painted && !blendedCells.empty()) {
-            struct Image { int w = 0, h = 0; std::vector<uint8_t> rgba; };
-            auto loadImage = [](const std::string& texturePath, Image& image) {
+            // Bake from the textures as the PS1 will show them: the tiled base
+            // and layers are eight-repeat textures, one repeat being
+            // ps1TextureMaxSize / 8 texels. Sampling those keeps baked cells
+            // the same texel size and colours as the tiled cells beside them.
+            using Image = PsxExportedTexture;
+            auto loadImage = [](const std::string& texturePath, int ps1MaxSize, Image& image) {
                 if (texturePath.empty()) return;
-                int w = 0, h = 0, n = 0;
-                const std::string abs = AssetManager::Get().ToAbsolute(texturePath);
-                if (stbi_uc* pixels = stbi_load(abs.c_str(), &w, &h, &n, 4)) {
-                    image.w = w; image.h = h;
-                    image.rgba.assign(pixels, pixels + static_cast<size_t>(w) * h * 4u);
-                    stbi_image_free(pixels);
-                } else {
-                    MIPSYNC_WARN("PS1 terrain bake could not load texture '{}'", texturePath);
-                }
+                const int repeatSize = std::clamp(ps1MaxSize, 64, 256) / static_cast<int>(kPs1BakedTextureRepeats);
+                std::string error;
+                if (!LoadPsxTextureFromFile(AssetManager::Get().ToAbsolute(texturePath), repeatSize, image, error))
+                    MIPSYNC_WARN("PS1 terrain bake could not load texture '{}': {}", texturePath, error);
             };
-            // Textures use OpenGL's convention: v = 0 is the image's bottom row.
+            // Rows are flipped on load, so row 0 is v = 0 as on the PS1.
             auto sample = [](const Image& image, glm::vec2 uv) {
-                if (image.w <= 0) return glm::vec3(1.0f);
+                if (image.width <= 0 || image.pixels565.empty()) return glm::vec3(1.0f);
                 const float fu = uv.x - std::floor(uv.x), fv = uv.y - std::floor(uv.y);
-                const int px = std::clamp(static_cast<int>(fu * image.w), 0, image.w - 1);
-                const int py = image.h - 1 - std::clamp(static_cast<int>(fv * image.h), 0, image.h - 1);
-                const uint8_t* c = &image.rgba[(static_cast<size_t>(py) * image.w + px) * 4u];
-                return glm::vec3(c[0], c[1], c[2]) / 255.0f;
+                const int px = std::clamp(static_cast<int>(fu * image.width), 0, image.width - 1);
+                const int py = std::clamp(static_cast<int>(fv * image.height), 0, image.height - 1);
+                const uint16_t c = image.pixels565[static_cast<size_t>(py) * image.width + px];
+                return glm::vec3(c & 31u, (c >> 5) & 31u, (c >> 10) & 31u) / 31.0f;
             };
 
             Image baseImage;
@@ -941,17 +991,17 @@ static std::string RegisterTerrainMeshFromJson(const json& terrain, Ps1SceneExpo
                 std::string error;
                 if (!baseMaterialPath.empty() &&
                     Material::Load(AssetManager::Get().ToAbsolute(baseMaterialPath), base, error)) {
-                    loadImage(base.texturePath, baseImage);
+                    loadImage(base.texturePath, base.ps1TextureMaxSize, baseImage);
                     baseTiling = base.mainTextureTiling;
                     baseOffset = base.mainTextureOffset;
                 } else {
-                    loadImage(baseTexturePath, baseImage);
+                    loadImage(baseTexturePath, 64, baseImage);
                 }
             }
             std::vector<Image> layerImages(layers.size());
             for (size_t layer = 0; layer < layers.size(); ++layer)
                 if (layers[layer].valid)
-                    loadImage(layers[layer].loaded.texturePath, layerImages[layer]);
+                    loadImage(layers[layer].loaded.texturePath, layers[layer].loaded.ps1TextureMaxSize, layerImages[layer]);
 
             const int atlasCount = std::min(kMaxAtlases,
                 static_cast<int>((blendedCells.size() + cellsPerAtlas - 1) / cellsPerAtlas));
@@ -7539,13 +7589,28 @@ bool EmitMeshDataC(const std::string& projectRoot, Ps1SceneExportResult& data,
                     }
                 }
 
+                // Per-face materials may use textures of another size than
+                // the entity's; their vertices carry the slot in alpha.
+                std::map<uint8_t, std::pair<int, int>> faceTextureSizes;
                 out << "static const ps1_uv8 k_ps1_mesh_" << mi << "_uvs[] = {\n";
                 for (size_t vi = 0; vi < vcount; ++vi) {
                     const glm::vec2& uv = simp.verts[vi].uv;
                     const float fu = uv.x * meshTiling[0] + meshOffset[0];
                     const float fv = uv.y * meshTiling[1] + meshOffset[1];
-                    out << "    { " << static_cast<int>(UvToPsxU(fu, texWidth)) << ", "
-                        << static_cast<int>(UvToPsxV(fv, texHeight)) << " },\n";
+                    int width = texWidth, height = texHeight;
+                    if (isProModelerMesh) {
+                        const uint8_t faceTexture = ProModelerFaceTextureIndex(
+                            data, sourceRel, ToByte01(simp.verts[vi].color.a));
+                        if (faceTexture != 0) {
+                            auto [it, inserted] = faceTextureSizes.try_emplace(faceTexture, texWidth, texHeight);
+                            if (inserted)
+                                ExportedTextureSize(data, faceTexture, it->second.first, it->second.second);
+                            width = it->second.first;
+                            height = it->second.second;
+                        }
+                    }
+                    out << "    { " << static_cast<int>(UvToPsxU(fu, width)) << ", "
+                        << static_cast<int>(UvToPsxV(fv, height)) << " },\n";
                 }
                 out << "};\n\n";
             }
