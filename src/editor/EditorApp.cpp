@@ -2198,6 +2198,8 @@ void EditorApp::OnImGuiRender() {
         m_SceneViewFocused = false;
     }
     m_GameViewWasMaximized = m_GameViewMaximized;
+    if (auto drawOverlays = GetEditorExtensionHooks().drawOverlays)
+        drawOverlays(*this);
 
     if (m_BuildSettings)
         m_BuildSettings->Draw();
@@ -3534,13 +3536,11 @@ void EditorApp::HandlePlayModeShortcuts() {
                 m_StepOneFrame = true;
             }
         } else if (shift) {
-            if (m_IsPlaying) {
-                SetPlayPaused(!m_IsPaused);
-            }
-        } else if (m_IsPlaying) {
-            StopPlayMode();
+            TogglePauseAnyPlay();
+        } else if (m_IsPlaying || IsEmulatorPlayActive()) {
+            StopAnyPlay();
         } else {
-            StartPlayMode();
+            m_OpenPlayTargetMenu = true;
         }
         return;
     }
@@ -3553,6 +3553,41 @@ void EditorApp::HandlePlayModeShortcuts() {
             LoadSceneFromPath(m_SceneFilePath);
     }
 
+}
+
+bool EditorApp::IsEmulatorPlayActive() {
+    auto active = GetEditorExtensionHooks().emulatorActive;
+    return active && active(*this);
+}
+
+void EditorApp::StartEmulatorPlay() {
+    if (m_IsPlaying || IsPreparingPlay() || IsEmulatorPlayActive() || !m_BuildSettings)
+        return;
+    // The PS1 build reads the scene from disk.
+    if (m_SceneDirty)
+        SaveScene();
+    std::string message;
+    if (!m_BuildSettings->RunInEmulator(message) && !message.empty())
+        MIPSYNC_WARN("Play in Emulator: {}", message);
+}
+
+void EditorApp::StopAnyPlay() {
+    if (m_IsPlaying || IsPreparingPlay()) {
+        StopPlayMode();
+        return;
+    }
+    if (auto stop = GetEditorExtensionHooks().emulatorStop; stop && IsEmulatorPlayActive())
+        stop(*this);
+}
+
+void EditorApp::TogglePauseAnyPlay() {
+    if (m_IsPlaying) {
+        SetPlayPaused(!m_IsPaused);
+        return;
+    }
+    const EditorExtensionHooks& hooks = GetEditorExtensionHooks();
+    if (hooks.emulatorPaused && hooks.emulatorSetPaused && IsEmulatorPlayActive())
+        hooks.emulatorSetPaused(!hooks.emulatorPaused());
 }
 
 void EditorApp::SetPlayPaused(bool paused) {
@@ -3721,6 +3756,11 @@ void EditorApp::DrawMenuBarPlayButton() {
     if (!pendingScenePath.empty())
         LoadSceneFromPath(pendingScenePath, m_IsPlaying);
 
+    const EditorExtensionHooks& hooks = GetEditorExtensionHooks();
+    const bool emulatorActive = IsEmulatorPlayActive();
+    const bool anyPlaying = m_IsPlaying || emulatorActive;
+    const bool anyPaused = m_IsPlaying ? m_IsPaused
+                                       : (emulatorActive && hooks.emulatorPaused && hooks.emulatorPaused());
     enum class TransportIcon { PlayStop, Pause, Step };
     auto transportButton = [&](const char* id, TransportIcon icon, bool enabled,
                                bool active) {
@@ -3744,7 +3784,7 @@ void EditorApp::DrawMenuBarPlayButton() {
         const ImVec2 center((visualMin.x + max.x) * 0.5f,
                             (visualMin.y + max.y) * 0.5f);
         if (icon == TransportIcon::PlayStop) {
-            if (m_IsPlaying) {
+            if (anyPlaying) {
                 draw->AddRectFilled(ImVec2(center.x - 3.0f, center.y - 3.0f),
                                     ImVec2(center.x + 3.0f, center.y + 3.0f), iconColor);
             } else {
@@ -3771,16 +3811,40 @@ void EditorApp::DrawMenuBarPlayButton() {
     const float transportWidth = buttonWidth * 3.0f;
     const float transportX = (toolbar.Width() - transportWidth) * 0.5f;
     toolbar.SetX(transportX);
-    if (transportButton("##PlayStop", TransportIcon::PlayStop, true, m_IsPlaying)) {
-        if (m_IsPlaying)
-            StopPlayMode();
+    const ImVec2 playButtonMin = ImGui::GetCursorScreenPos();
+    if (transportButton("##PlayStop", TransportIcon::PlayStop, true, anyPlaying)) {
+        if (anyPlaying)
+            StopAnyPlay();
         else
-            StartPlayMode();
+            m_OpenPlayTargetMenu = true;
     }
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Play / Stop  (Ctrl+P)");
-    if (transportButton("##Pause", TransportIcon::Pause, m_IsPlaying, m_IsPaused)) {
-        SetPlayPaused(!m_IsPaused);
+    if (ImGui::IsItemHovered() && !ImGui::IsPopupOpen("##PlayTarget"))
+        ImGui::SetTooltip(emulatorActive ? "Stop the Emulator  (Ctrl+P)" : "Play / Stop  (Ctrl+P)");
+    // Each Play asks where to run: the Game View (PC runtime) or the Emulator (PS1 build).
+    if (m_OpenPlayTargetMenu) {
+        m_OpenPlayTargetMenu = false;
+        if (!anyPlaying) {
+            if (hooks.emulatorActive) {
+                ImGui::SetNextWindowPos(ImVec2(playButtonMin.x, playButtonMin.y + toolbar.ItemHeight() + 4.0f));
+                ImGui::OpenPopup("##PlayTarget");
+            } else {
+                StartPlayMode();
+            }
+        }
+    }
+    if (ImGui::BeginPopup("##PlayTarget")) {
+        if (ImGui::MenuItem("Game View", "PC Runtime")) {
+            ImGui::CloseCurrentPopup();
+            StartPlayMode();
+        }
+        if (ImGui::MenuItem("Emulator", "PS1 Build")) {
+            ImGui::CloseCurrentPopup();
+            StartEmulatorPlay();
+        }
+        ImGui::EndPopup();
+    }
+    if (transportButton("##Pause", TransportIcon::Pause, anyPlaying, anyPaused)) {
+        TogglePauseAnyPlay();
     }
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Pause / Resume  (Ctrl+Shift+P)");

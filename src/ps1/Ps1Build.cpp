@@ -1,4 +1,5 @@
 #include "Ps1Build.h"
+#include "Ps1BuildStatus.h"
 #include "../renderer/ProjectRenderer.h"
 #include "Ps1Output.h"
 #include "Ps1Toolchain.h"
@@ -47,21 +48,6 @@ const fs::path& ExtendedLengthPath(const fs::path& path) {
 }
 #endif
 
-bool ShouldSkipProjectEntry(const fs::path& relative) {
-    const std::string rel = PathUtf8::ToString(relative);
-    if (rel.empty())
-        return false;
-    if (rel == "Builds" || rel.rfind("Builds/", 0) == 0 || rel.rfind("Builds\\", 0) == 0)
-        return true;
-    if (rel == ".git" || rel.rfind(".git/", 0) == 0 || rel.rfind(".git\\", 0) == 0)
-        return true;
-    if (rel == ".nostalty" || rel.rfind(".nostalty/", 0) == 0 ||
-        rel.rfind(".nostalty\\", 0) == 0)
-        return true;
-    if (rel == "editor_layout.ini")
-        return true;
-    return false;
-}
 
 void CopyProjectTree(const fs::path& sourceRoot, const fs::path& destRoot, std::string& outError) {
     std::error_code ec;
@@ -252,32 +238,7 @@ bool WriteText(const fs::path& path, const std::string& text, std::string& outEr
     }
 }
 
-std::string SanitizeProductName(std::string name) {
-    if (name.empty())
-        name = "Game";
-    for (char& c : name) {
-        if (c == '/' || c == '\\' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' ||
-            c == '>' || c == '|')
-            c = '_';
-    }
-    return name;
-}
 
-fs::path ResolveTemplatesRoot(const std::string& engineRoot) {
-    const fs::path engine = PathUtf8::FromString(engineRoot);
-    const fs::path candidates[] = {
-        engine / "templates" / "ps1",
-        engine.parent_path() / "templates" / "ps1",
-        engine.parent_path().parent_path() / "templates" / "ps1",
-        fs::current_path() / "templates" / "ps1",
-    };
-    for (const fs::path& c : candidates) {
-        std::error_code ec;
-        if (fs::is_directory(c / "starter", ec))
-            return c;
-    }
-    return {};
-}
 
 bool ExportBuildScenes(const fs::path& projectRoot, const BuildManifest& manifest,
                        const fs::path& templates, const fs::path& ps1Src,

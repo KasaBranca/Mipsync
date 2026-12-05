@@ -27,6 +27,11 @@ struct Ps1BuildResult {
 
 std::string DefaultOutputParent(const std::string& projectPath);
 
+/// The previous build's output when nothing it was built from has changed
+/// since: the project files (outside Builds/), the engine's PS1 templates and
+/// the engine itself. False when there is no build or it is out of date.
+bool FindUpToDateBuild(const Ps1BuildRequest& request, Ps1BuildResult& outResult);
+
 /// Stage mipsync export + PSn00bSDK starter; run SDK build when PSN00BSDK is configured.
 Ps1BuildResult Build(const Ps1BuildRequest& request);
 

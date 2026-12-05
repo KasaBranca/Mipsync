@@ -141,6 +141,14 @@ public:
     /// View in Play (Esc releases). Call each frame it is drawn.
     void SetExternalGameViewState(bool focused, bool requestCursorLock);
     bool IsExternalGameViewCursorLocked() const { return m_ExternalCursorLocked; }
+    bool IsEmulatorPlayMaximized() const { return m_Preferences.Enabled("emulatorPlayMode"); }
+    void SetEmulatorPlayMaximized(bool maximized) {
+        m_Preferences.Set("emulatorPlayMode", maximized ? 1.0 : 0.0);
+        SaveEditorSettings();
+    }
+    /// The editor workspace below the toolbar, which maximized views cover.
+    ImVec2 GetEditorContentMin() const { return m_EditorContentMin; }
+    ImVec2 GetEditorContentSize() const { return m_EditorContentSize; }
 
     const std::string& GetAnimatorControllerWindowPath() const { return m_AnimatorControllerWindowPath; }
     /// FBX model path from a scene Animator using this controller (for clip picker).
@@ -433,6 +441,11 @@ private:
     bool m_GameViewFocused = false;
     bool m_PlayCursorLocked = false;
     bool m_ExternalViewFocused = false;
+    bool m_OpenPlayTargetMenu = false;
+    bool IsEmulatorPlayActive();
+    void StartEmulatorPlay();
+    void StopAnyPlay();
+    void TogglePauseAnyPlay();
     bool m_ExternalCursorLocked = false;
     std::string m_PlaySetupError;
     bool m_CursorOwnsUI = false;

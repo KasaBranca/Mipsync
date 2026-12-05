@@ -7,6 +7,7 @@
 #include "../ps1/Ps1EditorPrefs.h"
 #include "EditorBuildSettings.h"
 #include "EditorTheme.h"
+#include "EditorToolbar.h"
 #include "EmulatorBridge.h"
 #include "../core/Input.h"
 #include "../core/Log.h"
@@ -92,55 +93,54 @@ void EnsureEmulatorDocked() {
     ImGui::DockBuilderFinish(ImGui::GetID("MyDockSpace"));
 }
 
-void DrawEmulatorPanel(EditorApp& editor) {
-    EditorBuildSettings& buildSettings = editor.GetBuildSettings();
+bool s_WasMaximized = false;
+
+bool EmulatorActive(EditorApp& editor) {
+    return EmulatorBridge::Get().IsRunning() || editor.GetBuildSettings().IsBuildAndRunInProgress();
+}
+
+// Play Maximized covers the editor workspace while the game runs, as the
+// Game View does in Play; pausing shows the editor again.
+bool MaximizedNow(EditorApp& editor) {
+    const EmulatorBridge& bridge = EmulatorBridge::Get();
+    return editor.IsEmulatorPlayMaximized() && bridge.IsRunning() && !bridge.Paused();
+}
+
+// The toolbar and the screen, in the docked panel or the maximized view.
+void DrawEmulatorView(EditorApp& editor) {
     EmulatorBridge& bridge = EmulatorBridge::Get();
-    bridge.Poll();
-    if (bridge.ConsumeStarted()) {
-        if (ImGuiWindow* emuWin = ImGui::FindWindowByName("Emulator"))
-            ImGui::FocusWindow(emuWin);
-    }
-
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
-    // No keyboard navigation: the arrow keys and Enter drive the game, and
-    // should neither move ImGui's focus outline nor press the toolbar.
-    const bool open = ImGui::Begin("Emulator", nullptr, ImGuiWindowFlags_NoNavInputs | ImGuiWindowFlags_NoNavFocus);
-    ImGui::PopStyleVar();
-    if (!open) {
-        bridge.SetInput(EmulatorPadInput{});
-        editor.SetExternalGameViewState(false, false);
-        ImGui::End();
-        return;
-    }
-
-    // Toolbar.
-    ImGui::Dummy(ImVec2(0.0f, 4.0f));
-    ImGui::Indent(8.0f);
     const bool running = bridge.IsRunning();
-    std::string message;
-    ImGui::BeginDisabled(buildSettings.IsBuildInProgress());
-    if (EditorTheme::AeroButton(running ? "Rebuild & Run" : "Build & Run", ImVec2(0.0f, EditorTheme::ButtonHeight),
-                                AeroButtonKind::Primary))
-        buildSettings.RunBuildAndRun(message);
-    ImGui::EndDisabled();
-    ImGui::BeginDisabled(!running);
-    ImGui::SameLine();
-    if (EditorTheme::AeroButton(bridge.Paused() ? "Resume" : "Pause", ImVec2(0.0f, EditorTheme::ButtonHeight),
-                                AeroButtonKind::Secondary))
-        bridge.SendCommand(bridge.Paused() ? EmulatorShm::Resume : EmulatorShm::Pause);
-    ImGui::SameLine();
-    if (EditorTheme::AeroButton("Reset", ImVec2(0.0f, EditorTheme::ButtonHeight), AeroButtonKind::Secondary))
-        bridge.SendCommand(EmulatorShm::SoftReset);
-    ImGui::SameLine();
-    if (EditorTheme::AeroButton("Stop", ImVec2(0.0f, EditorTheme::ButtonHeight), AeroButtonKind::Danger))
-        bridge.Stop();
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    const bool stalled = running && bridge.SecondsSinceHeartbeat() > 3.0;
-    ImGui::TextColored(stalled ? EditorTheme::Warning : EditorTheme::TextMuted, "%s",
-                       stalled ? "Not responding" : (running ? bridge.Status().c_str() : "Not running"));
-    ImGui::Unindent(8.0f);
-    ImGui::Dummy(ImVec2(0.0f, 2.0f));
+    const bool building = editor.GetBuildSettings().IsBuildAndRunInProgress();
+
+    {
+        EditorToolbar toolbar;
+        const bool maximized = editor.IsEmulatorPlayMaximized();
+        const float modeWidth = ImGui::CalcTextSize("Play Maximized").x + 16.0f + ImGui::GetFrameHeight();
+        if (toolbar.BeginCombo("##EmulatorPlayMode", maximized ? "Play Maximized" : "Play Focused", modeWidth)) {
+            if (EditorDropdown::Selectable("Play Focused", !maximized) && maximized)
+                editor.SetEmulatorPlayMaximized(false);
+            if (EditorDropdown::Selectable("Play Maximized", maximized) && !maximized)
+                editor.SetEmulatorPlayMaximized(true);
+            EditorDropdown::EndCombo();
+        }
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Play Focused: use the docked Emulator panel\n"
+                              "Play Maximized: fill the editor workspace while the emulator runs");
+        ImGui::BeginDisabled(!running);
+        if (toolbar.Button("Reset"))
+            bridge.SendCommand(EmulatorShm::SoftReset);
+        ImGui::EndDisabled();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip("Restart the game, as the console's reset button");
+        const bool stalled = running && bridge.SecondsSinceHeartbeat() > 3.0;
+        const char* status = stalled ? "Not responding"
+                           : running ? bridge.Status().c_str()
+                           : building ? "Building..." : "Not running";
+        const ImVec2 size = ImGui::CalcTextSize(status);
+        const ImVec2 min = ImGui::GetItemRectMin(), max = ImGui::GetItemRectMax();
+        ImGui::GetWindowDrawList()->AddText(ImVec2(max.x + 10.0f, (min.y + max.y - size.y) * 0.5f),
+            ImGui::GetColorU32(stalled ? EditorTheme::Warning : EditorTheme::TextMuted), status);
+    }
 
     // Screen: the PS1 display stretched to 4:3 like a TV, letterboxed.
     const ImVec2 areaMin = ImGui::GetCursorScreenPos();
@@ -159,13 +159,15 @@ void DrawEmulatorPanel(EditorApp& editor) {
         draw->AddImage(static_cast<ImTextureID>(static_cast<intptr_t>(texture->GetID())), p0,
                        ImVec2(p0.x + w, p0.y + h));
     } else {
-        const char* hint = running ? "Booting..." : "Build & Run shows the PS1 build here.";
+        const char* hint = running ? "Booting..."
+                         : building ? "Building the PS1 game..."
+                         : "Press Play in the toolbar and choose Emulator.";
         const ImVec2 size = ImGui::CalcTextSize(hint);
         draw->AddText(ImVec2(areaMin.x + (area.x - size.x) * 0.5f, areaMin.y + (area.y - size.y) * 0.5f),
                       ImGui::GetColorU32(EditorTheme::TextMuted), hint);
     }
 
-    // Input goes to the game only while the panel has focus, with the same
+    // Input goes to the game only while the view has focus, with the same
     // bindings as Play in the Game View; clicking the screen captures the
     // mouse for mouse look, Esc releases it.
     const bool screenHovered = ImGui::IsItemHovered();
@@ -180,8 +182,73 @@ void DrawEmulatorPanel(EditorApp& editor) {
         pad2.pressed = GamepadPad(GLFW_JOYSTICK_2);
     }
     bridge.SetInput(pad1, pad2);
+}
+
+void DrawEmulatorPanel(EditorApp& editor) {
+    EmulatorBridge& bridge = EmulatorBridge::Get();
+    bridge.Poll();
+    const bool maximized = MaximizedNow(editor);
+    // A new session focuses the panel; leaving the maximized view returns to it.
+    if ((bridge.ConsumeStarted() && !maximized) || (s_WasMaximized && !maximized)) {
+        if (ImGuiWindow* emuWin = ImGui::FindWindowByName("Emulator"))
+            ImGui::FocusWindow(emuWin);
+    }
+
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+    // No keyboard navigation: the arrow keys and Enter drive the game, and
+    // should neither move ImGui's focus outline nor press the toolbar.
+    const bool open = ImGui::Begin("Emulator", nullptr, ImGuiWindowFlags_NoNavInputs | ImGuiWindowFlags_NoNavFocus);
+    ImGui::PopStyleVar();
+    if (!open || maximized) {
+        if (open) {
+            const char* hint = "Playing maximized";
+            const ImVec2 avail = ImGui::GetContentRegionAvail(), pos = ImGui::GetCursorScreenPos();
+            const ImVec2 size = ImGui::CalcTextSize(hint);
+            ImGui::GetWindowDrawList()->AddText(ImVec2(pos.x + (avail.x - size.x) * 0.5f, pos.y + (avail.y - size.y) * 0.5f),
+                                                ImGui::GetColorU32(EditorTheme::TextMuted), hint);
+        } else {
+            bridge.SetInput(EmulatorPadInput{});
+            editor.SetExternalGameViewState(false, false);
+        }
+        ImGui::End();
+        EnsureEmulatorDocked();
+        return;
+    }
+    DrawEmulatorView(editor);
     ImGui::End();
     EnsureEmulatorDocked();
+}
+
+void DrawEmulatorOverlay(EditorApp& editor) {
+    const bool maximized = MaximizedNow(editor);
+    const bool entering = maximized && !s_WasMaximized;
+    s_WasMaximized = maximized;
+    if (!maximized)
+        return;
+    ImGui::SetNextWindowPos(editor.GetEditorContentMin());
+    ImGui::SetNextWindowSize(editor.GetEditorContentSize());
+    ImGui::SetNextWindowViewport(ImGui::GetMainViewport()->ID);
+    if (entering)
+        ImGui::SetNextWindowFocus();
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+    const bool visible = ImGui::Begin("Emulator###MaximizedEmulator", nullptr,
+        ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove |
+        ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollbar |
+        ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoNavInputs | ImGuiWindowFlags_NoNavFocus);
+    ImGui::PopStyleVar(3);
+    ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
+    if (visible)
+        DrawEmulatorView(editor);
+    ImGui::End();
+}
+
+void StopEmulator(EditorApp& editor) {
+    EditorBuildSettings& buildSettings = editor.GetBuildSettings();
+    if (buildSettings.IsBuildAndRunInProgress())
+        buildSettings.CommandCancelBuild();
+    EmulatorBridge::Get().Stop();
 }
 
 bool LaunchPs1InPanel(const Ps1::LaunchRequest& request, Ps1::LaunchResult& result) {
@@ -195,6 +262,13 @@ const bool s_Registered = [] {
     EditorExtensionHooks& hooks = GetEditorExtensionHooks();
     hooks.drawPanels = DrawEmulatorPanel;
     hooks.launchPs1 = LaunchPs1InPanel;
+    hooks.drawOverlays = DrawEmulatorOverlay;
+    hooks.emulatorActive = EmulatorActive;
+    hooks.emulatorPaused = [] { return EmulatorBridge::Get().Paused(); };
+    hooks.emulatorSetPaused = [](bool paused) {
+        EmulatorBridge::Get().SendCommand(paused ? EmulatorShm::Pause : EmulatorShm::Resume);
+    };
+    hooks.emulatorStop = StopEmulator;
     return true;
 }();
 

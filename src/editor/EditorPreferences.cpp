@@ -50,6 +50,7 @@ const std::vector<PreferenceDefinition>& EditorPreferenceDefinitions() {
         {"gameViewGizmos", "Game View", "Show gizmos", K::Toggle, 0, 0, 1},
         {"gameViewStatistics", "Game View", "Show statistics", K::Toggle, 0, 0, 1},
         {"gameViewPlayMode", "Game View", "Play behavior", K::Choice, 0, 0, 1, "Play Focused\0Play Maximized\0"},
+        {"emulatorPlayMode", "Emulator", "Play behavior", K::Choice, 0, 0, 1, "Play Focused\0Play Maximized\0"},
         {"gameViewWidth", "Game View", "Render width", K::Integer, 1024, 160, 3840},
         {"gameViewHeight", "Game View", "Render height", K::Integer, 768, 120, 2160},
         {"projectThumbnailSize", "Project", "Thumbnail size", K::Number, 72, 48, 160},

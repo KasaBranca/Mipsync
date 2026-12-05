@@ -228,12 +228,20 @@ bool SaveToDir(const ProjectInfo& info, std::string& outError) {
             ps["scenesInBuild"].push_back(scene);
         j["playerSettings"] = ps;
 
+        // Unchanged settings keep the file (and its time) as is, so an
+        // up-to-date PS1 build is not taken for stale.
+        const std::string text = j.dump(2);
+        {
+            std::ifstream existing(filePath, std::ios::binary);
+            if (existing && std::string(std::istreambuf_iterator<char>(existing), {}) == text)
+                return true;
+        }
         std::ofstream out(filePath);
         if (!out.is_open()) {
             outError = "failed to open: " + PathUtf8::ToString(filePath);
             return false;
         }
-        out << j.dump(2);
+        out << text;
         return true;
     } catch (const std::exception& ex) {
         outError = ex.what();

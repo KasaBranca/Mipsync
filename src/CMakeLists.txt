@@ -122,6 +122,7 @@ set(MIPSYNC_ENGINE_SOURCES
     physics/PhysicsWorld.cpp
     project/Project.cpp
     ps1/Ps1Build.cpp
+    ps1/Ps1BuildStatus.cpp
     ps1/BootLogo.cpp
     ps1/Ps1EditorPrefs.cpp
     ps1/Ps1EmulatorArgs.cpp
@@ -515,6 +516,12 @@ if(WIN32)
     target_link_libraries(MipsyncComponentPickerTests PRIVATE user32 gdi32)
 endif()
 add_test(NAME MipsyncComponentPicker COMMAND MipsyncComponentPickerTests)
+add_executable(MipsyncPs1BuildStatusTests
+    ${CMAKE_SOURCE_DIR}/tests/Ps1BuildStatusTests.cpp ps1/Ps1BuildStatus.cpp)
+target_compile_features(MipsyncPs1BuildStatusTests PRIVATE cxx_std_20)
+target_include_directories(MipsyncPs1BuildStatusTests PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(MipsyncPs1BuildStatusTests PRIVATE nlohmann_json::nlohmann_json glm::glm)
+add_test(NAME MipsyncPs1BuildStatus COMMAND MipsyncPs1BuildStatusTests)
 add_executable(MipsyncPs1EmulatorArgsTests
     ${CMAKE_SOURCE_DIR}/tests/Ps1EmulatorArgsTests.cpp ps1/Ps1EmulatorArgs.cpp)
 target_compile_features(MipsyncPs1EmulatorArgsTests PRIVATE cxx_std_20)

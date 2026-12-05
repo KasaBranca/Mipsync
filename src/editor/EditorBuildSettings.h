@@ -4,6 +4,7 @@
 #include "../project/Project.h"
 #include "../ps1/Ps1Build.h"
 #include "../ps1/Ps1EditorPrefs.h"
+#include "../ps1/Ps1Runner.h"
 #include <string>
 
 namespace MipsyncEngine {
@@ -28,6 +29,10 @@ public:
     bool RunPcNativeBuild(std::string& outMessage, bool revealOutput = true, bool showDialog = true);
     bool RunBuild(std::string& outMessage, bool revealOutput = true, bool showDialog = true);
     bool RunBuildAndRun(std::string& outMessage);
+    /// Runs the PS1 build in the emulator, building first only when the
+    /// previous build is missing or out of date.
+    bool RunInEmulator(std::string& outMessage);
+    bool IsBuildAndRunInProgress() const { return m_BuildInProgress && m_BuildKind == BuildJobKind::Ps1AndRun; }
     bool RunBuildDiscFolder(std::string& outMessage, bool revealOutput = true, bool showDialog = true);
     bool IsBuildInProgress() const { return m_BuildInProgress; }
     bool HasBuildFinished() const { return m_BuildFinished; }
@@ -63,6 +68,7 @@ private:
     void CancelBuildProcess();
     void DrawBuildProgressDialog();
     void OpenSuccessfulBuildOutput();
+    Ps1::LaunchResult LaunchPs1Build();
 
     Engine* m_Engine = nullptr;
     ProjectInfo m_Project;
