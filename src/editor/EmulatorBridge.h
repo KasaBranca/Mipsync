@@ -18,7 +18,7 @@ class Texture;
 
 struct EmulatorShm {
     static constexpr uint32_t Magic = 0x4e595350; // "PSYN"
-    static constexpr uint32_t Version = 2;
+    static constexpr uint32_t Version = 3;
     static constexpr uint32_t VramOffset = 4096;
     static constexpr uint32_t VramBytes = 1024 * 512 * 2;
     static constexpr uint32_t TotalBytes = VramOffset + VramBytes;
@@ -37,6 +37,16 @@ struct EmulatorShm {
     // left Y, right X, right Y (0..255, 128 = centre, right/down higher).
     volatile uint8_t padAnalog[2];
     volatile uint8_t padSticks[2][4];
+    uint8_t reserved1[2];
+    // Version 3, emulator -> host statistics: emulated vertical blanks, display
+    // flips (frames the game finished) and the GPU primitives received between
+    // the two latest flips (quads count as two triangles).
+    volatile uint32_t vsyncs;
+    volatile uint32_t gameFrames;
+    volatile uint32_t lastTriangles;
+    volatile uint32_t lastSprites;
+    volatile uint32_t lastLines;
+    volatile uint8_t isPal, reserved2[3];
     enum Command : uint32_t { None = 0, SoftReset = 1, HardReset = 2, Pause = 3, Resume = 4, Quit = 5 };
 };
 
@@ -46,6 +56,17 @@ constexpr uint16_t Select = 1u << 0, L3 = 1u << 1, R3 = 1u << 2, Start = 1u << 3
                    Left = 1u << 7, L2 = 1u << 8, R2 = 1u << 9, L1 = 1u << 10, R1 = 1u << 11,
                    Triangle = 1u << 12, Circle = 1u << 13, Cross = 1u << 14, Square = 1u << 15;
 }
+
+/// What the Emulator's Statistics box shows.
+struct EmulatorStatistics {
+    double gameFrameRate = 0.0;   // display flips per second; 0 until one is seen
+    double refreshRate = 0.0;     // emulated vertical blanks per second
+    bool pal = false;
+    int width = 0, height = 0;
+    bool is24Bit = false;
+    uint32_t triangles = 0, sprites = 0, lines = 0; // GPU primitives in the last game frame
+    bool flips = false;           // the game double-buffers (frame rate is known)
+};
 
 /// One port's input for the emulator.
 struct EmulatorPadInput {
@@ -75,6 +96,7 @@ public:
     /// Seconds since the emulator last updated, for crash detection.
     double SecondsSinceHeartbeat() const;
     const std::string& Status() const { return m_Status; }
+    const EmulatorStatistics& Statistics() const { return m_Statistics; }
 
     using PadInput = EmulatorPadInput;
     void SetInput(const PadInput& pad1, const PadInput& pad2);
@@ -84,6 +106,7 @@ public:
 private:
     EmulatorBridge() = default;
     void ReleaseShm();
+    void UpdateStatistics();
 
     EmulatorShm* m_Shm = nullptr;
     std::string m_ShmName;
@@ -97,6 +120,9 @@ private:
     std::unique_ptr<Texture> m_Texture;
     int m_Width = 0, m_Height = 0;
     std::vector<uint8_t> m_Rgba;
+    EmulatorStatistics m_Statistics;
+    double m_RateTime = 0.0;
+    uint32_t m_RateVsyncs = 0, m_RateGameFrames = 0;
 };
 
 } // namespace MipsyncEngine

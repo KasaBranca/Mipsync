@@ -298,7 +298,7 @@ if(request.command=="runtime.input") {
 }
 if(request.command=="editor.capture") {
     const auto path=projectPath(request.arguments.at("file").get<std::string>(),".png");
-    editor.RequestWindowCapture(PathUtf8::ToString(path),request.arguments.value("focus",std::string{}),request.arguments.value("playMenu",false));
+    editor.RequestWindowCapture(PathUtf8::ToString(path),request.arguments.value("focus",std::string{}),request.arguments.value("playMenu",false),request.arguments.value("playEmulator",false));
     return CommandResult::Ok({{"file",PathUtf8::ToString(path)},{"pending",true}});
 }
 if(request.command=="runtime.capture") {

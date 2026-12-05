@@ -98,11 +98,14 @@ public:
     bool CaptureGameView(const std::string& file, std::string& error);
     /// Saves the whole editor window, as drawn at the end of the next frame.
     /// focus: a window to bring forward first; playMenu: show the Play target choice.
-    void RequestWindowCapture(const std::string& file, const std::string& focus = {}, bool playMenu = false) {
+    /// playEmulator: start Play in the Emulator (build and run) first.
+    void RequestWindowCapture(const std::string& file, const std::string& focus = {}, bool playMenu = false,
+                              bool playEmulator = false) {
         m_PendingWindowCapture = file;
         m_CaptureFocusWindow = focus;
         m_CaptureFrames = 3;
         if (playMenu) m_OpenPlayTargetMenu = true;
+        if (playEmulator) m_StartEmulatorPlayRequested = true;
     }
     bool CaptureSceneView(const std::string& file, const Camera& camera, int width, int height, bool sceneView, std::string& error);
     /// Render only the UI of `uiScene` (e.g. a ui.preview copy) over a solid background.
@@ -154,6 +157,13 @@ public:
     void SetPlayMode(GameViewPlayMode mode) {
         if (m_GameViewSettings.playMode == mode) return;
         m_GameViewSettings.playMode = mode;
+        SaveEditorSettings();
+    }
+    /// The Statistics toggle, shared by the Game View and the Emulator.
+    bool GetShowStatistics() const { return m_GameViewSettings.showStatistics; }
+    void SetShowStatistics(bool show) {
+        if (m_GameViewSettings.showStatistics == show) return;
+        m_GameViewSettings.showStatistics = show;
         SaveEditorSettings();
     }
     /// The editor workspace below the toolbar, which maximized views cover.
@@ -455,6 +465,7 @@ private:
     int m_CaptureFrames = 0;
     void WriteWindowCapture();
     bool m_OpenPlayTargetMenu = false;
+    bool m_StartEmulatorPlayRequested = false;
     int m_LastPlayTarget = 0; // 0 = Game View, 1 = Emulator
     void DrawPlayTargetDialog();
     bool IsEmulatorPlayActive();

@@ -78,6 +78,8 @@ Ps1::LaunchResult EmulatorBridge::Start(Ps1::LaunchRequest request) {
     }
     m_ProcessId = result.processId;
     m_LastFrame = 0;
+    m_Statistics = {};
+    m_RateTime = 0.0;
     m_LastHeartbeat = 0;
     m_LastHeartbeatTime = glfwGetTime();
     m_Started = true;
@@ -166,6 +168,34 @@ void EmulatorBridge::SendCommand(EmulatorShm::Command command) {
     m_Shm->commandSeq = m_Shm->commandSeq + 1;
 }
 
+void EmulatorBridge::UpdateStatistics() {
+    // Rates over half-second windows of wall-clock time, so they show what
+    // the game reaches in real time (an emulator running slow shows too).
+    const double now = glfwGetTime();
+    const uint32_t vsyncs = m_Shm->vsyncs, gameFrames = m_Shm->gameFrames;
+    if (m_RateTime == 0.0) {
+        m_RateTime = now;
+        m_RateVsyncs = vsyncs;
+        m_RateGameFrames = gameFrames;
+    } else if (now - m_RateTime >= 0.5) {
+        const double elapsed = now - m_RateTime;
+        const bool paused = m_Shm->paused != 0;
+        m_Statistics.refreshRate = paused ? 0.0 : (vsyncs - m_RateVsyncs) / elapsed;
+        m_Statistics.gameFrameRate = paused ? 0.0 : (gameFrames - m_RateGameFrames) / elapsed;
+        if (gameFrames - m_RateGameFrames > 1) m_Statistics.flips = true;
+        m_RateTime = now;
+        m_RateVsyncs = vsyncs;
+        m_RateGameFrames = gameFrames;
+    }
+    m_Statistics.pal = m_Shm->isPal != 0;
+    m_Statistics.width = m_Shm->displayW;
+    m_Statistics.height = m_Shm->displayH;
+    m_Statistics.is24Bit = m_Shm->is24Bit != 0;
+    m_Statistics.triangles = m_Shm->lastTriangles;
+    m_Statistics.sprites = m_Shm->lastSprites;
+    m_Statistics.lines = m_Shm->lastLines;
+}
+
 void EmulatorBridge::Poll() {
     if (!m_Shm)
         return;
@@ -173,6 +203,7 @@ void EmulatorBridge::Poll() {
         m_LastHeartbeat = m_Shm->heartbeat;
         m_LastHeartbeatTime = glfwGetTime();
     }
+    UpdateStatistics();
     const uint32_t frame = m_Shm->frame;
     if (frame == m_LastFrame || (frame & 1u))
         return;

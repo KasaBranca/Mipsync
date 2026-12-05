@@ -17,6 +17,7 @@
 #include <imgui_internal.h>
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 
 namespace MipsyncEngine {
 
@@ -107,6 +108,31 @@ bool MaximizedNow(EditorApp& editor) {
     return editor.GetPlayMode() == GameViewPlayMode::Maximized && bridge.IsRunning() && !bridge.Paused();
 }
 
+// What the PS1 game itself achieves, measured in the emulator: frames the
+// game finishes per second (display flips), the emulated video refresh, the
+// display mode and the GPU primitives of the last finished frame.
+void DrawEmulatorStatistics(const ImVec2& areaMin, const ImVec2& area, const EmulatorStatistics& s) {
+    char value[80];
+    std::vector<StatisticsRow> rows;
+    if (s.flips) {
+        std::snprintf(value, sizeof(value), "%.1f FPS", s.gameFrameRate);
+        rows.push_back({"Game frame rate", value});
+        std::snprintf(value, sizeof(value), "%.2f ms", s.gameFrameRate > 0.0 ? 1000.0 / s.gameFrameRate : 0.0);
+        rows.push_back({"Game frame time", value});
+    } else {
+        rows.push_back({"Game frame rate", "-"});
+        rows.push_back({"Game frame time", "-"});
+    }
+    std::snprintf(value, sizeof(value), "%.1f Hz %s", s.refreshRate, s.pal ? "PAL" : "NTSC");
+    rows.push_back({"Video refresh", value});
+    std::snprintf(value, sizeof(value), "%d x %d, %s", s.width, s.height, s.is24Bit ? "24-bit" : "15-bit");
+    rows.push_back({"Display", value});
+    std::snprintf(value, sizeof(value), "%u", s.triangles); rows.push_back({"Triangles / frame", value});
+    std::snprintf(value, sizeof(value), "%u", s.sprites); rows.push_back({"Sprites / frame", value});
+    std::snprintf(value, sizeof(value), "%u", s.lines); rows.push_back({"Lines / frame", value});
+    DrawStatisticsOverlay(areaMin, area, rows);
+}
+
 // The toolbar and the screen, in the docked panel or the maximized view.
 void DrawEmulatorView(EditorApp& editor) {
     EmulatorBridge& bridge = EmulatorBridge::Get();
@@ -122,15 +148,20 @@ void DrawEmulatorView(EditorApp& editor) {
                            : building ? "Building..." : "Not running";
         const float resetWidth = EditorToolbar::IconButtonWidth("Reset");
         const float statusWidth = ImGui::CalcTextSize(status).x + 16.0f;
-        // The Game View's dropdown and setting.
-        const bool compact = PlayModeComboWidth(false) + statusWidth + resetWidth > toolbar.Width();
+        float statsWidth = EditorToolbar::IconButtonWidth("Statistics");
+        // The Game View's dropdown and toggles, sharing its settings.
+        const bool compact = PlayModeComboWidth(false) + statusWidth + statsWidth + resetWidth > toolbar.Width();
+        if (compact) statsWidth = EditorToolbar::IconButtonWidth("Stats");
         GameViewPlayMode mode = editor.GetPlayMode();
         if (DrawPlayModeCombo(toolbar, mode, PlayModeComboWidth(compact), compact))
             editor.SetPlayMode(mode);
-        toolbar.SetX(toolbar.RightAlignedX(statusWidth + resetWidth, 2));
+        toolbar.SetX(std::max(toolbar.CursorX(), toolbar.RightAlignedX(statusWidth + statsWidth + resetWidth, 3)));
         ImGui::BeginDisabled(true);
         toolbar.Button(status, statusWidth);
         ImGui::EndDisabled();
+        bool showStatistics = editor.GetShowStatistics();
+        if (DrawStatisticsToggle(toolbar, showStatistics, statsWidth, compact))
+            editor.SetShowStatistics(showStatistics);
         ImGui::BeginDisabled(!running);
         if (toolbar.IconButton("Reset", ToolbarIcon::Reset, resetWidth))
             bridge.SendCommand(EmulatorShm::SoftReset);
@@ -163,6 +194,9 @@ void DrawEmulatorView(EditorApp& editor) {
         draw->AddText(ImVec2(areaMin.x + (area.x - size.x) * 0.5f, areaMin.y + (area.y - size.y) * 0.5f),
                       ImGui::GetColorU32(EditorTheme::TextMuted), hint);
     }
+
+    if (running && editor.GetShowStatistics())
+        DrawEmulatorStatistics(areaMin, area, bridge.Statistics());
 
     // Input goes to the game only while the view has focus, with the same
     // bindings as Play in the Game View; clicking the screen captures the

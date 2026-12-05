@@ -111,9 +111,12 @@ void Window::Init(const WindowProps& props) {
     }
 
 #ifdef __APPLE__
-    if (props.maximized) {
+    // No monitor while every display sleeps (or the Mac runs headless):
+    // GLFW has none to report, so keep the default window size.
+    GLFWmonitor* primaryMonitor = glfwGetPrimaryMonitor();
+    if (props.maximized && primaryMonitor) {
         int x = 0, y = 0, w = 0, h = 0, left = 0, top = 0, right = 0, bottom = 0;
-        glfwGetMonitorWorkarea(glfwGetPrimaryMonitor(), &x, &y, &w, &h);
+        glfwGetMonitorWorkarea(primaryMonitor, &x, &y, &w, &h);
         glfwGetWindowFrameSize(m_Window, &left, &top, &right, &bottom);
         glfwSetWindowPos(m_Window, x + left, y + top);
         glfwSetWindowSize(m_Window, w - left - right, h - top - bottom);

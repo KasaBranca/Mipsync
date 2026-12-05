@@ -3595,6 +3595,9 @@ void EditorApp::HandlePlayModeShortcuts() {
 // (the PS1 build). Enter repeats the last choice, Esc cancels.
 void EditorApp::DrawPlayTargetDialog() {
     constexpr const char* popup = "Play###PlayTarget";
+    if (std::exchange(m_StartEmulatorPlayRequested, false) && !m_IsPlaying && !IsPreparingPlay() &&
+        !IsEmulatorPlayActive())
+        StartEmulatorPlay();
     if (std::exchange(m_OpenPlayTargetMenu, false) && !m_IsPlaying && !IsPreparingPlay() &&
         !IsEmulatorPlayActive()) {
         if (GetEditorExtensionHooks().emulatorActive)
