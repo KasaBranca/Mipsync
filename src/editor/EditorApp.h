@@ -149,9 +149,11 @@ public:
     /// View in Play (Esc releases). Call each frame it is drawn.
     void SetExternalGameViewState(bool focused, bool requestCursorLock);
     bool IsExternalGameViewCursorLocked() const { return m_ExternalCursorLocked; }
-    bool IsEmulatorPlayMaximized() const { return m_Preferences.Enabled("emulatorPlayMode"); }
-    void SetEmulatorPlayMaximized(bool maximized) {
-        m_Preferences.Set("emulatorPlayMode", maximized ? 1.0 : 0.0);
+    /// Play Focused / Play Maximized, shared by the Game View and the Emulator.
+    GameViewPlayMode GetPlayMode() const { return m_GameViewSettings.playMode; }
+    void SetPlayMode(GameViewPlayMode mode) {
+        if (m_GameViewSettings.playMode == mode) return;
+        m_GameViewSettings.playMode = mode;
         SaveEditorSettings();
     }
     /// The editor workspace below the toolbar, which maximized views cover.

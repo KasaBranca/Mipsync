@@ -8,6 +8,7 @@
 #include "EditorBuildSettings.h"
 #include "EditorTheme.h"
 #include "EditorToolbar.h"
+#include "EditorGameView.h"
 #include "EmulatorBridge.h"
 #include "../core/Input.h"
 #include "../core/Log.h"
@@ -103,7 +104,7 @@ bool EmulatorActive(EditorApp& editor) {
 // Game View does in Play; pausing shows the editor again.
 bool MaximizedNow(EditorApp& editor) {
     const EmulatorBridge& bridge = EmulatorBridge::Get();
-    return editor.IsEmulatorPlayMaximized() && bridge.IsRunning() && !bridge.Paused();
+    return editor.GetPlayMode() == GameViewPlayMode::Maximized && bridge.IsRunning() && !bridge.Paused();
 }
 
 // The toolbar and the screen, in the docked panel or the maximized view.
@@ -114,18 +115,6 @@ void DrawEmulatorView(EditorApp& editor) {
 
     {
         EditorToolbar toolbar;
-        const bool maximized = editor.IsEmulatorPlayMaximized();
-        const float modeWidth = ImGui::CalcTextSize("Play Maximized").x + 16.0f + ImGui::GetFrameHeight();
-        if (toolbar.BeginCombo("##EmulatorPlayMode", maximized ? "Play Maximized" : "Play Focused", modeWidth)) {
-            if (EditorDropdown::Selectable("Play Focused", !maximized) && maximized)
-                editor.SetEmulatorPlayMaximized(false);
-            if (EditorDropdown::Selectable("Play Maximized", maximized) && !maximized)
-                editor.SetEmulatorPlayMaximized(true);
-            EditorDropdown::EndCombo();
-        }
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Play Focused: use the docked Emulator panel\n"
-                              "Play Maximized: fill the editor workspace while the emulator runs");
         // Right side, like the Game View's toggles: status, then Reset.
         const bool stalled = running && bridge.SecondsSinceHeartbeat() > 3.0;
         const char* status = stalled ? "Not responding"
@@ -133,6 +122,11 @@ void DrawEmulatorView(EditorApp& editor) {
                            : building ? "Building..." : "Not running";
         const float resetWidth = EditorToolbar::IconButtonWidth("Reset");
         const float statusWidth = ImGui::CalcTextSize(status).x + 16.0f;
+        // The Game View's dropdown and setting.
+        const bool compact = PlayModeComboWidth(false) + statusWidth + resetWidth > toolbar.Width();
+        GameViewPlayMode mode = editor.GetPlayMode();
+        if (DrawPlayModeCombo(toolbar, mode, PlayModeComboWidth(compact), compact))
+            editor.SetPlayMode(mode);
         toolbar.SetX(toolbar.RightAlignedX(statusWidth + resetWidth, 2));
         ImGui::BeginDisabled(true);
         toolbar.Button(status, statusWidth);
@@ -202,7 +196,7 @@ void DrawEmulatorPanel(EditorApp& editor) {
     // No keyboard navigation: the arrow keys and Enter drive the game, and
     // should neither move ImGui's focus outline nor press the toolbar.
     const bool open = ImGui::Begin("Emulator", nullptr, ImGuiWindowFlags_NoNavInputs | ImGuiWindowFlags_NoNavFocus);
-    ImGui::PopStyleVar();
+    struct PopPadding { ~PopPadding() { ImGui::PopStyleVar(); } } popPadding; // after End, like the Game View
     if (!open || maximized) {
         if (open) {
             const char* hint = "Playing maximized";
@@ -229,23 +223,13 @@ void DrawEmulatorOverlay(EditorApp& editor) {
     s_WasMaximized = maximized;
     if (!maximized)
         return;
-    ImGui::SetNextWindowPos(editor.GetEditorContentMin());
-    ImGui::SetNextWindowSize(editor.GetEditorContentSize());
-    ImGui::SetNextWindowViewport(ImGui::GetMainViewport()->ID);
-    if (entering)
-        ImGui::SetNextWindowFocus();
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+    // The Game View's maximized window, with its padding.
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(4.0f, 4.0f));
-    const bool visible = ImGui::Begin("Emulator###MaximizedEmulator", nullptr,
-        ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove |
-        ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollbar |
-        ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoNavInputs | ImGuiWindowFlags_NoNavFocus);
-    ImGui::PopStyleVar(3);
-    ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
-    if (visible)
+    if (BeginMaximizedGameView(editor.GetEditorContentMin(), editor.GetEditorContentSize(), entering,
+                               "Emulator###MaximizedEmulator"))
         DrawEmulatorView(editor);
     ImGui::End();
+    ImGui::PopStyleVar();
 }
 
 void StopEmulator(EditorApp& editor) {

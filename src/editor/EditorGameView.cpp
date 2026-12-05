@@ -7,34 +7,46 @@
 
 namespace MipsyncEngine {
 
-bool DrawGameViewControls(GameViewSettings& settings) {
-    EditorToolbar toolbar;
+float PlayModeComboWidth(bool compact) {
+    return ImGui::CalcTextSize(compact ? "Maximized" : "Play Maximized").x + 16.0f + ImGui::GetFrameHeight();
+}
+
+bool DrawPlayModeCombo(EditorToolbar& toolbar, GameViewPlayMode& mode, float width, bool compact) {
     bool changed = false;
-    const float gizmoWidth = EditorToolbar::IconButtonWidth("Gizmos");
-    float statsWidth = EditorToolbar::IconButtonWidth("Statistics");
-    float modeWidth = ImGui::CalcTextSize("Play Maximized").x + 16.0f + ImGui::GetFrameHeight();
-    const bool compact = modeWidth + statsWidth + gizmoWidth > toolbar.Width();
-    if (compact) {
-        statsWidth = EditorToolbar::IconButtonWidth("Stats");
-        modeWidth = ImGui::CalcTextSize("Maximized").x + 16.0f + ImGui::GetFrameHeight();
-    }
-    const bool wrap = 60.0f + statsWidth + gizmoWidth > toolbar.Width();
-    modeWidth = wrap ? toolbar.Width() : std::max(60.0f, std::min(modeWidth, toolbar.RightAlignedX(statsWidth + gizmoWidth, 3) - 4.0f));
-    const bool maximized = settings.playMode == GameViewPlayMode::Maximized;
+    const bool maximized = mode == GameViewPlayMode::Maximized;
     const char* preview = compact ? (maximized ? "Maximized" : "Focused")
                                   : (maximized ? "Play Maximized" : "Play Focused");
-    if (toolbar.BeginCombo("##GamePlayPresentation", preview, modeWidth)) {
-        for (GameViewPlayMode mode : {GameViewPlayMode::Focused, GameViewPlayMode::Maximized}) {
-            if (EditorDropdown::Selectable(mode == GameViewPlayMode::Focused ? "Play Focused" : "Play Maximized",
-                                   settings.playMode == mode)) {
-                changed |= settings.playMode != mode;
-                settings.playMode = mode;
+    if (toolbar.BeginCombo("##GamePlayPresentation", preview, width)) {
+        for (GameViewPlayMode option : {GameViewPlayMode::Focused, GameViewPlayMode::Maximized}) {
+            if (EditorDropdown::Selectable(option == GameViewPlayMode::Focused ? "Play Focused" : "Play Maximized",
+                                           mode == option)) {
+                changed |= mode != option;
+                mode = option;
             }
         }
         EditorDropdown::EndCombo();
     }
     if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Play Focused: use the docked Game View\nPlay Maximized: fill the editor workspace during Play Mode");
+        ImGui::SetTooltip("Play Focused: run in the docked view\n"
+                          "Play Maximized: fill the editor workspace while playing\n"
+                          "The Game View and the Emulator share this setting.");
+    return changed;
+}
+
+bool DrawGameViewControls(GameViewSettings& settings) {
+    EditorToolbar toolbar;
+    bool changed = false;
+    const float gizmoWidth = EditorToolbar::IconButtonWidth("Gizmos");
+    float statsWidth = EditorToolbar::IconButtonWidth("Statistics");
+    float modeWidth = PlayModeComboWidth(false);
+    const bool compact = modeWidth + statsWidth + gizmoWidth > toolbar.Width();
+    if (compact) {
+        statsWidth = EditorToolbar::IconButtonWidth("Stats");
+        modeWidth = PlayModeComboWidth(true);
+    }
+    const bool wrap = 60.0f + statsWidth + gizmoWidth > toolbar.Width();
+    modeWidth = wrap ? toolbar.Width() : std::max(60.0f, std::min(modeWidth, toolbar.RightAlignedX(statsWidth + gizmoWidth, 3) - 4.0f));
+    changed |= DrawPlayModeCombo(toolbar, settings.playMode, modeWidth, compact);
     std::optional<EditorToolbar> secondRow;
     EditorToolbar* toggles = &toolbar;
     if (wrap) {
@@ -60,14 +72,14 @@ bool DrawGameViewControls(GameViewSettings& settings) {
     return changed;
 }
 
-bool BeginMaximizedGameView(const ImVec2& position, const ImVec2& size, bool focus) {
+bool BeginMaximizedGameView(const ImVec2& position, const ImVec2& size, bool focus, const char* name) {
     ImGui::SetNextWindowPos(position);
     ImGui::SetNextWindowSize(size);
     ImGui::SetNextWindowViewport(ImGui::GetMainViewport()->ID);
     if (focus) ImGui::SetNextWindowFocus();
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
-    const bool visible = ImGui::Begin("Game View###MaximizedGameView", nullptr,
+    const bool visible = ImGui::Begin(name, nullptr,
         ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoSavedSettings |
         ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse |
         ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoNavInputs);
