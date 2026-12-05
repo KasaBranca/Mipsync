@@ -19,7 +19,7 @@ class Entity;
 void DrawEntityIcon(Entity& entity, ImDrawList* drawList, ImVec2 center, float size,
                     bool muted = false, bool selected = false);
 
-enum class ToolbarIcon { Statistics, Gizmos, Local, World };
+enum class ToolbarIcon { Statistics, Gizmos, Local, World, Reset };
 void DrawToolbarIcon(ToolbarIcon icon, ImDrawList* drawList, ImVec2 center,
                      float size, ImU32 color);
 

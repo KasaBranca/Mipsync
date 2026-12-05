@@ -94,6 +94,7 @@ void DrawToolbarIcon(ToolbarIcon icon, ImDrawList* dl, ImVec2 center, float size
     case ToolbarIcon::Gizmos: DrawEditorIcon(dl, EditorIcon::Gizmos, center, size, color); break;
     case ToolbarIcon::Local: DrawEditorIcon(dl, EditorIcon::Local, center, size, color); break;
     case ToolbarIcon::World: DrawEditorIcon(dl, EditorIcon::World, center, size, color); break;
+    case ToolbarIcon::Reset: DrawEditorIcon(dl, EditorIcon::Rotate, center, size, color); break;
     }
 }
 

@@ -296,6 +296,11 @@ if(request.command=="runtime.input") {
     for(auto it=axes.begin();it!=axes.end();++it){auto found=std::find(names.begin(),names.end(),it.key());if(found==names.end()||!it.value().is_number()||!std::isfinite(it.value().get<double>())||std::abs(it.value().get<double>())>1)return CommandResult::Fail("MIPSYNC_AXIS","Use PS1 stick names with finite values in -1..1.");stick[found-names.begin()]=it.value().get<float>();}
     Input::SetInjectedPS1Input(held,stick);return CommandResult::Ok({{"buttons",buttons},{"axes",axes}});
 }
+if(request.command=="editor.capture") {
+    const auto path=projectPath(request.arguments.at("file").get<std::string>(),".png");
+    editor.RequestWindowCapture(PathUtf8::ToString(path),request.arguments.value("focus",std::string{}),request.arguments.value("playMenu",false));
+    return CommandResult::Ok({{"file",PathUtf8::ToString(path)},{"pending",true}});
+}
 if(request.command=="runtime.capture") {
     const auto path=projectPath(request.arguments.at("file").get<std::string>(),".png");std::string error;
     if(!editor.CaptureGameView(PathUtf8::ToString(path),error))return CommandResult::Fail("MIPSYNC_CAPTURE",error);

@@ -126,20 +126,23 @@ void DrawEmulatorView(EditorApp& editor) {
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("Play Focused: use the docked Emulator panel\n"
                               "Play Maximized: fill the editor workspace while the emulator runs");
-        ImGui::BeginDisabled(!running);
-        if (toolbar.Button("Reset"))
-            bridge.SendCommand(EmulatorShm::SoftReset);
-        ImGui::EndDisabled();
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-            ImGui::SetTooltip("Restart the game, as the console's reset button");
+        // Right side, like the Game View's toggles: status, then Reset.
         const bool stalled = running && bridge.SecondsSinceHeartbeat() > 3.0;
         const char* status = stalled ? "Not responding"
                            : running ? bridge.Status().c_str()
                            : building ? "Building..." : "Not running";
-        const ImVec2 size = ImGui::CalcTextSize(status);
-        const ImVec2 min = ImGui::GetItemRectMin(), max = ImGui::GetItemRectMax();
-        ImGui::GetWindowDrawList()->AddText(ImVec2(max.x + 10.0f, (min.y + max.y - size.y) * 0.5f),
-            ImGui::GetColorU32(stalled ? EditorTheme::Warning : EditorTheme::TextMuted), status);
+        const float resetWidth = EditorToolbar::IconButtonWidth("Reset");
+        const float statusWidth = ImGui::CalcTextSize(status).x + 16.0f;
+        toolbar.SetX(toolbar.RightAlignedX(statusWidth + resetWidth, 2));
+        ImGui::BeginDisabled(true);
+        toolbar.Button(status, statusWidth);
+        ImGui::EndDisabled();
+        ImGui::BeginDisabled(!running);
+        if (toolbar.IconButton("Reset", ToolbarIcon::Reset, resetWidth))
+            bridge.SendCommand(EmulatorShm::SoftReset);
+        ImGui::EndDisabled();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip("Restart the game, as the console's reset button");
     }
 
     // Screen: the PS1 display stretched to 4:3 like a TV, letterboxed.
@@ -194,7 +197,8 @@ void DrawEmulatorPanel(EditorApp& editor) {
             ImGui::FocusWindow(emuWin);
     }
 
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+    // The same frame as the Game View: padding around the toolbar and screen.
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(4.0f, 4.0f));
     // No keyboard navigation: the arrow keys and Enter drive the game, and
     // should neither move ImGui's focus outline nor press the toolbar.
     const bool open = ImGui::Begin("Emulator", nullptr, ImGuiWindowFlags_NoNavInputs | ImGuiWindowFlags_NoNavFocus);
@@ -232,7 +236,7 @@ void DrawEmulatorOverlay(EditorApp& editor) {
         ImGui::SetNextWindowFocus();
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(4.0f, 4.0f));
     const bool visible = ImGui::Begin("Emulator###MaximizedEmulator", nullptr,
         ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove |
         ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollbar |

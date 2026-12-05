@@ -96,6 +96,14 @@ public:
     void CommandStartPlayMode() { StartPlayMode(); }
     void CommandStopPlayMode() { StopPlayMode(); }
     bool CaptureGameView(const std::string& file, std::string& error);
+    /// Saves the whole editor window, as drawn at the end of the next frame.
+    /// focus: a window to bring forward first; playMenu: show the Play target choice.
+    void RequestWindowCapture(const std::string& file, const std::string& focus = {}, bool playMenu = false) {
+        m_PendingWindowCapture = file;
+        m_CaptureFocusWindow = focus;
+        m_CaptureFrames = 3;
+        if (playMenu) m_OpenPlayTargetMenu = true;
+    }
     bool CaptureSceneView(const std::string& file, const Camera& camera, int width, int height, bool sceneView, std::string& error);
     /// Render only the UI of `uiScene` (e.g. a ui.preview copy) over a solid background.
     bool CaptureUiScene(Scene& uiScene, const std::string& file, int width, int height,
@@ -441,7 +449,12 @@ private:
     bool m_GameViewFocused = false;
     bool m_PlayCursorLocked = false;
     bool m_ExternalViewFocused = false;
+    std::string m_PendingWindowCapture, m_CaptureFocusWindow;
+    int m_CaptureFrames = 0;
+    void WriteWindowCapture();
     bool m_OpenPlayTargetMenu = false;
+    int m_LastPlayTarget = 0; // 0 = Game View, 1 = Emulator
+    void DrawPlayTargetDialog();
     bool IsEmulatorPlayActive();
     void StartEmulatorPlay();
     void StopAnyPlay();

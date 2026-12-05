@@ -2032,6 +2032,34 @@ bool EditorApp::CaptureUiScene(Scene& uiScene,const std::string& file,int width,
     return CaptureFramebuffer(preview,file,error);
 }
 
+void EditorApp::WriteWindowCapture() {
+    const std::string file = std::move(m_PendingWindowCapture);
+    m_PendingWindowCapture.clear();
+    int width = 0, height = 0;
+    glfwGetFramebufferSize(m_Engine->GetWindow().GetNativeWindow(), &width, &height);
+    if (width <= 0 || height <= 0)
+        return;
+    std::vector<unsigned char> pixels(static_cast<size_t>(width) * height * 4);
+    GLint readBinding = 0, alignment = 0;
+    glGetIntegerv(0x8CAA, &readBinding);
+    glGetIntegerv(GL_PACK_ALIGNMENT, &alignment);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, readBinding);
+    glPixelStorei(GL_PACK_ALIGNMENT, alignment);
+    const size_t stride = static_cast<size_t>(width) * 4;
+    for (int y = 0; y < height / 2; ++y)
+        std::swap_ranges(pixels.begin() + y * stride, pixels.begin() + (y + 1) * stride,
+                         pixels.begin() + (height - 1 - y) * stride);
+    for (size_t i = 3; i < pixels.size(); i += 4)
+        pixels[i] = 255;
+    std::error_code ec;
+    std::filesystem::create_directories(PathUtf8::FromString(file).parent_path(), ec);
+    if (!stbi_write_png(file.c_str(), width, height, 4, pixels.data(), static_cast<int>(stride)))
+        MIPSYNC_WARN("Window capture failed: {}", file);
+}
+
 bool EditorApp::CaptureFramebuffer(Framebuffer& fbo,const std::string& file,std::string& error) {
     const int width=fbo.GetWidth(),height=fbo.GetHeight();
     std::vector<unsigned char> pixels(static_cast<size_t>(width)*height*4);
@@ -2121,6 +2149,8 @@ void EditorApp::EndFrame() {
     MacPlatform::FinishImeFrame(ImGui::GetActiveID());
 #endif
     ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+    if (!m_PendingWindowCapture.empty() && --m_CaptureFrames <= 0)
+        WriteWindowCapture();
 
     if (io.ConfigFlags & ImGuiConfigFlags_ViewportsEnable) {
         GLFWwindow* backup_current_context = glfwGetCurrentContext();
@@ -2172,6 +2202,7 @@ void EditorApp::OnImGuiRender() {
     if (m_SceneDirtyCheckPending && !m_HadActiveEdit)
         UpdateSceneDirtyState();
     DrawSceneSaveConfirmation();
+    DrawPlayTargetDialog();
     DrawFontRestartModal();
 
     ImGui::BeginDisabled(IsPreparingPlay());
@@ -2198,6 +2229,11 @@ void EditorApp::OnImGuiRender() {
         m_SceneViewFocused = false;
     }
     m_GameViewWasMaximized = m_GameViewMaximized;
+    if (!m_CaptureFocusWindow.empty()) {
+        if (ImGuiWindow* window = ImGui::FindWindowByName(m_CaptureFocusWindow.c_str()))
+            ImGui::FocusWindow(window);
+        m_CaptureFocusWindow.clear();
+    }
     if (auto drawOverlays = GetEditorExtensionHooks().drawOverlays)
         drawOverlays(*this);
 
@@ -3555,6 +3591,94 @@ void EditorApp::HandlePlayModeShortcuts() {
 
 }
 
+// Each Play asks where to run: the Game View (PC runtime) or the Emulator
+// (the PS1 build). Enter repeats the last choice, Esc cancels.
+void EditorApp::DrawPlayTargetDialog() {
+    constexpr const char* popup = "Play###PlayTarget";
+    if (std::exchange(m_OpenPlayTargetMenu, false) && !m_IsPlaying && !IsPreparingPlay() &&
+        !IsEmulatorPlayActive()) {
+        if (GetEditorExtensionHooks().emulatorActive)
+            ImGui::OpenPopup(popup);
+        else
+            StartPlayMode();
+    }
+    const float scale = ImGui::GetFontSize() / 14.0f;
+    const float width = 440.0f * scale;
+    ImGui::SetNextWindowSize(ImVec2(width, 0.0f), ImGuiCond_Always);
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    if (!ImGui::BeginPopupModal(popup, nullptr, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
+                                                ImGuiWindowFlags_NoNav))
+        return;
+
+    ImGui::TextColored(EditorTheme::TextSecondary, "Where do you want to run the game?");
+    ImGui::Dummy(ImVec2(0.0f, 6.0f * scale));
+
+    int chosen = -1;
+    struct Choice { const char* title; const char* detail; const char* key; };
+    const Choice choices[2] = {
+        {"Game View", "PC runtime in the editor. Starts at once and shows unsaved edits.", "1"},
+        {"Emulator", "The PS1 build on the bundled PCSX-Redux. Builds only when the project changed.", "2"},
+    };
+    const float cardWidth = ImGui::GetContentRegionAvail().x;
+    const float line = ImGui::GetTextLineHeight();
+    const float pad = 12.0f * scale;
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    for (int i = 0; i < 2; ++i) {
+        ImGui::PushID(i);
+        const float wrap = cardWidth - pad * 2.0f - 28.0f * scale;
+        const ImVec2 detailSize = ImGui::CalcTextSize(choices[i].detail, nullptr, false, wrap);
+        const float cardHeight = pad * 2.0f + line + 4.0f * scale + detailSize.y;
+        const ImVec2 min = ImGui::GetCursorScreenPos();
+        const ImVec2 max(min.x + cardWidth, min.y + cardHeight);
+        if (ImGui::InvisibleButton("##choice", ImVec2(cardWidth, cardHeight)))
+            chosen = i;
+        const bool hovered = ImGui::IsItemHovered(), held = ImGui::IsItemActive();
+        const bool preferred = i == m_LastPlayTarget;
+        const ImVec4 face = held ? UiTokens::BgTertiary : hovered ? UiTokens::BgHover : UiTokens::BgTertiary;
+        const float rounding = 6.0f * scale;
+        draw->AddRectFilled(min, max, ImGui::ColorConvertFloat4ToU32(face), rounding);
+        draw->AddRect(min, max, ImGui::ColorConvertFloat4ToU32(preferred ? EditorTheme::Accent : UiTokens::Border),
+                      rounding, 0, preferred ? 1.5f : 1.0f);
+        draw->AddText(ImVec2(min.x + pad, min.y + pad), ImGui::ColorConvertFloat4ToU32(EditorTheme::TextPrimary),
+                      choices[i].title);
+        draw->AddText(nullptr, 0.0f, ImVec2(min.x + pad, min.y + pad + line + 4.0f * scale),
+                      ImGui::ColorConvertFloat4ToU32(EditorTheme::TextSecondary), choices[i].detail, nullptr, wrap);
+        const ImVec2 keySize = ImGui::CalcTextSize(choices[i].key);
+        draw->AddText(ImVec2(max.x - pad - keySize.x, min.y + pad),
+                      ImGui::ColorConvertFloat4ToU32(EditorTheme::TextMuted), choices[i].key);
+        ImGui::PopID();
+        ImGui::Dummy(ImVec2(0.0f, 4.0f * scale));
+    }
+
+    ImGui::Dummy(ImVec2(0.0f, 4.0f * scale));
+    const float buttonWidth = 96.0f * scale;
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - buttonWidth);
+    bool cancel = EditorTheme::AeroButton("Cancel", ImVec2(buttonWidth, EditorTheme::ButtonHeight),
+                                          AeroButtonKind::Secondary);
+    if (ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+        cancel = true;
+    if (ImGui::IsKeyPressed(ImGuiKey_1, false) || ImGui::IsKeyPressed(ImGuiKey_Keypad1, false))
+        chosen = 0;
+    if (ImGui::IsKeyPressed(ImGuiKey_2, false) || ImGui::IsKeyPressed(ImGuiKey_Keypad2, false))
+        chosen = 1;
+    if (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false))
+        chosen = m_LastPlayTarget;
+
+    if (chosen >= 0 || cancel) {
+        ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+        if (chosen >= 0) {
+            m_LastPlayTarget = chosen;
+            if (chosen == 0)
+                StartPlayMode();
+            else
+                StartEmulatorPlay();
+        }
+        return;
+    }
+    ImGui::EndPopup();
+}
+
 bool EditorApp::IsEmulatorPlayActive() {
     auto active = GetEditorExtensionHooks().emulatorActive;
     return active && active(*this);
@@ -3811,38 +3935,14 @@ void EditorApp::DrawMenuBarPlayButton() {
     const float transportWidth = buttonWidth * 3.0f;
     const float transportX = (toolbar.Width() - transportWidth) * 0.5f;
     toolbar.SetX(transportX);
-    const ImVec2 playButtonMin = ImGui::GetCursorScreenPos();
     if (transportButton("##PlayStop", TransportIcon::PlayStop, true, anyPlaying)) {
         if (anyPlaying)
             StopAnyPlay();
         else
             m_OpenPlayTargetMenu = true;
     }
-    if (ImGui::IsItemHovered() && !ImGui::IsPopupOpen("##PlayTarget"))
+    if (ImGui::IsItemHovered())
         ImGui::SetTooltip(emulatorActive ? "Stop the Emulator  (Ctrl+P)" : "Play / Stop  (Ctrl+P)");
-    // Each Play asks where to run: the Game View (PC runtime) or the Emulator (PS1 build).
-    if (m_OpenPlayTargetMenu) {
-        m_OpenPlayTargetMenu = false;
-        if (!anyPlaying) {
-            if (hooks.emulatorActive) {
-                ImGui::SetNextWindowPos(ImVec2(playButtonMin.x, playButtonMin.y + toolbar.ItemHeight() + 4.0f));
-                ImGui::OpenPopup("##PlayTarget");
-            } else {
-                StartPlayMode();
-            }
-        }
-    }
-    if (ImGui::BeginPopup("##PlayTarget")) {
-        if (ImGui::MenuItem("Game View", "PC Runtime")) {
-            ImGui::CloseCurrentPopup();
-            StartPlayMode();
-        }
-        if (ImGui::MenuItem("Emulator", "PS1 Build")) {
-            ImGui::CloseCurrentPopup();
-            StartEmulatorPlay();
-        }
-        ImGui::EndPopup();
-    }
     if (transportButton("##Pause", TransportIcon::Pause, anyPlaying, anyPaused)) {
         TogglePauseAnyPlay();
     }
