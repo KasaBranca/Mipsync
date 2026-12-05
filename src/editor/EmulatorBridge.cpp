@@ -145,11 +145,17 @@ double EmulatorBridge::SecondsSinceHeartbeat() const {
     return m_Shm ? glfwGetTime() - m_LastHeartbeatTime : 0.0;
 }
 
-void EmulatorBridge::SetPad(uint16_t pad1Pressed, uint16_t pad2Pressed) {
+void EmulatorBridge::SetInput(const PadInput& pad1, const PadInput& pad2) {
     if (!m_Shm)
         return;
-    m_Shm->pad1Pressed = pad1Pressed;
-    m_Shm->pad2Pressed = pad2Pressed;
+    m_Shm->pad1Pressed = pad1.pressed;
+    m_Shm->pad2Pressed = pad2.pressed;
+    const PadInput* pads[2] = {&pad1, &pad2};
+    for (int port = 0; port < 2; ++port) {
+        for (int axis = 0; axis < 4; ++axis)
+            m_Shm->padSticks[port][axis] = pads[port]->sticks[axis];
+        m_Shm->padAnalog[port] = pads[port]->analog ? 1 : 0;
+    }
 }
 
 void EmulatorBridge::SendCommand(EmulatorShm::Command command) {

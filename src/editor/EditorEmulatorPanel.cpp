@@ -8,6 +8,7 @@
 #include "EditorBuildSettings.h"
 #include "EditorTheme.h"
 #include "EmulatorBridge.h"
+#include "../core/Input.h"
 #include "../core/Log.h"
 #include "../renderer/Texture.h"
 #include <GLFW/glfw3.h>
@@ -19,27 +20,27 @@ namespace MipsyncEngine {
 
 namespace {
 
-// Keyboard: arrows, Z/X/A/S = Cross/Circle/Square/Triangle, Q/W = L1/R1,
-// 1/2 = L2/R2, Enter = Start, Backspace/Right Shift = Select.
-uint16_t KeyboardPad() {
-    uint16_t pad = 0;
-    auto key = [&](ImGuiKey k, uint16_t bit) { if (ImGui::IsKeyDown(k)) pad |= bit; };
-    key(ImGuiKey_UpArrow, Ps1Pad::Up);
-    key(ImGuiKey_DownArrow, Ps1Pad::Down);
-    key(ImGuiKey_LeftArrow, Ps1Pad::Left);
-    key(ImGuiKey_RightArrow, Ps1Pad::Right);
-    key(ImGuiKey_Z, Ps1Pad::Cross);
-    key(ImGuiKey_X, Ps1Pad::Circle);
-    key(ImGuiKey_A, Ps1Pad::Square);
-    key(ImGuiKey_S, Ps1Pad::Triangle);
-    key(ImGuiKey_Q, Ps1Pad::L1);
-    key(ImGuiKey_W, Ps1Pad::R1);
-    key(ImGuiKey_1, Ps1Pad::L2);
-    key(ImGuiKey_2, Ps1Pad::R2);
-    key(ImGuiKey_Enter, Ps1Pad::Start);
-    key(ImGuiKey_KeypadEnter, Ps1Pad::Start);
-    key(ImGuiKey_Backspace, Ps1Pad::Select);
-    key(ImGuiKey_RightShift, Ps1Pad::Select);
+// The editor's PS1 bindings (Preferences > Input: keys, mouse buttons, mouse
+// look and pad 1), as sampled for Play, mapped to the emulated DualShock.
+EmulatorBridge::PadInput EditorPad() {
+    static constexpr uint16_t hardwareBits[16] = {
+        Ps1Pad::Cross, Ps1Pad::Circle, Ps1Pad::Square, Ps1Pad::Triangle, Ps1Pad::Start, Ps1Pad::Select,
+        Ps1Pad::L1, Ps1Pad::R1, Ps1Pad::L2, Ps1Pad::R2, Ps1Pad::L3, Ps1Pad::R3,
+        Ps1Pad::Up, Ps1Pad::Down, Ps1Pad::Left, Ps1Pad::Right};
+    const PS1PadFrame state = Input::GetPS1PadState();
+    EmulatorBridge::PadInput pad;
+    for (int i = 0; i < 16; ++i)
+        if (state.held & (1u << i))
+            pad.pressed |= hardwareBits[i];
+    // Axes are up-positive; the pad reports down as higher.
+    auto toByte = [](float v) {
+        return static_cast<uint8_t>(std::lround(128.0f + std::clamp(v, -1.0f, 1.0f) * 127.0f));
+    };
+    pad.analog = true;
+    pad.sticks[0] = toByte(state.axes[0]);
+    pad.sticks[1] = toByte(-state.axes[1]);
+    pad.sticks[2] = toByte(state.axes[2]);
+    pad.sticks[3] = toByte(-state.axes[3]);
     return pad;
 }
 
@@ -106,7 +107,8 @@ void DrawEmulatorPanel(EditorApp& editor) {
     const bool open = ImGui::Begin("Emulator", nullptr, ImGuiWindowFlags_NoNavInputs | ImGuiWindowFlags_NoNavFocus);
     ImGui::PopStyleVar();
     if (!open) {
-        bridge.SetPad(0);
+        bridge.SetInput(EmulatorPadInput{});
+        editor.SetExternalGameViewState(false, false);
         ImGui::End();
         return;
     }
@@ -163,14 +165,21 @@ void DrawEmulatorPanel(EditorApp& editor) {
                       ImGui::GetColorU32(EditorTheme::TextMuted), hint);
     }
 
-    // Input goes to the game only while the panel has focus.
-    uint16_t pad1 = 0, pad2 = 0;
+    // Input goes to the game only while the panel has focus, with the same
+    // bindings as Play in the Game View; clicking the screen captures the
+    // mouse for mouse look, Esc releases it.
+    const bool screenHovered = ImGui::IsItemHovered();
+    const bool clicked = screenHovered &&
+        (ImGui::IsMouseClicked(ImGuiMouseButton_Left) || ImGui::IsMouseClicked(ImGuiMouseButton_Right));
+    editor.SetExternalGameViewState(running && focused, running && clicked);
+    if (running && screenHovered && !editor.IsExternalGameViewCursorLocked())
+        ImGui::SetTooltip("Click to capture mouse (Esc to release)");
+    EmulatorBridge::PadInput pad1, pad2;
     if (running && focused) {
-        pad1 = KeyboardPad();
-        pad1 |= GamepadPad(GLFW_JOYSTICK_1);
-        pad2 = GamepadPad(GLFW_JOYSTICK_2);
+        pad1 = EditorPad();
+        pad2.pressed = GamepadPad(GLFW_JOYSTICK_2);
     }
-    bridge.SetPad(pad1, pad2);
+    bridge.SetInput(pad1, pad2);
     ImGui::End();
     EnsureEmulatorDocked();
 }

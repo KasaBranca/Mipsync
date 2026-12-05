@@ -135,6 +135,12 @@ public:
 
     void OpenBuildSettings();
     EditorBuildSettings& GetBuildSettings() { return *m_BuildSettings; }
+    /// A game view outside the editor's own Game View (the Emulator panel):
+    /// while it has focus, game input follows the editor's PS1 bindings and
+    /// editor shortcuts are off; clicking it captures the mouse like the Game
+    /// View in Play (Esc releases). Call each frame it is drawn.
+    void SetExternalGameViewState(bool focused, bool requestCursorLock);
+    bool IsExternalGameViewCursorLocked() const { return m_ExternalCursorLocked; }
 
     const std::string& GetAnimatorControllerWindowPath() const { return m_AnimatorControllerWindowPath; }
     /// FBX model path from a scene Animator using this controller (for clip picker).
@@ -426,6 +432,8 @@ private:
     bool m_GameViewHovered = false;
     bool m_GameViewFocused = false;
     bool m_PlayCursorLocked = false;
+    bool m_ExternalViewFocused = false;
+    bool m_ExternalCursorLocked = false;
     std::string m_PlaySetupError;
     bool m_CursorOwnsUI = false;
     int m_PreCaptureMouseFlags = 0;

@@ -39,6 +39,9 @@ public:
     static bool GetPS1ButtonDown(const std::string& name);
     static bool GetPS1ButtonUp(const std::string& name);
     static float GetPS1Axis(const std::string& name);
+    /// The latest PS1 pad sample with the editor's bindings, outside the
+    /// game frame (the Emulator panel forwards it to the emulator).
+    static PS1PadFrame GetPS1PadState();
 
     /// When false, GetMouseDelta() returns zero (editor UI consumes movement).
     static void SetGameInputEnabled(bool enabled);

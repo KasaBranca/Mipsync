@@ -3234,8 +3234,30 @@ void EditorApp::SetMouseCaptureUI(bool captured) {
     m_CursorOwnsUI = captured;
 }
 
+void EditorApp::SetExternalGameViewState(bool focused, bool requestCursorLock) {
+    m_ExternalViewFocused = focused;
+    if (requestCursorLock && focused && !m_IsPlaying) m_ExternalCursorLocked = true;
+    if (!focused) m_ExternalCursorLocked = false;
+}
+
 void EditorApp::UpdatePlayInputState() {
     const bool runtimeTransition = IsPreparingPlay() && m_PlayPreparation && !m_PlayPreparation->showLoading;
+    if (!m_IsPlaying && !runtimeTransition && m_ExternalViewFocused) {
+        // The Emulator panel: the same input and mouse capture as the Game View in Play.
+        if (Input::IsKeyPressed(GLFW_KEY_ESCAPE) || ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+            m_ExternalCursorLocked = false;
+        const ImGuiIO& io = ImGui::GetIO();
+        const bool windowFocused = glfwGetWindowAttrib(m_Engine->GetWindow().GetNativeWindow(), GLFW_FOCUSED) != 0;
+        if (!windowFocused || io.WantTextInput || ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId))
+            m_ExternalCursorLocked = false;
+        Input::SetGameInputWindow(nullptr);
+        SetMouseCaptureUI(m_ExternalCursorLocked);
+        Input::SetGameInputEnabled(true);
+        Input::SetCursorCaptureAllowed(m_ExternalCursorLocked);
+        Input::SetCursorLocked(m_ExternalCursorLocked);
+        return;
+    }
+    m_ExternalCursorLocked = false;
     if (!m_IsPlaying && !runtimeTransition) {
         SetMouseCaptureUI(false);
         Input::SetGameInputWindow(nullptr);
@@ -3365,6 +3387,9 @@ void EditorApp::UpdateUndoRecording() {
 void EditorApp::HandleEditorShortcuts() {
     if (IsPreparingPlay() || m_Engine->IsPlayerMode() || (m_IsPlaying &&
         (m_PlayCursorLocked || m_GameViewFocused)))
+        return;
+    // Keys pressed in the Emulator panel drive the game.
+    if (m_ExternalViewFocused || m_ExternalCursorLocked)
         return;
 
     ImGuiIO& io = ImGui::GetIO();

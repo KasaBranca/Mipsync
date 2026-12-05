@@ -258,6 +258,7 @@ void Input::SetCursorCaptureAllowed(bool allowed) {
     if (!allowed) SetCursorLocked(false);
 }
 bool Input::IsPS1Button(const std::string& name) { return PS1ButtonIndex(name)>=0 || name=="QuickTurn"; }
+PS1PadFrame Input::GetPS1PadState() { return s_PadInput.current; }
 static const PS1PadFrame& PadFrame() { return s_UsePadFrame ? s_PadInput.frame : s_PadInput.current; }
 bool Input::GetPS1Button(const std::string& name) {
     if (!s_GameInputEnabled && !(s_UsePadFrame&&s_InjectedUIPending)) return false;

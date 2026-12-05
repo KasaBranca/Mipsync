@@ -18,7 +18,7 @@ class Texture;
 
 struct EmulatorShm {
     static constexpr uint32_t Magic = 0x4e595350; // "PSYN"
-    static constexpr uint32_t Version = 1;
+    static constexpr uint32_t Version = 2;
     static constexpr uint32_t VramOffset = 4096;
     static constexpr uint32_t VramBytes = 1024 * 512 * 2;
     static constexpr uint32_t TotalBytes = VramOffset + VramBytes;
@@ -33,15 +33,26 @@ struct EmulatorShm {
     volatile uint16_t pad2Pressed;
     volatile uint32_t commandSeq;
     volatile uint32_t command;
+    // Version 2: non-zero plugs a DualShock into the port; sticks are left X,
+    // left Y, right X, right Y (0..255, 128 = centre, right/down higher).
+    volatile uint8_t padAnalog[2];
+    volatile uint8_t padSticks[2][4];
     enum Command : uint32_t { None = 0, SoftReset = 1, HardReset = 2, Pause = 3, Resume = 4, Quit = 5 };
 };
 
 /// PS1 pad bits (set = pressed).
 namespace Ps1Pad {
-constexpr uint16_t Select = 1u << 0, Start = 1u << 3, Up = 1u << 4, Right = 1u << 5, Down = 1u << 6,
+constexpr uint16_t Select = 1u << 0, L3 = 1u << 1, R3 = 1u << 2, Start = 1u << 3, Up = 1u << 4, Right = 1u << 5, Down = 1u << 6,
                    Left = 1u << 7, L2 = 1u << 8, R2 = 1u << 9, L1 = 1u << 10, R1 = 1u << 11,
                    Triangle = 1u << 12, Circle = 1u << 13, Cross = 1u << 14, Square = 1u << 15;
 }
+
+/// One port's input for the emulator.
+struct EmulatorPadInput {
+    uint16_t pressed = 0; // Ps1Pad bits
+    bool analog = false;  // a DualShock with these sticks
+    uint8_t sticks[4] = {128, 128, 128, 128}; // left X, left Y, right X, right Y
+};
 
 class EmulatorBridge {
 public:
@@ -65,7 +76,9 @@ public:
     double SecondsSinceHeartbeat() const;
     const std::string& Status() const { return m_Status; }
 
-    void SetPad(uint16_t pad1Pressed, uint16_t pad2Pressed = 0);
+    using PadInput = EmulatorPadInput;
+    void SetInput(const PadInput& pad1, const PadInput& pad2);
+    void SetInput(const PadInput& pad1) { SetInput(pad1, PadInput{}); }
     void SendCommand(EmulatorShm::Command command);
 
 private:
