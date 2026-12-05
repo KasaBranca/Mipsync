@@ -3617,7 +3617,7 @@ void EditorApp::DrawPlayTargetDialog() {
     struct Choice { const char* title; const char* detail; };
     const Choice choices[2] = {
         {"Game View", "PC runtime in the editor. Starts at once and shows unsaved edits."},
-        {"Emulator", "The PS1 build on the bundled PCSX-Redux. Builds only when the project changed."},
+        {"Emulator", "Builds the PS1 game from the saved project and runs it on the bundled PCSX-Redux."},
     };
     const float cardWidth = ImGui::GetContentRegionAvail().x;
     const float line = ImGui::GetTextLineHeight();
@@ -3681,7 +3681,8 @@ void EditorApp::StartEmulatorPlay() {
     if (m_SceneDirty)
         SaveScene();
     std::string message;
-    if (!m_BuildSettings->RunInEmulator(message) && !message.empty())
+    // Always a fresh build: Play in the Emulator is how edits are checked on the PS1.
+    if (!m_BuildSettings->RunBuildAndRun(message) && !message.empty())
         MIPSYNC_WARN("Play in Emulator: {}", message);
 }
 

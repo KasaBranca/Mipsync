@@ -547,7 +547,6 @@ Ps1BuildResult Build(const Ps1BuildRequest& request) {
         if (outDir != productRoot / "out")
             MIPSYNC_INFO("Previous PS1 output is in use; writing this build to {}", PathUtf8::ToString(outDir));
         progress(0.08f, "Preparing PS1 output folders");
-        fs::remove(outDir / ".mipsync-build", ec);
         fs::create_directories(productRoot, ec);
         buildLog.Begin();
         fs::create_directories(mipsyncExport, ec);
@@ -730,10 +729,6 @@ Ps1BuildResult Build(const Ps1BuildRequest& request) {
 
         progress(0.93f, "Finalizing PS1 build");
         result.success = !result.psxExePath.empty();
-        // Recorded after the export, which brings the project's renderer
-        // copy up to date with the engine, so that is what the stamp sees.
-        if (result.success)
-            WriteBuildStamp(outDir, ComputeBuildStamp(request));
         result.outputDirectory = PathUtf8::ToString(productRoot);
         const std::string scriptSummary =
             "  (" + std::to_string(result.scriptCount) + " script" +

@@ -918,31 +918,6 @@ bool EditorBuildSettings::RunBuildAndRun(std::string& outMessage) {
     return StartBuildProcess(BuildJobKind::Ps1AndRun, "--build-ps1", outMessage);
 }
 
-bool EditorBuildSettings::RunInEmulator(std::string& outMessage) {
-    if (m_BuildInProgress) {
-        outMessage = "A build is already running.";
-        return false;
-    }
-    std::string saveError;
-    if (!SaveProject(saveError)) {
-        outMessage = saveError;
-        return false;
-    }
-    Ps1::Ps1BuildRequest request;
-    request.projectPath = m_Project.path;
-    request.settings = m_Project.player;
-    request.engineRoot = PlayerBuild::GetRunningEngineDirectory();
-    Ps1::Ps1BuildResult current;
-    if (!Ps1::FindUpToDateBuild(request, current))
-        return RunBuildAndRun(outMessage);
-    m_LastPs1Build = current;
-    const Ps1::LaunchResult run = LaunchPs1Build();
-    m_LastBuildOk = run.success;
-    m_LastBuildMessage = run.message;
-    outMessage = run.message;
-    return run.success;
-}
-
 Ps1::LaunchResult EditorBuildSettings::LaunchPs1Build() {
     Ps1::LaunchRequest launch;
     launch.prefs = m_Ps1Prefs;
