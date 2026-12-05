@@ -7801,6 +7801,29 @@ bool EmitMeshDataC(const std::string& projectRoot, Ps1SceneExportResult& data,
                             }
                         }
                     }
+                    /* Splitting faces at UV repeat lines can leave the two
+                     * sides of one cut a fixed-point unit apart. Share one
+                     * projection for them, so the runtime needs no
+                     * per-triangle inflation (which itself opens pinholes
+                     * between thin far triangles) to hide the seam. */
+                    if (reference == vi && !isSkinnedAnimMesh) {
+                        for (int dz = -1; dz <= 1 && reference == vi; ++dz)
+                            for (int dy = -1; dy <= 1 && reference == vi; ++dy)
+                                for (int dx = -1; dx <= 1 && reference == vi; ++dx) {
+                                    if (!dx && !dy && !dz) continue;
+                                    const uint64_t near =
+                                        static_cast<uint64_t>(static_cast<uint16_t>(vx + dx)) |
+                                        (static_cast<uint64_t>(static_cast<uint16_t>(vy + dy)) << 16u) |
+                                        (static_cast<uint64_t>(static_cast<uint16_t>(vz + dz)) << 32u);
+                                    const auto found = positionCandidates.find(near);
+                                    if (found != positionCandidates.end() && !found->second.empty())
+                                        reference = found->second.front();
+                                }
+                        if (reference != vi) {
+                            out << "    " << reference << "u,\n";
+                            continue;
+                        }
+                    }
                     if (reference == vi) {
                         candidates.push_back(reference);
                         ++canonicalPositionCount;

@@ -117,30 +117,34 @@ static void add_world_primitive(uint32_t* bucket, void* primitive) {
 /* Expand triangle vertices 1 pixel outward from centroid to fill
  * integer-quantisation seams at skeleton joints.  Variables must be
  * mutable int16_t. */
+/* Push every corner one pixel away from the centroid on both axes. The
+ * comparison is made at three times the scale, against the exact centroid:
+ * a truncated centroid equals the corners of thin slivers (far terrain), which
+ * then never grow across their long edges and leave pinhole lines. */
 #define SEAM_FILL_EXPAND(x0, y0, x1, y1, x2, y2) \
     do { \
-        int _cx = ((int)(x0) + (int)(x1) + (int)(x2)) / 3; \
-        int _cy = ((int)(y0) + (int)(y1) + (int)(y2)) / 3; \
-        if ((x0) < _cx) (x0)--; else if ((x0) > _cx) (x0)++; \
-        if ((y0) < _cy) (y0)--; else if ((y0) > _cy) (y0)++; \
-        if ((x1) < _cx) (x1)--; else if ((x1) > _cx) (x1)++; \
-        if ((y1) < _cy) (y1)--; else if ((y1) > _cy) (y1)++; \
-        if ((x2) < _cx) (x2)--; else if ((x2) > _cx) (x2)++; \
-        if ((y2) < _cy) (y2)--; else if ((y2) > _cy) (y2)++; \
+        int _sx = (int)(x0) + (int)(x1) + (int)(x2); \
+        int _sy = (int)(y0) + (int)(y1) + (int)(y2); \
+        if (3 * (int)(x0) < _sx) (x0)--; else if (3 * (int)(x0) > _sx) (x0)++; \
+        if (3 * (int)(y0) < _sy) (y0)--; else if (3 * (int)(y0) > _sy) (y0)++; \
+        if (3 * (int)(x1) < _sx) (x1)--; else if (3 * (int)(x1) > _sx) (x1)++; \
+        if (3 * (int)(y1) < _sy) (y1)--; else if (3 * (int)(y1) > _sy) (y1)++; \
+        if (3 * (int)(x2) < _sx) (x2)--; else if (3 * (int)(x2) > _sx) (x2)++; \
+        if (3 * (int)(y2) < _sy) (y2)--; else if (3 * (int)(y2) > _sy) (y2)++; \
     } while(0)
 
 #define SEAM_FILL_EXPAND4(x0, y0, x1, y1, x2, y2, x3, y3) \
     do { \
-        int _cx = ((int)(x0) + (int)(x1) + (int)(x2) + (int)(x3)) >> 2; \
-        int _cy = ((int)(y0) + (int)(y1) + (int)(y2) + (int)(y3)) >> 2; \
-        if ((x0) < _cx) (x0)--; else if ((x0) > _cx) (x0)++; \
-        if ((y0) < _cy) (y0)--; else if ((y0) > _cy) (y0)++; \
-        if ((x1) < _cx) (x1)--; else if ((x1) > _cx) (x1)++; \
-        if ((y1) < _cy) (y1)--; else if ((y1) > _cy) (y1)++; \
-        if ((x2) < _cx) (x2)--; else if ((x2) > _cx) (x2)++; \
-        if ((y2) < _cy) (y2)--; else if ((y2) > _cy) (y2)++; \
-        if ((x3) < _cx) (x3)--; else if ((x3) > _cx) (x3)++; \
-        if ((y3) < _cy) (y3)--; else if ((y3) > _cy) (y3)++; \
+        int _sx = (int)(x0) + (int)(x1) + (int)(x2) + (int)(x3); \
+        int _sy = (int)(y0) + (int)(y1) + (int)(y2) + (int)(y3); \
+        if (4 * (int)(x0) < _sx) (x0)--; else if (4 * (int)(x0) > _sx) (x0)++; \
+        if (4 * (int)(y0) < _sy) (y0)--; else if (4 * (int)(y0) > _sy) (y0)++; \
+        if (4 * (int)(x1) < _sx) (x1)--; else if (4 * (int)(x1) > _sx) (x1)++; \
+        if (4 * (int)(y1) < _sy) (y1)--; else if (4 * (int)(y1) > _sy) (y1)++; \
+        if (4 * (int)(x2) < _sx) (x2)--; else if (4 * (int)(x2) > _sx) (x2)++; \
+        if (4 * (int)(y2) < _sy) (y2)--; else if (4 * (int)(y2) > _sy) (y2)++; \
+        if (4 * (int)(x3) < _sx) (x3)--; else if (4 * (int)(x3) > _sx) (x3)++; \
+        if (4 * (int)(y3) < _sy) (y3)--; else if (4 * (int)(y3) > _sy) (y3)++; \
     } while(0)
 
 static int mesh_triangle_otz_fine(int32_t avsz) {
@@ -1707,6 +1711,12 @@ static void make_cached_clip_vert(const VECTOR* p, const ps1_uv8* uv, ps1_clip_v
 
 static ps1_clip_vert lerp_clip_vert(const ps1_clip_vert* a, const ps1_clip_vert* b, int near_z) {
     ps1_clip_vert out;
+    /* Both triangles sharing the edge must get the same cut point, so always
+     * interpolate from the same end, whichever way round they walk it. */
+    if (b->p.vz < a->p.vz || (b->p.vz == a->p.vz && (b->p.vx < a->p.vx ||
+        (b->p.vx == a->p.vx && b->p.vy < a->p.vy)))) {
+        const ps1_clip_vert* swap = a; a = b; b = swap;
+    }
     const int dz = b->p.vz - a->p.vz;
     const int az = near_z - a->p.vz;
     if (dz == 0)
@@ -1958,9 +1968,9 @@ static int cached_triangle_needs_safe_clip(
      * neighbour retains the original long edge, opening a diagonal crack. */
     if (min_x < -2 || max_x > s_screen_w + 1 ||
         min_y < -2 || max_y > s_screen_h + 1) return 1;
-    /* Authored floor grids already carry their subdivision. Keep all real
-     * projection/near-plane clipping above, without routing them through the
-     * wall's extra affine-correction path. */
+    /* Large, deep faces take the subdividing path. Meshes pass 1 for every
+     * face (floor presets included): a long receding edge is split by
+     * whichever face draws it, so both faces sharing it must come here. */
     if (!affine_correction) return 0;
     int min_depth = z0 < z1 ? z0 : z1;
     int max_depth = z0 > z1 ? z0 : z1;
@@ -2420,8 +2430,9 @@ static int __attribute__((noinline)) draw_cached_flat_quad(
         opaque_fog_solid = 1;
     }
 
-    if (ctx->ent->seam_fill ||
-        !authored_floor_face(ctx->ent, &ctx->mesh->tris[triangle_index]))
+    /* Cached projections are shared per position, so neighbours meet
+     * exactly; inflating them would open pinholes between thin faces. */
+    if (ctx->ent->seam_fill)
         SEAM_FILL_EXPAND4(x[0], y[0], x[1], y[1], x[2], y[2], x[3], y[3]);
     avsz = (z[0] + z[1] + z[2] + z[3]) / 16;
     otz = mesh_triangle_otz_fine(avsz);
@@ -2714,7 +2725,7 @@ static int draw_cached_flat_mesh(char** pri, const char* packet_end, uint32_t* o
         z1 = s_static_depth_cache[vertex_offset + p1];
         z2 = s_static_depth_cache[vertex_offset + p2];
         if (skip_unsafe && (visible_triangles ? s_static_safe_clip_cache[triangle_offset + ti] :
-            cached_triangle_needs_safe_clip(sxy0, sxy1, sxy2, z0, z1, z2, near_z, !authored_floor_face(ent, face))))
+            cached_triangle_needs_safe_clip(sxy0, sxy1, sxy2, z0, z1, z2, near_z, 1)))
             continue;
         if (!visible_triangles && (z0 < near_z || z1 < near_z || z2 < near_z))
             continue;
@@ -2734,8 +2745,7 @@ static int draw_cached_flat_mesh(char** pri, const char* packet_end, uint32_t* o
             triangle_outside_screen(x0, y0, x1, y1, x2, y2))
             continue;
 
-        if (ent->vertex_anim_frame_count == 0 &&
-            (ent->seam_fill || !authored_floor_face(ent, face)))
+        if (ent->vertex_anim_frame_count == 0 && ent->seam_fill)
             SEAM_FILL_EXPAND(x0, y0, x1, y1, x2, y2);
 
         avsz = (z0 + z1 + z2) / 12;
@@ -3269,21 +3279,15 @@ static void __attribute__((noinline)) cache_world_visibility(
                                     &s_static_camera_cache[static_vertex_offset + p2]))
                                     continue;
                             }
-                            int needs_clip = projection_flags != 0;
-                            if (!needs_clip) {
-                                int min_x=(int16_t)xy0,max_x=min_x,min_y=(int16_t)(xy0>>16),max_y=min_y;
-                                const int x1=(int16_t)xy1,x2=(int16_t)xy2,y1=(int16_t)(xy1>>16),y2=(int16_t)(xy2>>16);
-                                if(x1<min_x)min_x=x1;if(x2<min_x)min_x=x2;
-                                if(x1>max_x)max_x=x1;if(x2>max_x)max_x=x2;
-                                if(y1<min_y)min_y=y1;if(y2<min_y)min_y=y2;
-                                if(y1>max_y)max_y=y1;if(y2>max_y)max_y=y2;
-                                const int z0=s_static_depth_cache[static_vertex_offset+p0],z1=s_static_depth_cache[static_vertex_offset+p1],z2=s_static_depth_cache[static_vertex_offset+p2];
-                                int min_z=z0,max_z=z0;
-                                if(z1<min_z)min_z=z1;if(z2<min_z)min_z=z2;
-                                if(z1>max_z)max_z=z1;if(z2>max_z)max_z=z2;
-                                needs_clip=max_x-min_x>1020 || max_y-min_y>508 ||
-                                    (!authored_floor_face(ent,face) && (max_x-min_x>64 || max_y-min_y>64) && max_z-min_z>min_z/8);
-                            }
+                            /* The same test as an uncached frame: a face
+                             * whose neighbour is clipped at the screen edge
+                             * must be clipped too, or their shared edge cracks. */
+                            const int needs_clip = projection_flags != 0 ||
+                                cached_triangle_needs_safe_clip(xy0, xy1, xy2,
+                                    s_static_depth_cache[static_vertex_offset + p0],
+                                    s_static_depth_cache[static_vertex_offset + p1],
+                                    s_static_depth_cache[static_vertex_offset + p2],
+                                    entity_near_z, 1);
                             if (needs_clip) {
                                 ensure_static_camera_position(m, static_vertex_offset, p0);
                                 ensure_static_camera_position(m, static_vertex_offset, p1);
@@ -4058,7 +4062,7 @@ static int draw_entity(char** pri, const char* packet_end, uint32_t* ot, const p
                                     s_static_depth_cache[static_vertex_offset + p0],
                                     s_static_depth_cache[static_vertex_offset + p1],
                                     s_static_depth_cache[static_vertex_offset + p2],
-                                    entity_near_z, !authored_floor_face(ent, face))) {
+                                    entity_near_z, 1)) {
                                 static_cache->needs_safe_clip = 1;
                                 break;
                             }
@@ -4317,7 +4321,7 @@ static int draw_entity(char** pri, const char* packet_end, uint32_t* ot, const p
                             s_static_screen_cache[static_vertex_offset + p0],
                             s_static_screen_cache[static_vertex_offset + p1],
                             s_static_screen_cache[static_vertex_offset + p2],
-                            z0, z1, z2, entity_near_z, !authored_floor_face(ent, t))))
+                            z0, z1, z2, entity_near_z, 1)))
                         continue;
                     /* Reject only wholly invisible faces. A near-plane
                      * crossing must reach the clipper even when its GTE XY
@@ -4332,7 +4336,7 @@ static int draw_entity(char** pri, const char* packet_end, uint32_t* ot, const p
                         const int32_t xy1 = s_static_screen_cache[static_vertex_offset + p1];
                         const int32_t xy2 = s_static_screen_cache[static_vertex_offset + p2];
                         if (!(static_cache->visible_list_valid ? s_static_safe_clip_cache[static_triangle_offset+ti] :
-                            cached_triangle_needs_safe_clip(xy0, xy1, xy2, z0, z1, z2, entity_near_z, !authored_floor_face(ent, t))) &&
+                            cached_triangle_needs_safe_clip(xy0, xy1, xy2, z0, z1, z2, entity_near_z, 1)) &&
                             triangle_outside_screen((int16_t)xy0, (int16_t)(xy0 >> 16),
                                 (int16_t)xy1, (int16_t)(xy1 >> 16),
                                 (int16_t)xy2, (int16_t)(xy2 >> 16)))
@@ -4696,7 +4700,7 @@ static int draw_entity(char** pri, const char* packet_end, uint32_t* ot, const p
                             s_static_depth_cache[static_vertex_offset + p0],
                             s_static_depth_cache[static_vertex_offset + p1],
                             s_static_depth_cache[static_vertex_offset + p2],
-                            entity_near_z, !authored_floor_face(ent, t));
+                            entity_near_z, 1);
                     } else {
                         make_clip_vert(&composed, v0,
                                        (use_tex && m->uvs) ? &m->uvs[t->i0] : 0, &src[0]);
@@ -4705,7 +4709,7 @@ static int draw_entity(char** pri, const char* packet_end, uint32_t* ot, const p
                         make_clip_vert(&composed, v2,
                                        (use_tex && m->uvs) ? &m->uvs[t->i2] : 0, &src[2]);
                         needs_cpu_clip =
-                            camera_triangle_needs_safe_clip(src, entity_near_z, !authored_floor_face(ent, t));
+                            camera_triangle_needs_safe_clip(src, entity_near_z, 1);
                     }
 
                     if (needs_cpu_clip) {
@@ -4803,9 +4807,17 @@ static int draw_entity(char** pri, const char* packet_end, uint32_t* ot, const p
                             ps1_screen_clip_vert projected[6];
                             ps1_screen_clip_vert screen_clipped[12];
                             int screen_count;
-                            int reuse_projection = static_cached && clipped_count == 3;
-                            uint16_t cached_positions[3] = {t->i2, t->i0, t->i1};
-                            for (qi = 0; reuse_projection && qi < 3; ++qi) {
+                            /* Per vertex: a vertex the neighbouring
+                             * triangles draw from the GTE cache must land on
+                             * the same pixel here, or their shared edge (and
+                             * where it meets the screen edge) cracks. That
+                             * holds when this face is near-plane clipped too:
+                             * its surviving original corners keep their
+                             * cached projection; only new and unusable
+                             * vertices are projected again. */
+                            int reuse_vertex[3] = {static_cached, static_cached, static_cached};
+                            uint16_t cached_positions[3] = {t->i0, t->i1, t->i2}; /* src order */
+                            for (qi = 0; static_cached && qi < 3; ++qi) {
                                 uint16_t reference = m->position_refs
                                     ? m->position_refs[cached_positions[qi]] : cached_positions[qi];
                                 if (reference >= m->vert_count) reference = cached_positions[qi];
@@ -4818,12 +4830,17 @@ static int draw_entity(char** pri, const char* packet_end, uint32_t* ot, const p
                                         s_static_screen_cache[static_vertex_offset + reference],
                                         s_static_depth_cache[static_vertex_offset + reference],
                                         entity_near_z, s_far_z, s_geom_screen))
-                                    reuse_projection = 0;
+                                    reuse_vertex[qi] = 0;
                             }
                             for (qi = 0; qi < clipped_count; ++qi) {
-                                if (reuse_projection) {
+                                int source = -1;
+                                for (int k = 0; k < 3 && source < 0; ++k)
+                                    if (reuse_vertex[k] && clipped[qi].p.vx == src[k].p.vx &&
+                                        clipped[qi].p.vy == src[k].p.vy && clipped[qi].p.vz == src[k].p.vz)
+                                        source = k;
+                                if (source >= 0) {
                                     const int32_t xy = s_static_screen_cache[
-                                        static_vertex_offset + cached_positions[qi]];
+                                        static_vertex_offset + cached_positions[source]];
                                     projected[qi].x = (int16_t)xy;
                                     projected[qi].y = (int16_t)(xy >> 16);
                                     projected[qi].z = clipped[qi].p.vz;
@@ -4839,13 +4856,24 @@ static int draw_entity(char** pri, const char* packet_end, uint32_t* ot, const p
                                 projected, clipped_count, screen_clipped);
 
                         for (qi = 0; qi < screen_count - 2; ++qi) {
-                            ps1_screen_clip_vert fragments[PS1_AFFINE_FRAGMENTS][3];
+                            /* 6 KB: kept off the stack (rendering is not re-entered). */
+                            static ps1_screen_clip_vert fragments[PS1_AFFINE_FRAGMENTS][3];
                             const int authored_floor = authored_floor_face(ent, t);
-                            const int subdivide = use_tex && !authored_floor;
+                            /* Every face, textured or not, floor or not:
+                             * an edge is split by its own length and depth
+                             * alone, so the face across it splits it at the
+                             * same points whatever its material or preset. */
+                            const int subdivide = 1;
                             int fragment_count = 1;
                             if (subdivide) {
                                 const ps1_screen_clip_vert face[3] = {
                                     screen_clipped[0], screen_clipped[qi + 1], screen_clipped[qi + 2] };
+                                /* Facing is the face's, not a fragment's:
+                                 * rounding can turn a sliver fragment over,
+                                 * and culling it would leave a pinhole. */
+                                if (!screen_front_facing_strict(face[0].x, face[0].y,
+                                        face[1].x, face[1].y, face[2].x, face[2].y))
+                                    continue;
                                 fragment_count = ps1_affine_subdivide(face, fragments);
                             }
                             for (int fi = 0; fi < fragment_count; ++fi) {
@@ -4858,11 +4886,13 @@ static int draw_entity(char** pri, const char* packet_end, uint32_t* ot, const p
                             x0 = (int16_t)c0->x; y0 = (int16_t)c0->y;
                             x1 = (int16_t)c1->x; y1 = (int16_t)c1->y;
                             x2 = (int16_t)c2->x; y2 = (int16_t)c2->y;
-                            if (!screen_front_facing_strict(x0, y0, x1, y1, x2, y2))
+                            if (!subdivide && !screen_front_facing_strict(x0, y0, x1, y1, x2, y2))
                                 continue;
-                            /* Floor boundaries use shared projection and
-                             * clipping, not per-triangle geometry inflation. */
-                            if (ent->seam_fill || !authored_floor)
+                            /* Cached meshes meet their fast-path
+                             * neighbours exactly through shared projection
+                             * and clipping; only uncached ones need the
+                             * per-triangle overlap. */
+                            if (ent->seam_fill || (!authored_floor && !static_cached))
                                 SEAM_FILL_EXPAND(x0, y0, x1, y1, x2, y2);
 
                             /* Large front AND rear surfaces use the same
@@ -5080,11 +5110,13 @@ static int draw_entity(char** pri, const char* packet_end, uint32_t* ot, const p
                 }
                 if (!is_viewmodel && !rigid_frame &&
                     ent->vertex_anim_frame_count == 0 &&
-                    (ent->seam_fill || !authored_floor_face(ent, t))) {
+                    (ent->seam_fill ||
+                     (!static_cached && !rigid_cached && !authored_floor_face(ent, t)))) {
                     /* UV-repeat subdivision can leave adjacent exported
-                     * vertices one fixed-point unit apart. At PS1 projection
-                     * precision that becomes a dotted one-pixel background
-                     * seam, so overlap static world triangles by one pixel. */
+                     * vertices one fixed-point unit apart. Cached meshes
+                     * share one projection for them (position_refs); an
+                     * uncached mesh projects each vertex itself, so overlap
+                     * its triangles by one pixel to hide the seam. */
                     SEAM_FILL_EXPAND(
                         tri_x0, tri_y0, tri_x1, tri_y1, tri_x2, tri_y2);
                 }
