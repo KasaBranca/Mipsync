@@ -1,4 +1,5 @@
 #include "../assets/AssetManager.h"
+#include <imgui_internal.h>
 /*
  * Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md).
  * Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.
@@ -211,6 +212,11 @@ void EditorTheme::DrawCanvasBackground(ImDrawList* drawList, ImVec2 min, ImVec2 
 void EditorTheme::DrawFocusRing(ImDrawList* drawList, ImVec2 min, ImVec2 max,
                                 float rounding) {
     if (!drawList)
+        return;
+    // Keyboard focus only: a mouse click also focuses the control, and an
+    // outline after every click is noise. ImGui hides its own nav cursor
+    // after mouse input and shows it after keyboard navigation.
+    if (!GImGui || !GImGui->NavCursorVisible)
         return;
 
     // Godot's editor theme uses a separate, expanded StyleBoxFlat for focus

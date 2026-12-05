@@ -1,6 +1,7 @@
-// FindUpToDateBuild: Play in Emulator reuses the previous PS1 build only while
-// nothing it was built from has changed.
+// FindUpToDateBuild: Play in Emulator reuses the previous PS1 build while the
+// files it was built from have the same content.
 #include "ps1/Ps1Build.h"
+#include "ps1/Ps1BuildStatus.h"
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
@@ -16,23 +17,20 @@ static void Expect(bool condition, const char* what) {
     ++failures;
 }
 
-static void Write(const fs::path& path, fs::file_time_type time) {
+static void Write(const fs::path& path, const char* text) {
     fs::create_directories(path.parent_path());
-    std::ofstream(path) << "x";
-    fs::last_write_time(path, time);
+    std::ofstream(path) << text;
+    // Always newer than anything before: content, not time, has to decide.
+    fs::last_write_time(path, fs::file_time_type::clock::now() + std::chrono::hours(1));
 }
 
 int main() {
     const fs::path root = fs::temp_directory_path() / "mipsync-ps1-build-status";
     fs::remove_all(root);
     const fs::path project = root / "Project", engine = root / "Engine";
-    const auto past = fs::file_time_type::clock::now() - std::chrono::hours(2);
-    const auto built = past + std::chrono::hours(1);
-    const auto later = built + std::chrono::minutes(1);
-
-    Write(project / "scenes" / "Main.nscene", past);
-    Write(engine / "templates" / "ps1" / "starter" / "runtime" / "main.c", past);
-    Write(engine / "MipsyncEngine", past);
+    const fs::path runtime = engine / "templates" / "ps1" / "starter" / "runtime" / "main.c";
+    Write(project / "scenes" / "Main.nscene", "scene");
+    Write(runtime, "runtime");
 
     Ps1BuildRequest request;
     request.projectPath = project.string();
@@ -42,27 +40,27 @@ int main() {
     Expect(!FindUpToDateBuild(request, result), "no build yet");
 
     const fs::path out = project / "Builds" / "PS1" / "My Game" / "out";
-    Write(out / "PSX.EXE", built);
-    Write(out / "game.cue", built);
-    Expect(FindUpToDateBuild(request, result), "fresh build is reused");
+    Write(out / "PSX.EXE", "exe");
+    Write(out / "game.cue", "cue");
+    Expect(!FindUpToDateBuild(request, result), "a build without a stamp is not trusted");
+    WriteBuildStamp(out, ComputeBuildStamp(request));
+    Expect(FindUpToDateBuild(request, result), "a stamped build is reused");
     Expect(result.discCuePath == (out / "game.cue").string(), "reused build's disc image");
 
-    // Files the build does not read do not count.
-    Write(project / "mipsync.log", later);
-    Write(project / "editor_layout.ini", later);
-    Write(project / "Builds" / "PS1" / "My Game" / "build.log", later);
-    Expect(FindUpToDateBuild(request, result), "editor and log files are ignored");
+    // Saved again or reinstalled with the same content: still current.
+    Write(project / "scenes" / "Main.nscene", "scene");
+    Write(runtime, "runtime");
+    Write(project / "mipsync.log", "log");
+    Write(project / "editor_layout.ini", "layout");
+    Expect(FindUpToDateBuild(request, result), "unchanged content and editor files keep the build");
 
-    Write(project / "scenes" / "Main.nscene", later);
+    Write(project / "scenes" / "Main.nscene", "edited");
     Expect(!FindUpToDateBuild(request, result), "an edited scene needs a build");
-    Write(project / "scenes" / "Main.nscene", past);
+    Write(project / "scenes" / "Main.nscene", "scene");
+    Expect(FindUpToDateBuild(request, result), "undoing the edit makes the build current again");
 
-    Write(engine / "templates" / "ps1" / "starter" / "runtime" / "main.c", later);
-    Expect(!FindUpToDateBuild(request, result), "a newer PS1 runtime needs a build");
-    Write(engine / "templates" / "ps1" / "starter" / "runtime" / "main.c", past);
-
-    Write(engine / "MipsyncEngine", later);
-    Expect(!FindUpToDateBuild(request, result), "a newer engine needs a build");
+    Write(runtime, "new runtime");
+    Expect(!FindUpToDateBuild(request, result), "a changed PS1 runtime needs a build");
 
     fs::remove_all(root);
     if (failures == 0) std::printf("PS1 build status tests passed\n");

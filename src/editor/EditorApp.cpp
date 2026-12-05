@@ -3614,10 +3614,10 @@ void EditorApp::DrawPlayTargetDialog() {
     ImGui::Dummy(ImVec2(0.0f, 6.0f * scale));
 
     int chosen = -1;
-    struct Choice { const char* title; const char* detail; const char* key; };
+    struct Choice { const char* title; const char* detail; };
     const Choice choices[2] = {
-        {"Game View", "PC runtime in the editor. Starts at once and shows unsaved edits.", "1"},
-        {"Emulator", "The PS1 build on the bundled PCSX-Redux. Builds only when the project changed.", "2"},
+        {"Game View", "PC runtime in the editor. Starts at once and shows unsaved edits."},
+        {"Emulator", "The PS1 build on the bundled PCSX-Redux. Builds only when the project changed."},
     };
     const float cardWidth = ImGui::GetContentRegionAvail().x;
     const float line = ImGui::GetTextLineHeight();
@@ -3625,7 +3625,7 @@ void EditorApp::DrawPlayTargetDialog() {
     ImDrawList* draw = ImGui::GetWindowDrawList();
     for (int i = 0; i < 2; ++i) {
         ImGui::PushID(i);
-        const float wrap = cardWidth - pad * 2.0f - 28.0f * scale;
+        const float wrap = cardWidth - pad * 2.0f;
         const ImVec2 detailSize = ImGui::CalcTextSize(choices[i].detail, nullptr, false, wrap);
         const float cardHeight = pad * 2.0f + line + 4.0f * scale + detailSize.y;
         const ImVec2 min = ImGui::GetCursorScreenPos();
@@ -3633,19 +3633,13 @@ void EditorApp::DrawPlayTargetDialog() {
         if (ImGui::InvisibleButton("##choice", ImVec2(cardWidth, cardHeight)))
             chosen = i;
         const bool hovered = ImGui::IsItemHovered(), held = ImGui::IsItemActive();
-        const bool preferred = i == m_LastPlayTarget;
         const ImVec4 face = held ? UiTokens::BgTertiary : hovered ? UiTokens::BgHover : UiTokens::BgTertiary;
         const float rounding = 6.0f * scale;
         draw->AddRectFilled(min, max, ImGui::ColorConvertFloat4ToU32(face), rounding);
-        draw->AddRect(min, max, ImGui::ColorConvertFloat4ToU32(preferred ? EditorTheme::Accent : UiTokens::Border),
-                      rounding, 0, preferred ? 1.5f : 1.0f);
         draw->AddText(ImVec2(min.x + pad, min.y + pad), ImGui::ColorConvertFloat4ToU32(EditorTheme::TextPrimary),
                       choices[i].title);
         draw->AddText(nullptr, 0.0f, ImVec2(min.x + pad, min.y + pad + line + 4.0f * scale),
                       ImGui::ColorConvertFloat4ToU32(EditorTheme::TextSecondary), choices[i].detail, nullptr, wrap);
-        const ImVec2 keySize = ImGui::CalcTextSize(choices[i].key);
-        draw->AddText(ImVec2(max.x - pad - keySize.x, min.y + pad),
-                      ImGui::ColorConvertFloat4ToU32(EditorTheme::TextMuted), choices[i].key);
         ImGui::PopID();
         ImGui::Dummy(ImVec2(0.0f, 4.0f * scale));
     }
@@ -3657,10 +3651,6 @@ void EditorApp::DrawPlayTargetDialog() {
                                           AeroButtonKind::Secondary);
     if (ImGui::IsKeyPressed(ImGuiKey_Escape, false))
         cancel = true;
-    if (ImGui::IsKeyPressed(ImGuiKey_1, false) || ImGui::IsKeyPressed(ImGuiKey_Keypad1, false))
-        chosen = 0;
-    if (ImGui::IsKeyPressed(ImGuiKey_2, false) || ImGui::IsKeyPressed(ImGuiKey_Keypad2, false))
-        chosen = 1;
     if (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false))
         chosen = m_LastPlayTarget;
 
