@@ -79,6 +79,14 @@ void mipsync_gte_init(void) {
 
 MATRIX* mipsync_gte_mul_matrix(const MATRIX* left, const MATRIX* right,
                                MATRIX* out) {
+    if (right->m[0][0] == ONE && right->m[1][1] == ONE && right->m[2][2] == ONE &&
+        !right->m[0][1] && !right->m[0][2] && !right->m[1][0] &&
+        !right->m[1][2] && !right->m[2][0] && !right->m[2][1]) {
+        /* Q12 multiplication by ONE preserves each coefficient exactly. */
+        *out = *left;
+        out->t[0] = out->t[1] = out->t[2] = 0;
+        return out;
+    }
     MATRIX result;
     int row, column;
     for (row = 0; row < 3; ++row) {
@@ -101,6 +109,10 @@ MATRIX* mipsync_gte_mul_matrix(const MATRIX* left, const MATRIX* right,
 }
 
 MATRIX* mipsync_gte_rot_matrix(const SVECTOR* rotation, MATRIX* out) {
+    if (rotation->vx == 0 && rotation->vy == 0 && rotation->vz == 0) {
+        *out = (MATRIX){{{ONE,0,0},{0,ONE,0},{0,0,ONE}}, {0,0,0}};
+        return out;
+    }
     const int32_t sx = (int16_t)sin_turn_q12(rotation->vx);
     const int32_t cx = (int16_t)cos_turn_q12(rotation->vx);
     const int32_t sy = (int16_t)sin_turn_q12(rotation->vy);
@@ -141,6 +153,8 @@ MATRIX* mipsync_gte_trans_matrix(MATRIX* matrix, const VECTOR* translation) {
 }
 
 MATRIX* mipsync_gte_scale_matrix(MATRIX* matrix, const VECTOR* scale) {
+    if (scale->vx == ONE && scale->vy == ONE && scale->vz == ONE)
+        return matrix;
     int row;
     for (row = 0; row < 3; ++row) {
         matrix->m[row][0] = clamp_i16(((int64_t)matrix->m[row][0] * scale->vx) >> 12);
