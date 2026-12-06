@@ -25,7 +25,7 @@ constexpr const char* kDefaultSceneTemplate = R"({
       "name": "PS1 Cube",
       "transform": { "position": [0.0, 0.0, 0.0], "rotation": [0.0, 0.0, 0.0], "scale": [1.0, 1.0, 1.0] },
       "meshRenderer": { "primitive": "Cube", "size": 2.0, "material": "builtin/default.nmat" },
-      "mipsScript": { "path": "scripts/Rotator.mips" }
+      "mipsScript": { "path": "assets/scripts/Rotator.c" }
     },
     {
       "id": 2,
@@ -57,29 +57,32 @@ constexpr const char* kDefaultSceneTemplate = R"({
 }
 )";
 
-constexpr const char* kRotatorScriptTemplate = R"(class Rotator : MipsBehaviour
-{
-    public float speed = 90.0;
+constexpr const char* kRotatorScriptTemplate = R"(#include <mipsync.h>
 
-    void Awake()
-    {
-        Log.Info("Rotator awake");
-    }
+/* Spins its object around the Y axis. */
+typedef struct {
+    float speed MP_TOOLTIP("Degrees per second");
+} Rotator;
 
-    void Start()
-    {
-        Log.Info("Rotator ready");
-    }
+MP_DEFAULTS(Rotator) = { .speed = 90.0f };
 
-    void Update()
-    {
-        transform.rotation.y = transform.rotation.y + speed * Time.deltaTime;
-    }
+void Rotator_awake(Rotator* self) {
+    (void)self;
+    mp_log("Rotator awake");
+}
 
-    void OnDestroy()
-    {
-        Log.Info("Rotator destroyed");
-    }
+void Rotator_start(Rotator* self) {
+    (void)self;
+    mp_log("Rotator ready");
+}
+
+void Rotator_update(Rotator* self, float dt) {
+    mp_rotate(mp_self(), mp_vec3(0.0f, self->speed * dt, 0.0f));
+}
+
+void Rotator_on_destroy(Rotator* self) {
+    (void)self;
+    mp_log("Rotator destroyed");
 }
 )";
 
@@ -283,7 +286,7 @@ bool Create(const std::string& parentDir, const std::string& name, ProjectInfo& 
         if (!WriteText(projectPath / "scenes" / "default.nscene", kDefaultSceneTemplate, outError))
             return false;
 
-        if (!WriteText(projectPath / "scripts" / "Rotator.mips", kRotatorScriptTemplate, outError))
+        if (!WriteText(projectPath / "assets" / "scripts" / "Rotator.c", kRotatorScriptTemplate, outError))
             return false;
 
         for (const char* sub : { "assets", "assets/textures", "assets/materials", "assets/prefabs", "assets/models" }) {

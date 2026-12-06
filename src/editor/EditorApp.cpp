@@ -6321,14 +6321,18 @@ Entity* EditorApp::CreateFirstPersonController(Entity* parentForNew) {
     scene.SetPrimaryCamera(*camera);
 
     auto& script = fps->AddComponent<MipsScriptComponent>();
-    script.scriptPath = "assets/scripts/FirstPersonController.mips";
+    // Projects from before C scripting keep their Mips# controller.
+    std::error_code legacyEc;
+    const bool legacy = std::filesystem::exists(
+        PathUtf8::FromString(AssetManager::Get().ToAbsolute("assets/scripts/FirstPersonController.mips")), legacyEc);
+    script.scriptPath = legacy ? "assets/scripts/FirstPersonController.mips" : "assets/scripts/FirstPersonController.c";
     ColliderUtils::EnsureFirstPersonPhysics(*fps);
     // New controllers use a feet-level pivot; legacy controllers retain their
     // existing eye-level collider offset when their built-in script updates.
     fps->GetComponent<ColliderComponent>()->center = { 0.0f, 0.85f, 0.0f };
     std::vector<std::string> errors;
     if (Mips::MipsRuntime::EnsureScriptReady(script, errors)) {
-        const int field = script.module->FindFieldIndex("viewCamera");
+        const int field = script.module->FindFieldIndex(legacy ? "viewCamera" : "view_camera");
         if (field >= 0) script.fieldValues[static_cast<size_t>(field)] = camera->GetID();
     }
     for (const auto& error : errors) MIPSYNC_WARN("FPS controller: {}", error);

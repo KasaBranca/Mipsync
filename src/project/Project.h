@@ -34,7 +34,7 @@ constexpr const char* kProjectFile = "nostalty.project";
 
 bool LoadFromDir(const std::string& projectDir, ProjectInfo& outInfo, std::string& outError);
 bool SaveToDir(const ProjectInfo& info, std::string& outError);
-/// Creates <parentDir>/<name>/ with project file, scenes/default.nscene, scripts/Rotator.mips
+/// Creates <parentDir>/<name>/ with project file, scenes/default.nscene, assets/scripts/Rotator.c
 bool Create(const std::string& parentDir, const std::string& name, ProjectInfo& outInfo, std::string& outError);
 bool IsValidDir(const std::string& dir);
 

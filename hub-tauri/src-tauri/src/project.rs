@@ -14,7 +14,7 @@ const DEFAULT_SCENE: &str = r#"{
       "name": "PS1 Cube",
       "transform": { "position": [0.0, 0.0, 0.0], "rotation": [0.0, 0.0, 0.0], "scale": [1.0, 1.0, 1.0] },
       "meshRenderer": { "primitive": "Cube", "size": 2.0, "material": "builtin/default.nmat" },
-      "mipsScript": { "path": "scripts/Rotator.mips" }
+      "mipsScript": { "path": "assets/scripts/Rotator.c" }
     },
     {
       "id": 2,
@@ -46,29 +46,32 @@ const DEFAULT_SCENE: &str = r#"{
 }
 "#;
 
-const ROTATOR_SCRIPT: &str = r#"class Rotator : MipsBehaviour
-{
-    public float speed = 90.0;
+const ROTATOR_SCRIPT: &str = r#"#include <mipsync.h>
 
-    void Awake()
-    {
-        Log.Info("Rotator awake");
-    }
+/* Spins its object around the Y axis. */
+typedef struct {
+    float speed MP_TOOLTIP("Degrees per second");
+} Rotator;
 
-    void Start()
-    {
-        Log.Info("Rotator ready");
-    }
+MP_DEFAULTS(Rotator) = { .speed = 90.0f };
 
-    void Update()
-    {
-        transform.rotation.y = transform.rotation.y + speed * Time.deltaTime;
-    }
+void Rotator_awake(Rotator* self) {
+    (void)self;
+    mp_log("Rotator awake");
+}
 
-    void OnDestroy()
-    {
-        Log.Info("Rotator destroyed");
-    }
+void Rotator_start(Rotator* self) {
+    (void)self;
+    mp_log("Rotator ready");
+}
+
+void Rotator_update(Rotator* self, float dt) {
+    mp_rotate(mp_self(), mp_vec3(0.0f, self->speed * dt, 0.0f));
+}
+
+void Rotator_on_destroy(Rotator* self) {
+    (void)self;
+    mp_log("Rotator destroyed");
 }
 "#;
 
@@ -210,7 +213,7 @@ pub fn create(parent_dir: &str, name: &str, engine_version: &str) -> Result<Proj
         DEFAULT_SCENE,
     )?;
     write_text(
-        &PathBuf::from(&info.path).join("scripts/Rotator.mips"),
+        &PathBuf::from(&info.path).join("assets/scripts/Rotator.c"),
         ROTATOR_SCRIPT,
     )?;
 

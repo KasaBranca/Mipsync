@@ -140,11 +140,10 @@ Engine::Engine(const std::string& projectPath, EngineLaunchMode launchMode,
 
     if (builtinScriptsUpdated) {
         m_MipsRuntime->ResetScriptsByFileName(*m_Scene, "FirstPersonController.mips");
+        m_MipsRuntime->ResetScriptsByFileName(*m_Scene, "FirstPersonController.c");
     }
 
     m_MipsRuntime->SyncEditSnapshot(*m_Scene);
-
-    if (!IsPlayerMode()) Mips::RunMipsPhase1Tests();
 
     m_Editor = std::make_unique<EditorApp>(this);
     if (m_LaunchMode == EngineLaunchMode::Player)
@@ -172,6 +171,7 @@ bool Engine::EnsureBuiltinScripts() {
     namespace fs = std::filesystem;
     const fs::path scriptsDir = PathUtf8::FromString(m_ProjectPath) / "assets" / "scripts";
     const fs::path fpsPath = scriptsDir / "FirstPersonController.mips";
+    const fs::path fpsCPath = scriptsDir / "FirstPersonController.c";
 
     // Older engine-managed scripts migrate automatically. A project-owned
     // script without the builtin marker must never be overwritten by name.
@@ -317,7 +317,7 @@ class FirstPersonController : MipsBehaviour
             std::ifstream existing(path);
             std::string firstLine;
             std::getline(existing, firstLine);
-            if (firstLine.rfind("// @mipsync-builtin v", 0) == 0 &&
+            if (firstLine.rfind("// @mipsync-builtin ", 0) == 0 &&
                 firstLine.find(marker) == std::string::npos)
                 needsWrite = true;
         }
@@ -335,7 +335,22 @@ class FirstPersonController : MipsBehaviour
     };
 
     bool updated = false;
-    updated |= writeIfMissingOrStale(fpsPath, kFpsScriptVersion, kFpsScript);
+    std::error_code existsEc;
+    if (fs::exists(fpsPath, existsEc)) {
+        // Projects made before C scripting keep their Mips# controller.
+        updated |= writeIfMissingOrStale(fpsPath, kFpsScriptVersion, kFpsScript);
+        return updated;
+    }
+    // Everything else gets the C controller, kept in sync with the sample
+    // shipped next to the editor (the marker carries the sample's hash).
+    std::ifstream sampleFile(GetBundledResourcesDirectory() / "scripting" / "samples" / "FirstPersonController.c",
+                             std::ios::binary);
+    if (!sampleFile.is_open()) return updated;
+    std::string sample((std::istreambuf_iterator<char>(sampleFile)), std::istreambuf_iterator<char>());
+    if (sample.rfind("/* SPDX", 0) == 0) sample.erase(0, sample.find('\n') + 1);
+    const std::string marker = "// @mipsync-builtin c-" + std::to_string(std::hash<std::string>{}(sample) % 1000000007ULL);
+    const std::string content = marker + " (engine-managed; remove this line to edit freely)\n" + sample;
+    updated |= writeIfMissingOrStale(fpsCPath, (marker + " (").c_str(), content.c_str());
     return updated;
 }
 
@@ -346,7 +361,7 @@ void Engine::SetupDefaultScene() {
     renderer.SetPrimitive("Cube", 2.0f);
     auto& mipsScript = cubeEntity->AddComponent<MipsScriptComponent>();
     // New projects write the script to scripts/Rotator.mips (Project::Create).
-    mipsScript.scriptPath = "scripts/Rotator.mips";
+    mipsScript.scriptPath = "assets/scripts/Rotator.c";
 
     // Create a plane
     auto planeEntity = m_Scene->CreateEntity("Floor");

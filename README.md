@@ -189,29 +189,36 @@ Save on memory cards, Raycast, BIOS Quit and runtime audio clip selection.
 See [native export and platform API behavior](docs/NativePS1.md) for usage,
 capacity limits and validation. Included in Mipsync 1.0.0f1.
 
-## Mips# scripting
+## Scripting in C
 
-Mips# is Mipsync's deterministic gameplay language. Scripts are components with Inspector-exposed fields and familiar lifecycle methods, compiled through a shared frontend: bytecode for Editor/PC and native C/MIPS for PS1 export.
+Scripts are C components: the struct named after the file is the component's
+state (its fields appear in the Inspector) and `<Type>_<event>` functions are
+its events. The same file runs in editor Play and PC games (compiled by the
+bundled Zig/Clang, reloaded on save) and on the PS1 (bundled PSn00bSDK GCC).
 
-```csharp
-class Rotator : MipsBehaviour
-{
-    public float speed = 90.0;
+```c
+#include <mipsync.h>
 
-    void Update()
-    {
-        transform.rotation.y =
-            transform.rotation.y + speed * Time.deltaTime;
-    }
+typedef struct {
+    float speed MP_TOOLTIP("Degrees per second");
+} Rotator;
+
+MP_DEFAULTS(Rotator) = { .speed = 90.0f };
+
+void Rotator_update(Rotator* self, float dt) {
+    mp_rotate(mp_self(), mp_vec3(0.0f, self->speed * dt, 0.0f));
 }
 ```
 
-Mips# intentionally targets a practical gameplay subset instead of pretending to be the full .NET runtime, keeping the language and engine API practical for both editor and console execution.
+Completion and errors work in any clangd editor, and C libraries can be used
+as they are. See [C scripting](docs/CScripting.md).
 
-To remove an object from a trigger callback, use `Destroy(gameObject)` or
-`Destroy(Physics.otherEntityId)`. See [object destruction and trigger examples](docs/ObjectDestruction.md).
-See [object references and distance](docs/ObjectReferences.md) for Inspector references,
-`Scene.Find`, `target.GetComponent<T>()`, and `Vector3.Distance`.
+### Mips# (legacy)
+
+Mips#, the earlier C#-like language, is still supported: choose it in
+Preferences > Scripting, and mix both languages in one project. See
+[object destruction](docs/ObjectDestruction.md) and
+[object references](docs/ObjectReferences.md) for its API.
 
 ## Live command platform
 

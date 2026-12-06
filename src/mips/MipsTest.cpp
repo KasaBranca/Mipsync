@@ -28,17 +28,6 @@
 
 namespace MipsyncEngine::Mips {
 
-void RunMipsPhase1Tests() {
-    std::vector<std::string> errors;
-    if (auto module = MipsRuntime::CompileScriptFile("Rotator.mips", errors)) {
-        MIPSYNC_INFO("[Mips#] Rotator OK ({} method(s), {} field(s))",
-                      module->methods.size(), module->fields.size());
-    } else {
-        for (const auto& err : errors)
-            MIPSYNC_WARN("[Mips#] {}", err);
-    }
-}
-
 static bool TestMuiBindings(std::string& error) {
     namespace fs = std::filesystem;
     auto& assets = AssetManager::Get();
