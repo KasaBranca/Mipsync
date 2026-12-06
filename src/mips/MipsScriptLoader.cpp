@@ -2,6 +2,7 @@
 #include "Compiler.h"
 #include "Lexer.h"
 #include "Parser.h"
+#include "../scripting/CScript.h"
 #include "../core/AssetFiles.h"
 #include "../assets/AssetManager.h"
 #include <fstream>
@@ -90,6 +91,8 @@ std::shared_ptr<CompiledModule> MipsScriptLoader::CompileFile(
         return nullptr;
     }
 
+    if (CScript::IsCScriptPath(PathUtf8::ToString(resolved)) && !AssetFiles::IsPackedPath(resolved))
+        return CScript::Reflect(resolved, errors);
     if(AssetFiles::IsPackedPath(resolved)) {
         try{return DeserializePlayerModule(AssetFiles::Read(resolved));}
         catch(const std::exception& e){errors.push_back(e.what());return nullptr;}

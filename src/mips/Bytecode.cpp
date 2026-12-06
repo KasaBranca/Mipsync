@@ -19,6 +19,12 @@ std::vector<uint8_t> SerializePlayerModule(const CompiledModule& m) {
              {"rangeMax",a.rangeMax},{"hasMin",a.hasMin},{"minimum",a.minimum}}});
     }
     for(const auto& f:m.methods)j["methods"].push_back({f.name,f.returnType,Json::binary(f.code),f.localCount,f.parameterCount,f.isPublic});
+    if(m.cScript) {
+        const auto& c=*m.cScript;Json fields=Json::array(),methods=Json::array();
+        for(const auto& f:c.fields)fields.push_back({f.name,f.cType,f.kind,f.moduleField});
+        for(const auto& f:c.methods)methods.push_back({f.cName,f.name,f.parameterCount});
+        j["c"]={{"type",c.typeName},{"defaults",c.hasDefaults},{"layout",c.layout},{"fields",fields},{"methods",methods}};
+    }
     std::vector<uint8_t> out={'M','I','P','B','C','0','0','1'};auto body=Json::to_cbor(j);
     out.insert(out.end(),body.begin(),body.end());return out;
 }
@@ -70,6 +76,13 @@ std::shared_ptr<CompiledModule> DeserializePlayerModule(const std::vector<uint8_
         CompiledMethod f;f.name=v.at(0);f.returnType=v.at(1);f.code=v.at(2).get_binary();f.localCount=v.at(3);f.parameterCount=v.at(4);f.isPublic=v.at(5);
         if(f.localCount>65535 || f.parameterCount>f.localCount)throw std::runtime_error("Invalid compiled method locals");
         m->methods.push_back(std::move(f));
+    }
+    if(j.contains("c")) {
+        const auto& cj=j.at("c");auto c=std::make_shared<CScriptInfo>();
+        c->typeName=cj.at("type");c->hasDefaults=cj.at("defaults");c->layout=cj.at("layout");
+        for(const auto& v:cj.at("fields")){CScriptField f;f.name=v.at(0);f.cType=v.at(1);f.kind=v.at(2);f.moduleField=v.at(3);c->fields.push_back(std::move(f));}
+        for(const auto& v:cj.at("methods")){CScriptMethod f;f.cName=v.at(0);f.name=v.at(1);f.parameterCount=v.at(2);c->methods.push_back(std::move(f));}
+        m->language=ScriptLanguage::C;m->cScript=std::move(c);
     }
     return m;
 }

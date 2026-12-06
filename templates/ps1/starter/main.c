@@ -48,6 +48,7 @@
 #include "runtime/application.h"
 
 #include "runtime/vm.h"
+#include "runtime/mipsync_c.h"
 
 #include "generated/runtime_limits.h"
 
@@ -250,6 +251,7 @@ static mbc_module* FindModule(unsigned int index) {
 
 static void BindSceneScripts(void) {
     ps1_ui_reset();
+    mipsync_c_reset();
 
     g_instance_count = 0;
 
@@ -299,6 +301,7 @@ static void BindSceneScripts(void) {
 
 
 
+        mipsync_c_bind(inst, binding);
         const mbc_method* awake = mbc_find_method(mod, "Awake");
 
         (void)awake; /* dispatched after every instance has been bound */

@@ -52,8 +52,35 @@ struct PrefabRequirement {
     std::string capacityFieldName;
 };
 
+/// Scripts are written in Mips# (compiled to bytecode here) or in C
+/// (compiled by Clang/GCC; the module then only describes the component).
+enum class ScriptLanguage : uint8_t { MipsSharp = 0, C };
+
+/// How a C script's struct and functions map onto the component.
+struct CScriptField {
+    std::string name;        ///< C member name
+    std::string cType;       ///< as written, e.g. "float", "MpVec3"
+    std::string kind;        ///< float | int | bool | vec3 | entity | audio | prefab
+    int moduleField = -1;    ///< first CompiledModule field (vec3: x, then y, z)
+};
+struct CScriptMethod {
+    std::string cName;       ///< e.g. "Player_on_trigger_enter"
+    std::string name;        ///< component method, e.g. "OnTriggerEnter"
+    int parameterCount = 1;  ///< self, plus dt or the other object
+};
+struct CScriptInfo {
+    std::string typeName;    ///< the struct, also the file stem
+    std::string sourcePath;  ///< absolute .c path
+    bool hasDefaults = false;///< Type__defaults exists (MP_DEFAULTS)
+    std::string layout;      ///< every member "name:type;" - reload keeps state when unchanged
+    std::vector<CScriptField> fields;  ///< serialized members only
+    std::vector<CScriptMethod> methods;
+};
+
 struct CompiledModule {
     std::string className;
+    ScriptLanguage language = ScriptLanguage::MipsSharp;
+    std::shared_ptr<const CScriptInfo> cScript; ///< set for C scripts
     std::vector<CompiledField> fields;
     std::vector<CompiledMethod> methods;
     std::vector<double> numberConstants;

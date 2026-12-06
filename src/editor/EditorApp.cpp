@@ -1,3 +1,4 @@
+#include "../scripting/CScriptHost.h"
 #include "EditorApp.h"
 #include <stb_image_write.h>
 #include "../audio/MidiFile.h"
@@ -2087,6 +2088,11 @@ bool EditorApp::CaptureFramebuffer(Framebuffer& fbo,const std::string& file,std:
 }
 
 void EditorApp::TickAutoPlayOnStart() {
+    // A C script that crashed (bad pointer, ...) stops Play; the editor keeps running.
+    if (m_IsPlaying && CScript::Host::Get().TakeStopRequest()) {
+        StopPlayMode();
+        TriggerBuildToast("A C script crashed; Play was stopped (see Console)", false);
+    }
     if (!m_AutoPlayOnStart || m_AutoPlayTriggered)
         return;
     m_AutoPlayTriggered = true;
@@ -6692,7 +6698,12 @@ std::vector<std::string> EditorApp::CollectProjectScripts() const {
         if (!it->is_regular_file(ec)) continue;
 
         const std::string ext = PathUtf8::ToString(it->path().extension());
-        if (ext != ".mips" && ext != ".MIPS") continue;
+        if (ext != ".mips" && ext != ".MIPS" && ext != ".c") continue;
+        if (ext == ".c") {   // shared C code under lib/ is not a component
+            bool inLib = false;
+            for (const auto& part : fs::relative(it->path(), scriptsPath, ec)) inLib = inLib || part == "lib";
+            if (inLib) continue;
+        }
 
         const fs::path rel = fs::relative(it->path(), rootPath, ec);
         if (ec) { ec.clear(); continue; }
@@ -6820,9 +6831,9 @@ void EditorApp::DrawMipsScriptIdeActions(const std::string& projectRelPath) {
         MipsEditorIntegration::LogValidationResult(projectRelPath, result);
         if (result.success) {
             const std::string cls = result.module ? result.module->className : std::string{"Mips#"};
-            TriggerBuildToast("Mips# OK: " + cls, true);
+            TriggerBuildToast("Script OK: " + cls, true);
         } else {
-            TriggerBuildToast("Mips# compile errors; see Console", false);
+            TriggerBuildToast("Script errors; see Console", false);
             if (!result.diagnostics.empty() && result.diagnostics.front().hasLocation) {
                 const auto& first = result.diagnostics.front();
                 MipsEditorIntegration::OpenScriptInIde(projectRelPath, first.line, first.column);
@@ -6851,9 +6862,9 @@ void EditorApp::DrawMipsScriptIdeMenuItems(const std::string& projectRelPath) {
         MipsEditorIntegration::LogValidationResult(projectRelPath, result);
         if (result.success) {
             const std::string cls = result.module ? result.module->className : std::string{"Mips#"};
-            TriggerBuildToast("Mips# OK: " + cls, true);
+            TriggerBuildToast("Script OK: " + cls, true);
         } else {
-            TriggerBuildToast("Mips# compile errors; see Console", false);
+            TriggerBuildToast("Script errors; see Console", false);
             if (!result.diagnostics.empty() && result.diagnostics.front().hasLocation) {
                 const auto& first = result.diagnostics.front();
                 MipsEditorIntegration::OpenScriptInIde(projectRelPath, first.line, first.column);
@@ -7043,7 +7054,8 @@ void EditorApp::DrawFontAssetInspector(const std::string& projectRelPath) {
 }
 
 void EditorApp::DrawMipsScriptAssetInspector(const std::string& projectRelPath) {
-    ImGui::TextColored(EditorTheme::TextSecondary, "Mips# Script Asset");
+    const bool isC = projectRelPath.size() > 2 && projectRelPath.compare(projectRelPath.size() - 2, 2, ".c") == 0;
+    ImGui::TextColored(EditorTheme::TextSecondary, isC ? "C Script Asset" : "Mips# Script Asset");
     ImGui::TextWrapped("%s", projectRelPath.c_str());
     ImGui::Spacing();
 
@@ -8908,7 +8920,7 @@ void EditorApp::DrawInspectorPanel() {
                         if (!target)
                             ImGui::TextDisabled("Drag a scene object here.");
                         else if (target->GetComponents<MipsScriptComponent>().empty())
-                            ImGui::TextDisabled("The object has no Mips# Script.");
+                            ImGui::TextDisabled("The object has no script.");
 
                         ImGui::EndGroup();
                         ImGui::Separator();
@@ -8957,7 +8969,7 @@ void EditorApp::DrawInspectorPanel() {
                 removeComponent = false;
                 const size_t nameStart = mipsScript->scriptPath.find_last_of("/\\");
                 const std::string scriptTitle = mipsScript->scriptPath.empty()
-                    ? "Mips# Script"
+                    ? "Script"
                     : mipsScript->scriptPath.substr(nameStart == std::string::npos ? 0 : nameStart + 1);
                 const bool open = BeginInspectableComponent(
                     scriptTitle.c_str(), *mipsScript, removeComponent, this,
@@ -8974,7 +8986,7 @@ void EditorApp::DrawInspectorPanel() {
                             return script->scriptPath != mipsScript->scriptPath;
                         });
                     if (DrawAssetReferenceField(this, "Script", AssetKind::Script,
-                                                mipsScript->scriptPath, "None (Mips# Script)")) {
+                                                mipsScript->scriptPath, "None (Script)")) {
                         RecordUndoSnapshot();
                         mipsScript->module.reset();
                         mipsScript->fieldValues.clear();

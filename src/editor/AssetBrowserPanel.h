@@ -199,7 +199,7 @@ private:
     char m_NewControllerName[128] = "NewController.ncontroller";
     char m_NewControllerModelPath[512] = {};
     bool m_NewControllerFromModel = false;
-    char m_NewScriptName[128]   = "NewScript.mips";
+    char m_NewScriptName[128]   = "NewScript";
     char m_NewFolderName[128]   = "NewFolder";
     char m_NewSceneName[128]    = "NewScene.nscene";
     char m_RenameBuffer[256]    = {};

@@ -1,5 +1,6 @@
 #include "../core/PreparationCancellation.h"
 #include "VM.h"
+#include "../scripting/CScriptHost.h"
 #include "../core/Engine.h"
 #include "../core/Log.h"
 #include "../core/Input.h"
@@ -485,6 +486,8 @@ bool VM::RunMethod(ScriptInstance& instance, const std::string& methodName,
         outErrors.push_back("script has no compiled module");
         return false;
     }
+    if (instance.module->cScript)
+        return CScript::Host::Get().Invoke(*this, instance, methodName, outErrors);
 
     const CompiledMethod* method = instance.module->FindMethod(methodName);
     if (!method) {
@@ -1027,868 +1030,10 @@ bool VM::Execute(ScriptInstance& instance, const CompiledMethod& method,
         case OpCode::CallHost: {
             const uint16_t hostId = ReadU16(code, ip);
             const uint8_t argc = ReadU8(code, ip);
-            const HostFunc func = static_cast<HostFunc>(hostId);
-
             std::vector<Value> args(argc);
             for (int i = static_cast<int>(argc) - 1; i >= 0; --i)
                 args[static_cast<size_t>(i)] = Pop();
-
-            auto pushNumber = [&](double n) {
-                Value r; r.tag = Value::Tag::Number; r.number = n; Push(r);
-            };
-            auto activeCameraPlanarAxes = [&]() {
-                glm::vec3 right{ 1.0f, 0.0f, 0.0f };
-                glm::vec3 forward{ 0.0f, 0.0f, -1.0f };
-                Entity* cameraEntity = nullptr;
-                if (m_Scene) {
-                    const uint32_t activeId = m_Scene->GetActiveCameraEntityId();
-                    cameraEntity = activeId != 0 ? m_Scene->FindEntity(activeId) : nullptr;
-                    if (!cameraEntity)
-                        cameraEntity = m_Scene->GetPrimaryCameraEntity();
-                }
-                if (cameraEntity) {
-                    if (auto* cameraComp = cameraEntity->GetComponent<CameraComponent>()) {
-                        right = cameraComp->camera.GetRight();
-                        forward = cameraComp->camera.GetForward();
-                    }
-                }
-
-                right.y = 0.0f;
-                forward.y = 0.0f;
-                if (glm::dot(right, right) > 1e-8f)
-                    right = glm::normalize(right);
-                else
-                    right = { 1.0f, 0.0f, 0.0f };
-                if (glm::dot(forward, forward) > 1e-8f)
-                    forward = glm::normalize(forward);
-                else
-                    forward = { 0.0f, 0.0f, -1.0f };
-                return std::pair<glm::vec3, glm::vec3>{ right, forward };
-            };
-
-            switch (func) {
-            case HostFunc::Log_Info: {
-                std::string message;
-                for (uint8_t i = 0; i < argc; ++i) {
-                    const Value& arg = args[i];
-                    if (arg.tag == Value::Tag::String)
-                        message += ResolveString(arg);
-                    else if (arg.tag == Value::Tag::Number)
-                        message += std::to_string(arg.number);
-                    else if (arg.tag == Value::Tag::Host && arg.host.kind == HostKind::Entity &&
-                             arg.host.entity) {
-                        if (auto* tag = arg.host.entity->GetComponent<TagComponent>())
-                            message += tag->tag;
-                        else
-                            message += "Entity";
-                    }
-                }
-                if (!message.empty())
-                    MIPSYNC_CONSOLE_INFO("{}", message);
-                break;
-            }
-            case HostFunc::Time_DeltaTime:
-                pushNumber(static_cast<double>(m_DeltaTime));
-                break;
-            case HostFunc::Input_GetButton:
-            case HostFunc::Input_GetButtonDown:
-            case HostFunc::Input_GetButtonUp: {
-                bool pressed = false;
-                if (argc >= 1 && args[0].tag == Value::Tag::String) {
-                    const auto name = ResolveString(args[0]);
-                    pressed = func == HostFunc::Input_GetButtonDown ? Input::GetPS1ButtonDown(name) :
-                        func == HostFunc::Input_GetButtonUp ? Input::GetPS1ButtonUp(name) : Input::GetPS1Button(name);
-                }
-                pushNumber(pressed ? 1.0 : 0.0); break;
-            }
-            case HostFunc::Input_GetKey:
-            case HostFunc::Input_GetKeyDown:
-            case HostFunc::Input_GetKeyUp: {
-                bool pressed = false;
-                if (argc >= 1 && args[0].tag == Value::Tag::String) {
-                    const auto name = ResolveString(args[0]);
-                    if (Input::IsPS1Button(name)) {
-                        pressed = func == HostFunc::Input_GetKeyDown ? Input::GetPS1ButtonDown(name) :
-                            func == HostFunc::Input_GetKeyUp ? Input::GetPS1ButtonUp(name) : Input::GetPS1Button(name);
-                        pushNumber(pressed ? 1.0 : 0.0); break;
-                    }
-                    const int code = MapKeyName(name);
-                    if (code >= 0) {
-                        if (func == HostFunc::Input_GetKeyDown)
-                            pressed = Input::IsKeyDown(code);
-                        else if (func == HostFunc::Input_GetKeyUp)
-                            pressed = Input::IsKeyReleased(code);
-                        else
-                            pressed = Input::IsKeyPressed(code);
-                    }
-                }
-                pushNumber(pressed ? 1.0 : 0.0);
-                break;
-            }
-            case HostFunc::Input_GetAxis: {
-                double axis = 0.0;
-                if (argc >= 1 && args[0].tag == Value::Tag::String) {
-                    const std::string name = ResolveString(args[0]);
-                    axis = Input::GetPS1Axis(name);
-                }
-                pushNumber(axis);
-                break;
-            }
-            case HostFunc::Input_MouseDeltaX:
-                pushNumber(static_cast<double>(Input::GetMouseDelta().x));
-                break;
-            case HostFunc::Input_MouseDeltaY:
-                // Screen Y grows downward; negate so mouse-up = positive (look up).
-                pushNumber(static_cast<double>(-Input::GetMouseDelta().y));
-                break;
-            case HostFunc::Input_SetCursorLocked:
-                if (argc >= 1)
-                    Input::SetCursorLocked(NumberValue(args[0]) != 0.0);
-                break;
-            case HostFunc::Input_GetCursorLocked:
-                pushNumber(Input::IsCursorLocked() ? 1.0 : 0.0);
-                break;
-            case HostFunc::Mathf_Sin:
-                pushNumber(std::sin(argc >= 1 ? NumberValue(args[0]) : 0.0));
-                break;
-            case HostFunc::Mathf_Cos:
-                pushNumber(std::cos(argc >= 1 ? NumberValue(args[0]) : 0.0));
-                break;
-            case HostFunc::Mathf_Sqrt: {
-                const double v = argc >= 1 ? NumberValue(args[0]) : 0.0;
-                pushNumber(v >= 0.0 ? std::sqrt(v) : 0.0);
-                break;
-            }
-            case HostFunc::Mathf_Abs:
-                pushNumber(std::fabs(argc >= 1 ? NumberValue(args[0]) : 0.0));
-                break;
-            case HostFunc::Mathf_Clamp: {
-                const double v  = argc >= 1 ? NumberValue(args[0]) : 0.0;
-                const double lo = argc >= 2 ? NumberValue(args[1]) : 0.0;
-                const double hi = argc >= 3 ? NumberValue(args[2]) : 0.0;
-                pushNumber(std::clamp(v, lo, hi));
-                break;
-            }
-            case HostFunc::Mathf_Atan2: {
-                const double y = argc >= 1 ? NumberValue(args[0]) : 0.0;
-                const double x = argc >= 2 ? NumberValue(args[1]) : 0.0;
-                pushNumber(std::atan2(y, x));
-                break;
-            }
-            case HostFunc::Mathf_Min:
-                pushNumber(std::min(argc >= 1 ? NumberValue(args[0]) : 0.0,
-                                    argc >= 2 ? NumberValue(args[1]) : 0.0));
-                break;
-            case HostFunc::Mathf_Max:
-                pushNumber(std::max(argc >= 1 ? NumberValue(args[0]) : 0.0,
-                                    argc >= 2 ? NumberValue(args[1]) : 0.0));
-                break;
-            case HostFunc::Mathf_Lerp: {
-                const double a = argc >= 1 ? NumberValue(args[0]) : 0.0;
-                const double b = argc >= 2 ? NumberValue(args[1]) : 0.0;
-                const double t = std::clamp(argc >= 3 ? NumberValue(args[2]) : 0.0, 0.0, 1.0);
-                pushNumber(a + (b - a) * t);
-                break;
-            }
-            case HostFunc::Mathf_Floor:
-                pushNumber(std::floor(argc >= 1 ? NumberValue(args[0]) : 0.0));
-                break;
-            case HostFunc::Mathf_Ceil:
-                pushNumber(std::ceil(argc >= 1 ? NumberValue(args[0]) : 0.0));
-                break;
-            case HostFunc::Mathf_Round:
-                pushNumber(std::round(argc >= 1 ? NumberValue(args[0]) : 0.0));
-                break;
-            case HostFunc::Mathf_Sign: {
-                const double value = argc >= 1 ? NumberValue(args[0]) : 0.0;
-                pushNumber(value < 0.0 ? -1.0 : (value > 0.0 ? 1.0 : 0.0));
-                break;
-            }
-            case HostFunc::Entity_FromId:
-            case HostFunc::Scene_Find: {
-                Entity* entity = nullptr;
-                if (argc == 1 && m_Scene) {
-                    if (func == HostFunc::Entity_FromId) entity = ResolveEntity(args[0]);
-                    else if (args[0].tag == Value::Tag::String)
-                        for (const auto& candidate : m_Scene->GetEntities()) {
-                            const auto* tag = candidate->GetComponent<TagComponent>();
-                            if (tag && tag->tag == ResolveString(args[0])) { entity = candidate.get(); break; }
-                        }
-                }
-                Value value;
-                if (entity && !IsDestroyPending(entity->GetID())) {
-                    value.tag = Value::Tag::Host; value.host.kind = HostKind::Entity; value.host.entity = entity;
-                }
-                Push(value); break;
-            }
-            case HostFunc::Vector3_Distance: {
-                double ax=0,ay=0,az=0,bx=0,by=0,bz=0;
-                if (argc != 2 || !ReadVec3(args[0],ax,ay,az) || !ReadVec3(args[1],bx,by,bz)) {
-                    outErrors.push_back("Vector3.Distance requires two valid vectors"); Push(Value{}); break;
-                }
-                pushNumber(std::hypot(ax-bx, ay-by, az-bz)); break;
-            }
-            case HostFunc::Vector3_Create: {
-                const double x = argc >= 1 ? NumberValue(args[0]) : 0.0;
-                const double y = argc >= 2 ? NumberValue(args[1]) : 0.0;
-                const double z = argc >= 3 ? NumberValue(args[2]) : 0.0;
-                Push(MakeValueVec3(x, y, z));
-                break;
-            }
-            case HostFunc::Vector3_Add:
-            case HostFunc::Vector3_Sub:
-            case HostFunc::Vector3_Scale: {
-                double ax = 0, ay = 0, az = 0, bx = 0, by = 0, bz = 0;
-                ReadVec3(argc >= 1 ? args[0] : Value{}, ax, ay, az);
-                if (func == HostFunc::Vector3_Scale) {
-                    const double s = argc >= 2 ? NumberValue(args[1]) : 1.0;
-                    Push(MakeValueVec3(ax * s, ay * s, az * s));
-                } else {
-                    ReadVec3(argc >= 2 ? args[1] : Value{}, bx, by, bz);
-                    if (func == HostFunc::Vector3_Add)
-                        Push(MakeValueVec3(ax + bx, ay + by, az + bz));
-                    else
-                        Push(MakeValueVec3(ax - bx, ay - by, az - bz));
-                }
-                break;
-            }
-            case HostFunc::Vector3_Length: {
-                double x = 0, y = 0, z = 0;
-                ReadVec3(argc >= 1 ? args[0] : Value{}, x, y, z);
-                pushNumber(std::sqrt(x * x + y * y + z * z));
-                break;
-            }
-            case HostFunc::Vector3_Normalize: {
-                double x = 0, y = 0, z = 0;
-                ReadVec3(argc >= 1 ? args[0] : Value{}, x, y, z);
-                const double len = std::sqrt(x * x + y * y + z * z);
-                if (len > 1e-8)
-                    Push(MakeValueVec3(x / len, y / len, z / len));
-                else
-                    Push(MakeValueVec3(0.0, 0.0, 0.0));
-                break;
-            }
-            case HostFunc::Vector3_Up:
-                Push(MakeValueVec3(0.0, 1.0, 0.0));
-                break;
-            case HostFunc::Vector3_Forward:
-                Push(MakeValueVec3(0.0, 0.0, -1.0));
-                break;
-            case HostFunc::Vector3_Right:
-                Push(MakeValueVec3(1.0, 0.0, 0.0));
-                break;
-            case HostFunc::Camera_RightX: {
-                const auto axes = activeCameraPlanarAxes();
-                pushNumber(static_cast<double>(axes.first.x));
-                break;
-            }
-            case HostFunc::Camera_RightZ: {
-                const auto axes = activeCameraPlanarAxes();
-                pushNumber(static_cast<double>(axes.first.z));
-                break;
-            }
-            case HostFunc::Camera_ForwardX: {
-                const auto axes = activeCameraPlanarAxes();
-                pushNumber(static_cast<double>(axes.second.x));
-                break;
-            }
-            case HostFunc::Camera_ForwardZ: {
-                const auto axes = activeCameraPlanarAxes();
-                pushNumber(static_cast<double>(axes.second.z));
-                break;
-            }
-            case HostFunc::Camera_Yaw: {
-                const auto axes = activeCameraPlanarAxes();
-                const glm::vec3 forward = axes.second;
-                pushNumber(static_cast<double>(
-                    glm::degrees(std::atan2(-forward.x, -forward.z))));
-                break;
-            }
-            case HostFunc::Camera_RotatePitch: {
-                if (argc < 4 || !m_Scene || !m_Instance) { pushNumber(0); break; }
-                const double id = NumberValue(args[0]);
-                Entity* target = id == 0 ? m_Instance->entity :
-                    std::isfinite(id) && id > 0 && id <= UINT32_MAX ?
-                    m_Scene->FindEntity(static_cast<uint32_t>(id)) : nullptr;
-                auto* transform = GetTransform(target);
-                auto* camera = target ? target->GetComponent<CameraComponent>() : nullptr;
-                if (!transform || !camera) { pushNumber(0); break; }
-                const float minimum = static_cast<float>(NumberValue(args[2]));
-                const float maximum = static_cast<float>(NumberValue(args[3]));
-                transform->rotation.x = std::clamp(transform->rotation.x +
-                    static_cast<float>(NumberValue(args[1])), std::min(minimum, maximum), std::max(minimum, maximum));
-                const glm::mat4 world = m_Scene->GetWorldMatrix(*target);
-                camera->camera.SyncFromWorldMatrix(glm::vec3(world[3]), world);
-                pushNumber(transform->rotation.x);
-                break;
-            }
-            case HostFunc::Camera_Follow: {
-                // Camera.Follow(cameraEntityId, controllerYaw, distance,
-                //               height, lookHeight, sharpness[, pitchOffset])
-                if (argc < 6 || !m_Scene || !m_Instance || !m_Instance->entity) {
-                    pushNumber(0.0);
-                    break;
-                }
-
-                const uint32_t cameraId = static_cast<uint32_t>(
-                    std::max(0.0, std::round(NumberValue(args[0]))));
-                Entity* cameraEntity = cameraId != 0 ? m_Scene->FindEntity(cameraId) : nullptr;
-                auto* cameraTransform = GetTransform(cameraEntity);
-                auto* cameraComponent = cameraEntity
-                    ? cameraEntity->GetComponent<CameraComponent>() : nullptr;
-                auto* targetTransform = GetTransform(m_Instance->entity);
-                if (!cameraTransform || !cameraComponent || !targetTransform) {
-                    pushNumber(0.0);
-                    break;
-                }
-
-                const float yaw = static_cast<float>(NumberValue(args[1]));
-                const float distance = std::max(0.0f, static_cast<float>(NumberValue(args[2])));
-                const float height = static_cast<float>(NumberValue(args[3]));
-                const float lookHeight = static_cast<float>(NumberValue(args[4]));
-                const float sharpness = std::max(0.0f, static_cast<float>(NumberValue(args[5])));
-                const float pitch = argc >= 7
-                    ? static_cast<float>(NumberValue(args[6])) : 0.0f;
-                const float yawRadians = glm::radians(yaw);
-                const float pitchRadians = glm::radians(pitch);
-                const float horizontalDistance = std::cos(pitchRadians) * distance;
-
-                const glm::vec3 targetPosition = targetTransform->position;
-                const glm::vec3 desiredPosition(
-                    targetPosition.x + std::sin(yawRadians) * horizontalDistance,
-                    targetPosition.y + height - std::sin(pitchRadians) * distance,
-                    targetPosition.z + std::cos(yawRadians) * horizontalDistance);
-                const float blend = sharpness <= 0.0f
-                    ? 1.0f : std::clamp(sharpness * m_DeltaTime, 0.0f, 1.0f);
-                const glm::vec3 lookTarget = targetPosition + glm::vec3(0.0f, lookHeight, 0.0f);
-                const glm::vec3 followPosition = glm::mix(
-                    cameraTransform->position, desiredPosition, blend);
-                cameraTransform->position = m_PhysicsWorld && m_PhysicsWorld->IsActive()
-                    ? m_PhysicsWorld->CameraSweep(*m_Scene, *m_Instance->entity, *cameraEntity,
-                                                  lookTarget, followPosition, 1.0f / 6.0f)
-                    : ConstrainFollowCamera(*m_Scene, *m_Instance->entity, *cameraEntity,
-                                            lookTarget, followPosition);
-
-                const glm::vec3 direction = lookTarget - cameraTransform->position;
-                const float horizontal = std::sqrt(direction.x * direction.x +
-                                                   direction.z * direction.z);
-                if (horizontal > 1e-5f || std::abs(direction.y) > 1e-5f) {
-                    cameraTransform->rotation.x = glm::degrees(
-                        std::atan2(direction.y, horizontal));
-                    cameraTransform->rotation.y = glm::degrees(
-                        std::atan2(-direction.x, -direction.z));
-                    cameraTransform->rotation.z = 0.0f;
-                }
-                cameraComponent->camera.SyncFromTransform(
-                    cameraTransform->position, cameraTransform->rotation);
-                pushNumber(1.0);
-                break;
-            }
-            case HostFunc::Physics_IsGrounded: {
-                double grounded = 0.0;
-                if (m_Scene && m_Instance && m_Instance->entity && m_PhysicsWorld && m_PhysicsWorld->IsActive())
-                    grounded = m_PhysicsWorld->IsGrounded(*m_Scene, *m_Instance->entity) ? 1.0 : 0.0;
-                pushNumber(grounded);
-                break;
-            }
-            case HostFunc::Physics_IsGroundedWithin: {
-                const float distance = argc >= 1
-                    ? std::max(0.0f, static_cast<float>(NumberValue(args[0]))) : 0.0f;
-                bool grounded = false;
-                if (m_Scene && m_Instance && m_Instance->entity) {
-                    if (m_PhysicsWorld && m_PhysicsWorld->IsActive())
-                        grounded = m_PhysicsWorld->IsGroundedWithin(*m_Scene, *m_Instance->entity, distance);
-                    else
-                        grounded = IsGroundedWithinDistance(*m_Scene, *m_Instance->entity, distance);
-                }
-                pushNumber(grounded ? 1.0 : 0.0);
-                break;
-            }
-            case HostFunc::Physics_UseCharacterController: {
-                if (m_Instance && m_Instance->entity) {
-                    const bool hadCollider = m_Instance->entity->GetComponent<ColliderComponent>() != nullptr;
-                    ColliderUtils::EnsureFirstPersonPhysics(*m_Instance->entity);
-                    if (!hadCollider && m_Scene && m_PhysicsWorld && m_PhysicsWorld->IsActive())
-                        m_PhysicsWorld->RefreshBodies(*m_Scene);
-                }
-                pushNumber(0.0);
-                break;
-            }
-            case HostFunc::Physics_UseKinematicController: {
-                if (m_Instance && m_Instance->entity) {
-                    auto* rigidbody =
-                        m_Instance->entity->GetComponent<RigidbodyComponent>();
-                    if (!rigidbody)
-                        rigidbody = &m_Instance->entity->AddComponent<RigidbodyComponent>();
-                    rigidbody->characterController = false;
-                    rigidbody->bodyType = RigidbodyType::Kinematic;
-                    rigidbody->useGravity = false;
-                }
-                pushNumber(0.0);
-                break;
-            }
-            case HostFunc::Physics_MoveKinematic: {
-                if (m_Scene && m_Instance && m_Instance->entity && argc >= 3) {
-                    const glm::vec3 velocity{
-                        static_cast<float>(NumberValue(args[0])),
-                        static_cast<float>(NumberValue(args[1])),
-                        static_cast<float>(NumberValue(args[2])),
-                    };
-                    if (!m_PhysicsWorld || !m_PhysicsWorld->MoveKinematic(
-                            *m_Scene, *m_Instance->entity, velocity, m_DeltaTime)) {
-                        const glm::vec3 worldPosition =
-                            m_Scene->GetWorldPosition(*m_Instance->entity);
-                        m_Scene->SetWorldPosition(
-                            *m_Instance->entity, worldPosition + velocity * m_DeltaTime);
-                    }
-                }
-                pushNumber(0.0);
-                break;
-            }
-            case HostFunc::Physics_Move: {
-                // (vx, vy, vz) — linear velocity in m/s, moved now by the PS1 physics.
-                double vx = 0, vy = 0, vz = 0;
-                if (argc >= 1) vx = NumberValue(args[0]);
-                if (argc >= 2) vy = NumberValue(args[1]);
-                if (argc >= 3) vz = NumberValue(args[2]);
-                if (m_Instance && m_Instance->entity) {
-                    const glm::vec3 velocity(
-                        static_cast<float>(vx),
-                        static_cast<float>(vy),
-                        static_cast<float>(vz));
-                    const bool moved = m_Scene && m_PhysicsWorld &&
-                        m_PhysicsWorld->Move(*m_Scene, *m_Instance->entity, velocity, m_DeltaTime);
-                    if (!moved && m_Scene) {
-                        MoveEntityWithSimpleCollision(
-                            *m_Scene, *m_Instance->entity, velocity, m_DeltaTime);
-                    }
-                }
-                pushNumber(0.0);
-                break;
-            }
-            case HostFunc::Physics_Raycast: {
-                double ox = 0, oy = 0, oz = 0, dx = 0, dy = 0, dz = -1.0, maxDist = 1000.0;
-                if (argc >= 1) ox = NumberValue(args[0]);
-                if (argc >= 2) oy = NumberValue(args[1]);
-                if (argc >= 3) oz = NumberValue(args[2]);
-                if (argc >= 4) dx = NumberValue(args[3]);
-                if (argc >= 5) dy = NumberValue(args[4]);
-                if (argc >= 6) dz = NumberValue(args[5]);
-                if (argc >= 7) maxDist = NumberValue(args[6]);
-                double hitId = 0.0;
-                if (m_Scene && m_PhysicsWorld && m_PhysicsWorld->IsActive()) {
-                    hitId = static_cast<double>(m_PhysicsWorld->Raycast(
-                        *m_Scene,
-                        glm::vec3(static_cast<float>(ox), static_cast<float>(oy), static_cast<float>(oz)),
-                        glm::vec3(static_cast<float>(dx), static_cast<float>(dy), static_cast<float>(dz)),
-                        static_cast<float>(maxDist)));
-                } else if (m_Scene) {
-                    const RaycastHit hit = RaycastWorld(
-                        *m_Scene,
-                        glm::vec3(static_cast<float>(ox), static_cast<float>(oy), static_cast<float>(oz)),
-                        glm::vec3(static_cast<float>(dx), static_cast<float>(dy), static_cast<float>(dz)),
-                        static_cast<float>(maxDist));
-                    if (hit.hit && hit.entity)
-                        hitId = static_cast<double>(hit.entity->GetID());
-                }
-                pushNumber(hitId);
-                break;
-            }
-            case HostFunc::Entity_Destroy: {
-                uint32_t id = 0;
-                if (m_Scene && argc == 1) {
-                    const auto& value = args[0];
-                    if (value.tag == Value::Tag::Host && value.host.kind == HostKind::Entity) {
-                        // Compare identity before dereferencing a potentially stale host reference.
-                        for (const auto& entity : m_Scene->GetEntities())
-                            if (entity.get() == value.host.entity) { id = entity->GetID(); break; }
-                    } else if (value.tag == Value::Tag::Number && std::isfinite(value.number) &&
-                               value.number > 0 && value.number <= UINT32_MAX &&
-                               std::floor(value.number) == value.number) {
-                        id = static_cast<uint32_t>(value.number);
-                    }
-                    if (m_Scene->FindEntity(id) && !IsDestroyPending(id))
-                        m_DestroyRequests.push_back(id);
-                }
-                Push(Value{});
-                break;
-            }
-            case HostFunc::Entity_SetActive: {
-                Entity* entity = argc >= 1 ? ResolveEntity(args[0]) : nullptr;
-                const bool makeActive = argc >= 2 ? NumberValue(args[1]) != 0.0 : false;
-                if (entity)
-                    SetEntityActive(*entity, makeActive, true);
-                pushNumber(entity ? 1.0 : 0.0);
-                break;
-            }
-            case HostFunc::Entity_IsActive: {
-                Entity* entity = argc >= 1 ? ResolveEntity(args[0]) : nullptr;
-                pushNumber(entity && entity->IsActive() ? 1.0 : 0.0);
-                break;
-            }
-            case HostFunc::Pool_Register: {
-                const std::string name = argc >= 1 && args[0].tag == Value::Tag::String
-                    ? ResolveString(args[0]) : std::string{};
-                pushNumber(static_cast<double>(RegisterRuntimePool(name)));
-                break;
-            }
-            case HostFunc::Pool_Acquire: {
-                const std::string name = argc >= 1 && args[0].tag == Value::Tag::String
-                    ? ResolveString(args[0]) : std::string{};
-                RuntimePool* pool = FindRuntimePool(name);
-                if (!pool && !name.empty()) {
-                    RegisterRuntimePool(name);
-                    pool = FindRuntimePool(name);
-                }
-                Value result;
-                if (pool && m_Scene) {
-                    for (size_t i = 0; i < pool->entityIds.size(); ++i) {
-                        if (pool->active[i])
-                            continue;
-                        Entity* entity = m_Scene->FindEntity(pool->entityIds[i]);
-                        if (!entity)
-                            continue;
-                        SetEntityActive(*entity, true, true);
-                        pool->active[i] = true;
-                        result.tag = Value::Tag::Host;
-                        result.host.kind = HostKind::Entity;
-                        result.host.entity = entity;
-                        break;
-                    }
-                }
-                Push(result);
-                break;
-            }
-            case HostFunc::Pool_Release: {
-                Entity* entity = argc >= 1 ? ResolveEntity(args[0]) : nullptr;
-                if (entity)
-                    SetEntityActive(*entity, false, true);
-                pushNumber(entity ? 1.0 : 0.0);
-                break;
-            }
-            case HostFunc::Pool_Count: {
-                const std::string name = argc >= 1 && args[0].tag == Value::Tag::String
-                    ? ResolveString(args[0]) : std::string{};
-                const RuntimePool* pool = FindRuntimePool(name);
-                pushNumber(pool ? static_cast<double>(pool->entityIds.size()) : 0.0);
-                break;
-            }
-            case HostFunc::Scene_Prewarm: {
-                const std::string path = argc >= 1 && args[0].tag == Value::Tag::String
-                    ? ResolveString(args[0]) : std::string{};
-                const uint32_t capacity = argc >= 2
-                    ? static_cast<uint32_t>(std::max(0.0, NumberValue(args[1]))) : 0u;
-                if (path.empty())
-                    outErrors.push_back("Scene.Prewarm: prefab is unset.");
-                RecordRuntimePrefab(path, capacity, 0);
-                pushNumber(argc >= 2 ? NumberValue(args[1]) : 0.0);
-                break;
-            }
-            case HostFunc::Scene_Spawn: {
-                const std::string path = argc >= 1 && args[0].tag == Value::Tag::String
-                    ? ResolveString(args[0]) : std::string{};
-                Entity* entity = nullptr;
-                if (path.empty())
-                    outErrors.push_back("Scene.Spawn: prefab is unset.");
-                else if (m_Scene) {
-                    std::string error;
-                    entity = SceneIO::InstantiateFromFile(
-                        *m_Scene, AssetManager::Get().ToAbsolute(path), error);
-                    if (!entity) {
-                        outErrors.push_back("Scene.Spawn failed: " + error);
-                    } else {
-                        const glm::vec3 position(
-                            argc >= 2 ? static_cast<float>(NumberValue(args[1])) : 0.0f,
-                            argc >= 3 ? static_cast<float>(NumberValue(args[2])) : 0.0f,
-                            argc >= 4 ? static_cast<float>(NumberValue(args[3])) : 0.0f);
-                        m_Scene->SetWorldPosition(*entity, position);
-                        std::function<void(Entity&)> enqueue = [&](Entity& e) {
-                            m_SpawnRequests.push_back(e.GetID());
-                            for (uint32_t childId : e.GetChildIDs())
-                                if (Entity* child = m_Scene->FindEntity(childId))
-                                    enqueue(*child);
-                        };
-                        enqueue(*entity);
-                        RecordRuntimePrefab(path, 0, entity->GetID());
-                    }
-                }
-                Value result;
-                if (entity) {
-                    result.tag = Value::Tag::Host;
-                    result.host.kind = HostKind::Entity;
-                    result.host.entity = entity;
-                }
-                Push(result);
-                break;
-            }
-            case HostFunc::Entity_GetId:
-                if (argc >= 1 && args[0].tag == Value::Tag::Host &&
-                    args[0].host.kind == HostKind::Entity && args[0].host.entity)
-                    pushNumber(static_cast<double>(args[0].host.entity->GetID()));
-                else
-                    pushNumber(0.0);
-                break;
-            case HostFunc::Entity_GetName:
-                if (argc >= 1 && args[0].tag == Value::Tag::Host &&
-                    args[0].host.kind == HostKind::Entity && args[0].host.entity) {
-                    std::string entityName = "Entity";
-                    if (auto* tag = args[0].host.entity->GetComponent<TagComponent>())
-                        entityName = tag->tag;
-                    Push(MakeRuntimeString(entityName));
-                }
-                break;
-            case HostFunc::Animator_GetNormalizedTime: {
-                Entity* entity = m_Instance ? m_Instance->entity : nullptr;
-                const bool target = argc >= 1 && args[0].tag == Value::Tag::Host;
-                if (target) entity = EntityFromHost(args[0], nullptr);
-                const size_t nameIndex = target ? 1 : 0;
-                const std::string name = argc > nameIndex ? ResolveString(args[nameIndex]) : std::string{};
-                const auto* animator = entity ? entity->GetComponent<AnimatorComponent>() : nullptr;
-                pushNumber(animator ? GetAnimatorNormalizedTime(*animator, name) : -1.0);
-                break;
-            }
-            case HostFunc::Animator_SetFloat:
-            case HostFunc::Animator_SetBool:
-            case HostFunc::Animator_SetInt:
-            case HostFunc::Animator_SetTrigger:
-            case HostFunc::Animator_SetTriggerHeld:
-            case HostFunc::Animator_ReleaseTrigger: {
-                if (!m_Instance)
-                    break;
-                Entity* entity = m_Instance->entity;
-                const bool triggerCall = func == HostFunc::Animator_SetTrigger ||
-                    func == HostFunc::Animator_SetTriggerHeld ||
-                    func == HostFunc::Animator_ReleaseTrigger;
-                const bool hasTarget = triggerCall ? argc >= 2 : argc >= 3;
-                if (hasTarget)
-                    entity = EntityFromHost(args[0], entity);
-                const size_t nameIdx = hasTarget ? 1 : 0;
-                const size_t valueIdx = hasTarget ? 2 : 1;
-                if (!entity || nameIdx >= args.size() || args[nameIdx].tag != Value::Tag::String)
-                    break;
-                auto* animator = entity->GetComponent<AnimatorComponent>();
-                if (!animator)
-                    break;
-                const std::string paramName = ResolveString(args[nameIdx]);
-                switch (func) {
-                case HostFunc::Animator_SetFloat:
-                    if (valueIdx < args.size())
-                        animator->parameters.floats[paramName] =
-                            static_cast<float>(NumberValue(args[valueIdx]));
-                    break;
-                case HostFunc::Animator_SetBool:
-                    if (valueIdx < args.size())
-                        animator->parameters.bools[paramName] =
-                            NumberValue(args[valueIdx]) != 0.0;
-                    break;
-                case HostFunc::Animator_SetInt:
-                    if (valueIdx < args.size())
-                        animator->parameters.ints[paramName] =
-                            static_cast<int>(NumberValue(args[valueIdx]));
-                    break;
-                case HostFunc::Animator_SetTrigger:
-                    animator->parameters.triggers[paramName] = true;
-                    animator->heldTriggers.erase(paramName);
-                    break;
-                case HostFunc::Animator_SetTriggerHeld:
-                    animator->parameters.triggers[paramName] = true;
-                    animator->heldTriggers.insert(paramName);
-                    break;
-                case HostFunc::Animator_ReleaseTrigger:
-                    animator->parameters.triggers[paramName] = false;
-                    animator->heldTriggers.erase(paramName);
-                    break;
-                default:
-                    break;
-                }
-                break;
-            }
-            case HostFunc::AudioSource_Play:
-            case HostFunc::AudioSource_Stop:
-            case HostFunc::AudioSource_Pause:
-            case HostFunc::AudioSource_UnPause: {
-                Entity* entity = m_Instance ? m_Instance->entity : nullptr;
-                if (argc >= 1)
-                    entity = AudioEntityFromHost(args[0], nullptr);
-                bool result = false;
-                if (entity && entity->GetComponent<AudioSourceComponent>()) {
-                    AudioSystem& audioSystem = Engine::Get().GetAudioSystem();
-                    if (func == HostFunc::AudioSource_Play) {
-                        result = audioSystem.Play(*m_Scene, entity->GetID(),
-                                                  Engine::Get().GetProjectPath());
-                    } else if (func == HostFunc::AudioSource_Stop) {
-                        audioSystem.Stop(entity->GetID());
-                        result = true;
-                    } else if (func == HostFunc::AudioSource_Pause) {
-                        audioSystem.Pause(entity->GetID());
-                        result = true;
-                    } else {
-                        audioSystem.Resume(entity->GetID());
-                        result = true;
-                    }
-                }
-                pushNumber(result ? 1.0 : 0.0);
-                break;
-            }
-            case HostFunc::AudioSource_SetClip:
-            case HostFunc::AudioSource_SetVolume:
-            case HostFunc::AudioSource_SetLoop:
-            case HostFunc::AudioSource_SetMute:
-            case HostFunc::AudioSource_SetPlayOnAwake:
-            case HostFunc::AudioSource_SetEnabled: {
-                Entity* entity = argc >= 1 ? AudioEntityFromHost(args[0], nullptr) : nullptr;
-                auto* audio = entity ? entity->GetComponent<AudioSourceComponent>() : nullptr;
-                if (audio && argc >= 2) {
-                    if (func == HostFunc::AudioSource_SetClip && args[1].tag == Value::Tag::String) {
-                        Engine::Get().GetAudioSystem().Stop(entity->GetID());
-                        audio->clipPath = ResolveString(args[1]);
-                    } else if (func == HostFunc::AudioSource_SetVolume) {
-                        audio->volume = std::clamp(static_cast<float>(NumberValue(args[1])), 0.0f, 1.0f);
-                    } else if (func == HostFunc::AudioSource_SetLoop) {
-                        audio->loop = NumberValue(args[1]) != 0.0;
-                    } else if (func == HostFunc::AudioSource_SetMute) {
-                        audio->mute = NumberValue(args[1]) != 0.0;
-                    } else if (func == HostFunc::AudioSource_SetPlayOnAwake) {
-                        audio->playOnAwake = NumberValue(args[1]) != 0.0;
-                    } else if (func == HostFunc::AudioSource_SetEnabled) {
-                        audio->enabled = NumberValue(args[1]) != 0.0;
-                        if (!audio->enabled)
-                            Engine::Get().GetAudioSystem().Stop(entity->GetID());
-                    }
-                }
-                pushNumber(audio ? 1.0 : 0.0);
-                break;
-            }
-            case HostFunc::Scene_Load: {
-                if (argc >= 1 && args[0].tag == Value::Tag::String)
-                    Engine::Get().RequestSceneLoad(ResolveString(args[0]));
-                break;
-            }
-            case HostFunc::UI_SetTextVisible: {
-                Entity* target = argc >= 2 && m_Scene
-                    ? ResolveEntity(args[0]) : nullptr;
-                auto* text = target ? target->GetComponent<UITextComponent>() : nullptr;
-                if (text) text->enabled = IsTruthy(args[1]);
-                pushNumber(text ? 1.0 : 0.0);
-                break;
-            }
-            case HostFunc::UI_SetText:
-            case HostFunc::UI_SetTextNumber: {
-                Entity* target=argc>=2&&m_Scene?ResolveEntity(args[0]):nullptr;
-                auto* text=target?target->GetComponent<UITextComponent>():nullptr;
-                std::string value;
-                if(func==HostFunc::UI_SetTextNumber&&argc>=2){
-                    value=std::to_string(static_cast<int>(std::clamp(NumberValue(args[1]),-32768.,32767.)));
-                    // Optional format: the first "{0}" is replaced by the number.
-                    if(argc>=3&&args[2].tag==Value::Tag::String){
-                        std::string format=ResolveString(args[2]);
-                        const size_t slot=format.find("{0}");
-                        value=slot==std::string::npos?format:format.replace(slot,3,value);
-                    }
-                }
-                else if(argc>=2&&args[1].tag==Value::Tag::String)value=ResolveString(args[1]);
-                else text=nullptr;
-                if(value.size()>=MIPSYNC_UI_TEXT_BYTES)text=nullptr;
-                if(text)text->text=value;
-                pushNumber(text?1:0);break;
-            }
-            case HostFunc::UI_SetColor: {
-                Entity* target=argc>=5&&m_Scene?ResolveEntity(args[0]):nullptr;
-                auto* text=target?target->GetComponent<UITextComponent>():nullptr;
-                auto* image=target?target->GetComponent<UIImageComponent>():nullptr;
-                if(text||image){glm::vec4 color;for(int i=0;i<4;++i)color[i]=static_cast<float>(std::clamp(NumberValue(args[i+1]),0.,1.));if(text)text->color=color;if(image)image->color=color;}
-                pushNumber(text||image?1:0);break;
-            }
-            case HostFunc::UI_SetImageVisible: {
-                Entity* target = argc >= 2 && m_Scene
-                    ? ResolveEntity(args[0]) : nullptr;
-                auto* image = target ? target->GetComponent<UIImageComponent>() : nullptr;
-                if (image) image->enabled = IsTruthy(args[1]);
-                pushNumber(image ? 1.0 : 0.0);
-                break;
-            }
-            case HostFunc::Scene_LoadBuildIndex: {
-                if (argc >= 1)
-                    Engine::Get().RequestSceneLoadBuildIndex(static_cast<int>(NumberValue(args[0])));
-                break;
-            }
-            case HostFunc::Application_Quit:
-                Engine::Get().RequestQuit();
-                break;
-            case HostFunc::Save_GetInt: {
-                const std::string key = (argc >= 1 && args[0].tag == Value::Tag::String)
-                    ? ResolveString(args[0]) : "";
-                const int def = (argc >= 2) ? static_cast<int>(NumberValue(args[1])) : 0;
-                pushNumber(static_cast<double>(GameSave::Get().GetInt(key, def)));
-                break;
-            }
-            case HostFunc::Save_SetInt: {
-                if (argc >= 2 && args[0].tag == Value::Tag::String)
-                    GameSave::Get().SetInt(ResolveString(args[0]), static_cast<int>(NumberValue(args[1])));
-                break;
-            }
-            case HostFunc::Save_GetFloat: {
-                const std::string key = (argc >= 1 && args[0].tag == Value::Tag::String)
-                    ? ResolveString(args[0]) : "";
-                const float def = (argc >= 2) ? static_cast<float>(NumberValue(args[1])) : 0.0f;
-                pushNumber(static_cast<double>(GameSave::Get().GetFloat(key, def)));
-                break;
-            }
-            case HostFunc::Save_SetFloat: {
-                if (argc >= 2 && args[0].tag == Value::Tag::String)
-                    GameSave::Get().SetFloat(ResolveString(args[0]),
-                                             static_cast<float>(NumberValue(args[1])));
-                break;
-            }
-            case HostFunc::Save_GetBool: {
-                const std::string key = (argc >= 1 && args[0].tag == Value::Tag::String)
-                    ? ResolveString(args[0]) : "";
-                const bool def = (argc >= 2) ? (NumberValue(args[1]) != 0.0) : false;
-                pushNumber(GameSave::Get().GetBool(key, def) ? 1.0 : 0.0);
-                break;
-            }
-            case HostFunc::Save_SetBool: {
-                if (argc >= 2 && args[0].tag == Value::Tag::String)
-                    GameSave::Get().SetBool(ResolveString(args[0]), NumberValue(args[1]) != 0.0);
-                break;
-            }
-            case HostFunc::Save_GetString: {
-                const std::string key = (argc >= 1 && args[0].tag == Value::Tag::String)
-                    ? ResolveString(args[0]) : "";
-                const std::string def = (argc >= 2 && args[1].tag == Value::Tag::String)
-                    ? ResolveString(args[1]) : "";
-                Push(MakeRuntimeString(GameSave::Get().GetString(key, def)));
-                break;
-            }
-            case HostFunc::Save_SetString: {
-                if (argc >= 2 && args[0].tag == Value::Tag::String && args[1].tag == Value::Tag::String)
-                    GameSave::Get().SetString(ResolveString(args[0]), ResolveString(args[1]));
-                break;
-            }
-            case HostFunc::Save_Write:
-            case HostFunc::Save_Read: {
-                bool ok = false;
-                if (argc >= 1 && args[0].tag == Value::Tag::String) {
-                    const std::string filePath = ResolveSavePath(ResolveString(args[0]));
-                    std::error_code ec;
-                    std::filesystem::create_directories(
-                        PathUtf8::FromString(filePath).parent_path(), ec);
-                    std::string err;
-                    ok = (func == HostFunc::Save_Write)
-                        ? GameSave::Get().SaveToFile(filePath, err)
-                        : GameSave::Get().LoadFromFile(filePath, err);
-                    if (!ok)
-                        MIPSYNC_CONSOLE_WARN("Save {} failed: {}",
-                                             func == HostFunc::Save_Write ? "write" : "read",
-                                             err);
-                }
-                pushNumber(ok ? 1.0 : 0.0);
-                break;
-            }
-            case HostFunc::Physics_OtherEntityId:
-                pushNumber(static_cast<double>(m_PhysicsOtherEntityId));
-                break;
-            }
+            ExecuteHostCall(static_cast<HostFunc>(hostId), args, outErrors);
             break;
         }
         case OpCode::Return:
@@ -2062,6 +1207,889 @@ bool VM::Execute(ScriptInstance& instance, const CompiledMethod& method,
     }
 
     return true;
+}
+
+void VM::ExecuteHostCall(HostFunc func, std::vector<Value>& args, std::vector<std::string>& outErrors) {
+    const uint8_t argc = static_cast<uint8_t>(args.size());
+
+    auto pushNumber = [&](double n) {
+        Value r; r.tag = Value::Tag::Number; r.number = n; Push(r);
+    };
+    auto activeCameraPlanarAxes = [&]() {
+        glm::vec3 right{ 1.0f, 0.0f, 0.0f };
+        glm::vec3 forward{ 0.0f, 0.0f, -1.0f };
+        Entity* cameraEntity = nullptr;
+        if (m_Scene) {
+            const uint32_t activeId = m_Scene->GetActiveCameraEntityId();
+            cameraEntity = activeId != 0 ? m_Scene->FindEntity(activeId) : nullptr;
+            if (!cameraEntity)
+                cameraEntity = m_Scene->GetPrimaryCameraEntity();
+        }
+        if (cameraEntity) {
+            if (auto* cameraComp = cameraEntity->GetComponent<CameraComponent>()) {
+                right = cameraComp->camera.GetRight();
+                forward = cameraComp->camera.GetForward();
+            }
+        }
+
+        right.y = 0.0f;
+        forward.y = 0.0f;
+        if (glm::dot(right, right) > 1e-8f)
+            right = glm::normalize(right);
+        else
+            right = { 1.0f, 0.0f, 0.0f };
+        if (glm::dot(forward, forward) > 1e-8f)
+            forward = glm::normalize(forward);
+        else
+            forward = { 0.0f, 0.0f, -1.0f };
+        return std::pair<glm::vec3, glm::vec3>{ right, forward };
+    };
+
+    switch (func) {
+    case HostFunc::Log_Info: {
+        std::string message;
+        for (uint8_t i = 0; i < argc; ++i) {
+            const Value& arg = args[i];
+            if (arg.tag == Value::Tag::String)
+                message += ResolveString(arg);
+            else if (arg.tag == Value::Tag::Number)
+                message += std::to_string(arg.number);
+            else if (arg.tag == Value::Tag::Host && arg.host.kind == HostKind::Entity &&
+                     arg.host.entity) {
+                if (auto* tag = arg.host.entity->GetComponent<TagComponent>())
+                    message += tag->tag;
+                else
+                    message += "Entity";
+            }
+        }
+        if (!message.empty())
+            MIPSYNC_CONSOLE_INFO("{}", message);
+        break;
+    }
+    case HostFunc::Time_DeltaTime:
+        pushNumber(static_cast<double>(m_DeltaTime));
+        break;
+    case HostFunc::Input_GetButton:
+    case HostFunc::Input_GetButtonDown:
+    case HostFunc::Input_GetButtonUp: {
+        bool pressed = false;
+        if (argc >= 1 && args[0].tag == Value::Tag::String) {
+            const auto name = ResolveString(args[0]);
+            pressed = func == HostFunc::Input_GetButtonDown ? Input::GetPS1ButtonDown(name) :
+                func == HostFunc::Input_GetButtonUp ? Input::GetPS1ButtonUp(name) : Input::GetPS1Button(name);
+        }
+        pushNumber(pressed ? 1.0 : 0.0); break;
+    }
+    case HostFunc::Input_GetKey:
+    case HostFunc::Input_GetKeyDown:
+    case HostFunc::Input_GetKeyUp: {
+        bool pressed = false;
+        if (argc >= 1 && args[0].tag == Value::Tag::String) {
+            const auto name = ResolveString(args[0]);
+            if (Input::IsPS1Button(name)) {
+                pressed = func == HostFunc::Input_GetKeyDown ? Input::GetPS1ButtonDown(name) :
+                    func == HostFunc::Input_GetKeyUp ? Input::GetPS1ButtonUp(name) : Input::GetPS1Button(name);
+                pushNumber(pressed ? 1.0 : 0.0); break;
+            }
+            const int code = MapKeyName(name);
+            if (code >= 0) {
+                if (func == HostFunc::Input_GetKeyDown)
+                    pressed = Input::IsKeyDown(code);
+                else if (func == HostFunc::Input_GetKeyUp)
+                    pressed = Input::IsKeyReleased(code);
+                else
+                    pressed = Input::IsKeyPressed(code);
+            }
+        }
+        pushNumber(pressed ? 1.0 : 0.0);
+        break;
+    }
+    case HostFunc::Input_GetAxis: {
+        double axis = 0.0;
+        if (argc >= 1 && args[0].tag == Value::Tag::String) {
+            const std::string name = ResolveString(args[0]);
+            axis = Input::GetPS1Axis(name);
+        }
+        pushNumber(axis);
+        break;
+    }
+    case HostFunc::Input_MouseDeltaX:
+        pushNumber(static_cast<double>(Input::GetMouseDelta().x));
+        break;
+    case HostFunc::Input_MouseDeltaY:
+        // Screen Y grows downward; negate so mouse-up = positive (look up).
+        pushNumber(static_cast<double>(-Input::GetMouseDelta().y));
+        break;
+    case HostFunc::Input_SetCursorLocked:
+        if (argc >= 1)
+            Input::SetCursorLocked(NumberValue(args[0]) != 0.0);
+        break;
+    case HostFunc::Input_GetCursorLocked:
+        pushNumber(Input::IsCursorLocked() ? 1.0 : 0.0);
+        break;
+    case HostFunc::Mathf_Sin:
+        pushNumber(std::sin(argc >= 1 ? NumberValue(args[0]) : 0.0));
+        break;
+    case HostFunc::Mathf_Cos:
+        pushNumber(std::cos(argc >= 1 ? NumberValue(args[0]) : 0.0));
+        break;
+    case HostFunc::Mathf_Sqrt: {
+        const double v = argc >= 1 ? NumberValue(args[0]) : 0.0;
+        pushNumber(v >= 0.0 ? std::sqrt(v) : 0.0);
+        break;
+    }
+    case HostFunc::Mathf_Abs:
+        pushNumber(std::fabs(argc >= 1 ? NumberValue(args[0]) : 0.0));
+        break;
+    case HostFunc::Mathf_Clamp: {
+        const double v  = argc >= 1 ? NumberValue(args[0]) : 0.0;
+        const double lo = argc >= 2 ? NumberValue(args[1]) : 0.0;
+        const double hi = argc >= 3 ? NumberValue(args[2]) : 0.0;
+        pushNumber(std::clamp(v, lo, hi));
+        break;
+    }
+    case HostFunc::Mathf_Atan2: {
+        const double y = argc >= 1 ? NumberValue(args[0]) : 0.0;
+        const double x = argc >= 2 ? NumberValue(args[1]) : 0.0;
+        pushNumber(std::atan2(y, x));
+        break;
+    }
+    case HostFunc::Mathf_Min:
+        pushNumber(std::min(argc >= 1 ? NumberValue(args[0]) : 0.0,
+                            argc >= 2 ? NumberValue(args[1]) : 0.0));
+        break;
+    case HostFunc::Mathf_Max:
+        pushNumber(std::max(argc >= 1 ? NumberValue(args[0]) : 0.0,
+                            argc >= 2 ? NumberValue(args[1]) : 0.0));
+        break;
+    case HostFunc::Mathf_Lerp: {
+        const double a = argc >= 1 ? NumberValue(args[0]) : 0.0;
+        const double b = argc >= 2 ? NumberValue(args[1]) : 0.0;
+        const double t = std::clamp(argc >= 3 ? NumberValue(args[2]) : 0.0, 0.0, 1.0);
+        pushNumber(a + (b - a) * t);
+        break;
+    }
+    case HostFunc::Mathf_Floor:
+        pushNumber(std::floor(argc >= 1 ? NumberValue(args[0]) : 0.0));
+        break;
+    case HostFunc::Mathf_Ceil:
+        pushNumber(std::ceil(argc >= 1 ? NumberValue(args[0]) : 0.0));
+        break;
+    case HostFunc::Mathf_Round:
+        pushNumber(std::round(argc >= 1 ? NumberValue(args[0]) : 0.0));
+        break;
+    case HostFunc::Mathf_Sign: {
+        const double value = argc >= 1 ? NumberValue(args[0]) : 0.0;
+        pushNumber(value < 0.0 ? -1.0 : (value > 0.0 ? 1.0 : 0.0));
+        break;
+    }
+    case HostFunc::Entity_FromId:
+    case HostFunc::Scene_Find: {
+        Entity* entity = nullptr;
+        if (argc == 1 && m_Scene) {
+            if (func == HostFunc::Entity_FromId) entity = ResolveEntity(args[0]);
+            else if (args[0].tag == Value::Tag::String)
+                for (const auto& candidate : m_Scene->GetEntities()) {
+                    const auto* tag = candidate->GetComponent<TagComponent>();
+                    if (tag && tag->tag == ResolveString(args[0])) { entity = candidate.get(); break; }
+                }
+        }
+        Value value;
+        if (entity && !IsDestroyPending(entity->GetID())) {
+            value.tag = Value::Tag::Host; value.host.kind = HostKind::Entity; value.host.entity = entity;
+        }
+        Push(value); break;
+    }
+    case HostFunc::Vector3_Distance: {
+        double ax=0,ay=0,az=0,bx=0,by=0,bz=0;
+        if (argc != 2 || !ReadVec3(args[0],ax,ay,az) || !ReadVec3(args[1],bx,by,bz)) {
+            outErrors.push_back("Vector3.Distance requires two valid vectors"); Push(Value{}); break;
+        }
+        pushNumber(std::hypot(ax-bx, ay-by, az-bz)); break;
+    }
+    case HostFunc::Vector3_Create: {
+        const double x = argc >= 1 ? NumberValue(args[0]) : 0.0;
+        const double y = argc >= 2 ? NumberValue(args[1]) : 0.0;
+        const double z = argc >= 3 ? NumberValue(args[2]) : 0.0;
+        Push(MakeValueVec3(x, y, z));
+        break;
+    }
+    case HostFunc::Vector3_Add:
+    case HostFunc::Vector3_Sub:
+    case HostFunc::Vector3_Scale: {
+        double ax = 0, ay = 0, az = 0, bx = 0, by = 0, bz = 0;
+        ReadVec3(argc >= 1 ? args[0] : Value{}, ax, ay, az);
+        if (func == HostFunc::Vector3_Scale) {
+            const double s = argc >= 2 ? NumberValue(args[1]) : 1.0;
+            Push(MakeValueVec3(ax * s, ay * s, az * s));
+        } else {
+            ReadVec3(argc >= 2 ? args[1] : Value{}, bx, by, bz);
+            if (func == HostFunc::Vector3_Add)
+                Push(MakeValueVec3(ax + bx, ay + by, az + bz));
+            else
+                Push(MakeValueVec3(ax - bx, ay - by, az - bz));
+        }
+        break;
+    }
+    case HostFunc::Vector3_Length: {
+        double x = 0, y = 0, z = 0;
+        ReadVec3(argc >= 1 ? args[0] : Value{}, x, y, z);
+        pushNumber(std::sqrt(x * x + y * y + z * z));
+        break;
+    }
+    case HostFunc::Vector3_Normalize: {
+        double x = 0, y = 0, z = 0;
+        ReadVec3(argc >= 1 ? args[0] : Value{}, x, y, z);
+        const double len = std::sqrt(x * x + y * y + z * z);
+        if (len > 1e-8)
+            Push(MakeValueVec3(x / len, y / len, z / len));
+        else
+            Push(MakeValueVec3(0.0, 0.0, 0.0));
+        break;
+    }
+    case HostFunc::Vector3_Up:
+        Push(MakeValueVec3(0.0, 1.0, 0.0));
+        break;
+    case HostFunc::Vector3_Forward:
+        Push(MakeValueVec3(0.0, 0.0, -1.0));
+        break;
+    case HostFunc::Vector3_Right:
+        Push(MakeValueVec3(1.0, 0.0, 0.0));
+        break;
+    case HostFunc::Camera_RightX: {
+        const auto axes = activeCameraPlanarAxes();
+        pushNumber(static_cast<double>(axes.first.x));
+        break;
+    }
+    case HostFunc::Camera_RightZ: {
+        const auto axes = activeCameraPlanarAxes();
+        pushNumber(static_cast<double>(axes.first.z));
+        break;
+    }
+    case HostFunc::Camera_ForwardX: {
+        const auto axes = activeCameraPlanarAxes();
+        pushNumber(static_cast<double>(axes.second.x));
+        break;
+    }
+    case HostFunc::Camera_ForwardZ: {
+        const auto axes = activeCameraPlanarAxes();
+        pushNumber(static_cast<double>(axes.second.z));
+        break;
+    }
+    case HostFunc::Camera_Yaw: {
+        const auto axes = activeCameraPlanarAxes();
+        const glm::vec3 forward = axes.second;
+        pushNumber(static_cast<double>(
+            glm::degrees(std::atan2(-forward.x, -forward.z))));
+        break;
+    }
+    case HostFunc::Camera_RotatePitch: {
+        if (argc < 4 || !m_Scene || !m_Instance) { pushNumber(0); break; }
+        const double id = NumberValue(args[0]);
+        Entity* target = id == 0 ? m_Instance->entity :
+            std::isfinite(id) && id > 0 && id <= UINT32_MAX ?
+            m_Scene->FindEntity(static_cast<uint32_t>(id)) : nullptr;
+        auto* transform = GetTransform(target);
+        auto* camera = target ? target->GetComponent<CameraComponent>() : nullptr;
+        if (!transform || !camera) { pushNumber(0); break; }
+        const float minimum = static_cast<float>(NumberValue(args[2]));
+        const float maximum = static_cast<float>(NumberValue(args[3]));
+        transform->rotation.x = std::clamp(transform->rotation.x +
+            static_cast<float>(NumberValue(args[1])), std::min(minimum, maximum), std::max(minimum, maximum));
+        const glm::mat4 world = m_Scene->GetWorldMatrix(*target);
+        camera->camera.SyncFromWorldMatrix(glm::vec3(world[3]), world);
+        pushNumber(transform->rotation.x);
+        break;
+    }
+    case HostFunc::Camera_Follow: {
+        // Camera.Follow(cameraEntityId, controllerYaw, distance,
+        //               height, lookHeight, sharpness[, pitchOffset])
+        if (argc < 6 || !m_Scene || !m_Instance || !m_Instance->entity) {
+            pushNumber(0.0);
+            break;
+        }
+
+        const uint32_t cameraId = static_cast<uint32_t>(
+            std::max(0.0, std::round(NumberValue(args[0]))));
+        Entity* cameraEntity = cameraId != 0 ? m_Scene->FindEntity(cameraId) : nullptr;
+        auto* cameraTransform = GetTransform(cameraEntity);
+        auto* cameraComponent = cameraEntity
+            ? cameraEntity->GetComponent<CameraComponent>() : nullptr;
+        auto* targetTransform = GetTransform(m_Instance->entity);
+        if (!cameraTransform || !cameraComponent || !targetTransform) {
+            pushNumber(0.0);
+            break;
+        }
+
+        const float yaw = static_cast<float>(NumberValue(args[1]));
+        const float distance = std::max(0.0f, static_cast<float>(NumberValue(args[2])));
+        const float height = static_cast<float>(NumberValue(args[3]));
+        const float lookHeight = static_cast<float>(NumberValue(args[4]));
+        const float sharpness = std::max(0.0f, static_cast<float>(NumberValue(args[5])));
+        const float pitch = argc >= 7
+            ? static_cast<float>(NumberValue(args[6])) : 0.0f;
+        const float yawRadians = glm::radians(yaw);
+        const float pitchRadians = glm::radians(pitch);
+        const float horizontalDistance = std::cos(pitchRadians) * distance;
+
+        const glm::vec3 targetPosition = targetTransform->position;
+        const glm::vec3 desiredPosition(
+            targetPosition.x + std::sin(yawRadians) * horizontalDistance,
+            targetPosition.y + height - std::sin(pitchRadians) * distance,
+            targetPosition.z + std::cos(yawRadians) * horizontalDistance);
+        const float blend = sharpness <= 0.0f
+            ? 1.0f : std::clamp(sharpness * m_DeltaTime, 0.0f, 1.0f);
+        const glm::vec3 lookTarget = targetPosition + glm::vec3(0.0f, lookHeight, 0.0f);
+        const glm::vec3 followPosition = glm::mix(
+            cameraTransform->position, desiredPosition, blend);
+        cameraTransform->position = m_PhysicsWorld && m_PhysicsWorld->IsActive()
+            ? m_PhysicsWorld->CameraSweep(*m_Scene, *m_Instance->entity, *cameraEntity,
+                                          lookTarget, followPosition, 1.0f / 6.0f)
+            : ConstrainFollowCamera(*m_Scene, *m_Instance->entity, *cameraEntity,
+                                    lookTarget, followPosition);
+
+        const glm::vec3 direction = lookTarget - cameraTransform->position;
+        const float horizontal = std::sqrt(direction.x * direction.x +
+                                           direction.z * direction.z);
+        if (horizontal > 1e-5f || std::abs(direction.y) > 1e-5f) {
+            cameraTransform->rotation.x = glm::degrees(
+                std::atan2(direction.y, horizontal));
+            cameraTransform->rotation.y = glm::degrees(
+                std::atan2(-direction.x, -direction.z));
+            cameraTransform->rotation.z = 0.0f;
+        }
+        cameraComponent->camera.SyncFromTransform(
+            cameraTransform->position, cameraTransform->rotation);
+        pushNumber(1.0);
+        break;
+    }
+    case HostFunc::Physics_IsGrounded: {
+        double grounded = 0.0;
+        if (m_Scene && m_Instance && m_Instance->entity && m_PhysicsWorld && m_PhysicsWorld->IsActive())
+            grounded = m_PhysicsWorld->IsGrounded(*m_Scene, *m_Instance->entity) ? 1.0 : 0.0;
+        pushNumber(grounded);
+        break;
+    }
+    case HostFunc::Physics_IsGroundedWithin: {
+        const float distance = argc >= 1
+            ? std::max(0.0f, static_cast<float>(NumberValue(args[0]))) : 0.0f;
+        bool grounded = false;
+        if (m_Scene && m_Instance && m_Instance->entity) {
+            if (m_PhysicsWorld && m_PhysicsWorld->IsActive())
+                grounded = m_PhysicsWorld->IsGroundedWithin(*m_Scene, *m_Instance->entity, distance);
+            else
+                grounded = IsGroundedWithinDistance(*m_Scene, *m_Instance->entity, distance);
+        }
+        pushNumber(grounded ? 1.0 : 0.0);
+        break;
+    }
+    case HostFunc::Physics_UseCharacterController: {
+        if (m_Instance && m_Instance->entity) {
+            const bool hadCollider = m_Instance->entity->GetComponent<ColliderComponent>() != nullptr;
+            ColliderUtils::EnsureFirstPersonPhysics(*m_Instance->entity);
+            if (!hadCollider && m_Scene && m_PhysicsWorld && m_PhysicsWorld->IsActive())
+                m_PhysicsWorld->RefreshBodies(*m_Scene);
+        }
+        pushNumber(0.0);
+        break;
+    }
+    case HostFunc::Physics_UseKinematicController: {
+        if (m_Instance && m_Instance->entity) {
+            auto* rigidbody =
+                m_Instance->entity->GetComponent<RigidbodyComponent>();
+            if (!rigidbody)
+                rigidbody = &m_Instance->entity->AddComponent<RigidbodyComponent>();
+            rigidbody->characterController = false;
+            rigidbody->bodyType = RigidbodyType::Kinematic;
+            rigidbody->useGravity = false;
+        }
+        pushNumber(0.0);
+        break;
+    }
+    case HostFunc::Physics_MoveKinematic: {
+        if (m_Scene && m_Instance && m_Instance->entity && argc >= 3) {
+            const glm::vec3 velocity{
+                static_cast<float>(NumberValue(args[0])),
+                static_cast<float>(NumberValue(args[1])),
+                static_cast<float>(NumberValue(args[2])),
+            };
+            if (!m_PhysicsWorld || !m_PhysicsWorld->MoveKinematic(
+                    *m_Scene, *m_Instance->entity, velocity, m_DeltaTime)) {
+                const glm::vec3 worldPosition =
+                    m_Scene->GetWorldPosition(*m_Instance->entity);
+                m_Scene->SetWorldPosition(
+                    *m_Instance->entity, worldPosition + velocity * m_DeltaTime);
+            }
+        }
+        pushNumber(0.0);
+        break;
+    }
+    case HostFunc::Physics_Move: {
+        // (vx, vy, vz) — linear velocity in m/s, moved now by the PS1 physics.
+        double vx = 0, vy = 0, vz = 0;
+        if (argc >= 1) vx = NumberValue(args[0]);
+        if (argc >= 2) vy = NumberValue(args[1]);
+        if (argc >= 3) vz = NumberValue(args[2]);
+        if (m_Instance && m_Instance->entity) {
+            const glm::vec3 velocity(
+                static_cast<float>(vx),
+                static_cast<float>(vy),
+                static_cast<float>(vz));
+            const bool moved = m_Scene && m_PhysicsWorld &&
+                m_PhysicsWorld->Move(*m_Scene, *m_Instance->entity, velocity, m_DeltaTime);
+            if (!moved && m_Scene) {
+                MoveEntityWithSimpleCollision(
+                    *m_Scene, *m_Instance->entity, velocity, m_DeltaTime);
+            }
+        }
+        pushNumber(0.0);
+        break;
+    }
+    case HostFunc::Physics_Raycast: {
+        double ox = 0, oy = 0, oz = 0, dx = 0, dy = 0, dz = -1.0, maxDist = 1000.0;
+        if (argc >= 1) ox = NumberValue(args[0]);
+        if (argc >= 2) oy = NumberValue(args[1]);
+        if (argc >= 3) oz = NumberValue(args[2]);
+        if (argc >= 4) dx = NumberValue(args[3]);
+        if (argc >= 5) dy = NumberValue(args[4]);
+        if (argc >= 6) dz = NumberValue(args[5]);
+        if (argc >= 7) maxDist = NumberValue(args[6]);
+        double hitId = 0.0;
+        if (m_Scene && m_PhysicsWorld && m_PhysicsWorld->IsActive()) {
+            hitId = static_cast<double>(m_PhysicsWorld->Raycast(
+                *m_Scene,
+                glm::vec3(static_cast<float>(ox), static_cast<float>(oy), static_cast<float>(oz)),
+                glm::vec3(static_cast<float>(dx), static_cast<float>(dy), static_cast<float>(dz)),
+                static_cast<float>(maxDist)));
+        } else if (m_Scene) {
+            const RaycastHit hit = RaycastWorld(
+                *m_Scene,
+                glm::vec3(static_cast<float>(ox), static_cast<float>(oy), static_cast<float>(oz)),
+                glm::vec3(static_cast<float>(dx), static_cast<float>(dy), static_cast<float>(dz)),
+                static_cast<float>(maxDist));
+            if (hit.hit && hit.entity)
+                hitId = static_cast<double>(hit.entity->GetID());
+        }
+        pushNumber(hitId);
+        break;
+    }
+    case HostFunc::Entity_Destroy: {
+        uint32_t id = 0;
+        if (m_Scene && argc == 1) {
+            const auto& value = args[0];
+            if (value.tag == Value::Tag::Host && value.host.kind == HostKind::Entity) {
+                // Compare identity before dereferencing a potentially stale host reference.
+                for (const auto& entity : m_Scene->GetEntities())
+                    if (entity.get() == value.host.entity) { id = entity->GetID(); break; }
+            } else if (value.tag == Value::Tag::Number && std::isfinite(value.number) &&
+                       value.number > 0 && value.number <= UINT32_MAX &&
+                       std::floor(value.number) == value.number) {
+                id = static_cast<uint32_t>(value.number);
+            }
+            if (m_Scene->FindEntity(id) && !IsDestroyPending(id))
+                m_DestroyRequests.push_back(id);
+        }
+        Push(Value{});
+        break;
+    }
+    case HostFunc::Entity_SetActive: {
+        Entity* entity = argc >= 1 ? ResolveEntity(args[0]) : nullptr;
+        const bool makeActive = argc >= 2 ? NumberValue(args[1]) != 0.0 : false;
+        if (entity)
+            SetEntityActive(*entity, makeActive, true);
+        pushNumber(entity ? 1.0 : 0.0);
+        break;
+    }
+    case HostFunc::Entity_IsActive: {
+        Entity* entity = argc >= 1 ? ResolveEntity(args[0]) : nullptr;
+        pushNumber(entity && entity->IsActive() ? 1.0 : 0.0);
+        break;
+    }
+    case HostFunc::Pool_Register: {
+        const std::string name = argc >= 1 && args[0].tag == Value::Tag::String
+            ? ResolveString(args[0]) : std::string{};
+        pushNumber(static_cast<double>(RegisterRuntimePool(name)));
+        break;
+    }
+    case HostFunc::Pool_Acquire: {
+        const std::string name = argc >= 1 && args[0].tag == Value::Tag::String
+            ? ResolveString(args[0]) : std::string{};
+        RuntimePool* pool = FindRuntimePool(name);
+        if (!pool && !name.empty()) {
+            RegisterRuntimePool(name);
+            pool = FindRuntimePool(name);
+        }
+        Value result;
+        if (pool && m_Scene) {
+            for (size_t i = 0; i < pool->entityIds.size(); ++i) {
+                if (pool->active[i])
+                    continue;
+                Entity* entity = m_Scene->FindEntity(pool->entityIds[i]);
+                if (!entity)
+                    continue;
+                SetEntityActive(*entity, true, true);
+                pool->active[i] = true;
+                result.tag = Value::Tag::Host;
+                result.host.kind = HostKind::Entity;
+                result.host.entity = entity;
+                break;
+            }
+        }
+        Push(result);
+        break;
+    }
+    case HostFunc::Pool_Release: {
+        Entity* entity = argc >= 1 ? ResolveEntity(args[0]) : nullptr;
+        if (entity)
+            SetEntityActive(*entity, false, true);
+        pushNumber(entity ? 1.0 : 0.0);
+        break;
+    }
+    case HostFunc::Pool_Count: {
+        const std::string name = argc >= 1 && args[0].tag == Value::Tag::String
+            ? ResolveString(args[0]) : std::string{};
+        const RuntimePool* pool = FindRuntimePool(name);
+        pushNumber(pool ? static_cast<double>(pool->entityIds.size()) : 0.0);
+        break;
+    }
+    case HostFunc::Scene_Prewarm: {
+        const std::string path = argc >= 1 && args[0].tag == Value::Tag::String
+            ? ResolveString(args[0]) : std::string{};
+        const uint32_t capacity = argc >= 2
+            ? static_cast<uint32_t>(std::max(0.0, NumberValue(args[1]))) : 0u;
+        if (path.empty())
+            outErrors.push_back("Scene.Prewarm: prefab is unset.");
+        RecordRuntimePrefab(path, capacity, 0);
+        pushNumber(argc >= 2 ? NumberValue(args[1]) : 0.0);
+        break;
+    }
+    case HostFunc::Scene_Spawn: {
+        const std::string path = argc >= 1 && args[0].tag == Value::Tag::String
+            ? ResolveString(args[0]) : std::string{};
+        Entity* entity = nullptr;
+        if (path.empty())
+            outErrors.push_back("Scene.Spawn: prefab is unset.");
+        else if (m_Scene) {
+            std::string error;
+            entity = SceneIO::InstantiateFromFile(
+                *m_Scene, AssetManager::Get().ToAbsolute(path), error);
+            if (!entity) {
+                outErrors.push_back("Scene.Spawn failed: " + error);
+            } else {
+                const glm::vec3 position(
+                    argc >= 2 ? static_cast<float>(NumberValue(args[1])) : 0.0f,
+                    argc >= 3 ? static_cast<float>(NumberValue(args[2])) : 0.0f,
+                    argc >= 4 ? static_cast<float>(NumberValue(args[3])) : 0.0f);
+                m_Scene->SetWorldPosition(*entity, position);
+                std::function<void(Entity&)> enqueue = [&](Entity& e) {
+                    m_SpawnRequests.push_back(e.GetID());
+                    for (uint32_t childId : e.GetChildIDs())
+                        if (Entity* child = m_Scene->FindEntity(childId))
+                            enqueue(*child);
+                };
+                enqueue(*entity);
+                RecordRuntimePrefab(path, 0, entity->GetID());
+            }
+        }
+        Value result;
+        if (entity) {
+            result.tag = Value::Tag::Host;
+            result.host.kind = HostKind::Entity;
+            result.host.entity = entity;
+        }
+        Push(result);
+        break;
+    }
+    case HostFunc::Entity_GetId:
+        if (argc >= 1 && args[0].tag == Value::Tag::Host &&
+            args[0].host.kind == HostKind::Entity && args[0].host.entity)
+            pushNumber(static_cast<double>(args[0].host.entity->GetID()));
+        else
+            pushNumber(0.0);
+        break;
+    case HostFunc::Entity_GetName:
+        if (argc >= 1 && args[0].tag == Value::Tag::Host &&
+            args[0].host.kind == HostKind::Entity && args[0].host.entity) {
+            std::string entityName = "Entity";
+            if (auto* tag = args[0].host.entity->GetComponent<TagComponent>())
+                entityName = tag->tag;
+            Push(MakeRuntimeString(entityName));
+        }
+        break;
+    case HostFunc::Animator_GetNormalizedTime: {
+        Entity* entity = m_Instance ? m_Instance->entity : nullptr;
+        const bool target = argc >= 1 && args[0].tag == Value::Tag::Host;
+        if (target) entity = EntityFromHost(args[0], nullptr);
+        const size_t nameIndex = target ? 1 : 0;
+        const std::string name = argc > nameIndex ? ResolveString(args[nameIndex]) : std::string{};
+        const auto* animator = entity ? entity->GetComponent<AnimatorComponent>() : nullptr;
+        pushNumber(animator ? GetAnimatorNormalizedTime(*animator, name) : -1.0);
+        break;
+    }
+    case HostFunc::Animator_SetFloat:
+    case HostFunc::Animator_SetBool:
+    case HostFunc::Animator_SetInt:
+    case HostFunc::Animator_SetTrigger:
+    case HostFunc::Animator_SetTriggerHeld:
+    case HostFunc::Animator_ReleaseTrigger: {
+        if (!m_Instance)
+            break;
+        Entity* entity = m_Instance->entity;
+        const bool triggerCall = func == HostFunc::Animator_SetTrigger ||
+            func == HostFunc::Animator_SetTriggerHeld ||
+            func == HostFunc::Animator_ReleaseTrigger;
+        const bool hasTarget = triggerCall ? argc >= 2 : argc >= 3;
+        if (hasTarget)
+            entity = EntityFromHost(args[0], entity);
+        const size_t nameIdx = hasTarget ? 1 : 0;
+        const size_t valueIdx = hasTarget ? 2 : 1;
+        if (!entity || nameIdx >= args.size() || args[nameIdx].tag != Value::Tag::String)
+            break;
+        auto* animator = entity->GetComponent<AnimatorComponent>();
+        if (!animator)
+            break;
+        const std::string paramName = ResolveString(args[nameIdx]);
+        switch (func) {
+        case HostFunc::Animator_SetFloat:
+            if (valueIdx < args.size())
+                animator->parameters.floats[paramName] =
+                    static_cast<float>(NumberValue(args[valueIdx]));
+            break;
+        case HostFunc::Animator_SetBool:
+            if (valueIdx < args.size())
+                animator->parameters.bools[paramName] =
+                    NumberValue(args[valueIdx]) != 0.0;
+            break;
+        case HostFunc::Animator_SetInt:
+            if (valueIdx < args.size())
+                animator->parameters.ints[paramName] =
+                    static_cast<int>(NumberValue(args[valueIdx]));
+            break;
+        case HostFunc::Animator_SetTrigger:
+            animator->parameters.triggers[paramName] = true;
+            animator->heldTriggers.erase(paramName);
+            break;
+        case HostFunc::Animator_SetTriggerHeld:
+            animator->parameters.triggers[paramName] = true;
+            animator->heldTriggers.insert(paramName);
+            break;
+        case HostFunc::Animator_ReleaseTrigger:
+            animator->parameters.triggers[paramName] = false;
+            animator->heldTriggers.erase(paramName);
+            break;
+        default:
+            break;
+        }
+        break;
+    }
+    case HostFunc::AudioSource_Play:
+    case HostFunc::AudioSource_Stop:
+    case HostFunc::AudioSource_Pause:
+    case HostFunc::AudioSource_UnPause: {
+        Entity* entity = m_Instance ? m_Instance->entity : nullptr;
+        if (argc >= 1)
+            entity = AudioEntityFromHost(args[0], nullptr);
+        bool result = false;
+        if (entity && entity->GetComponent<AudioSourceComponent>()) {
+            AudioSystem& audioSystem = Engine::Get().GetAudioSystem();
+            if (func == HostFunc::AudioSource_Play) {
+                result = audioSystem.Play(*m_Scene, entity->GetID(),
+                                          Engine::Get().GetProjectPath());
+            } else if (func == HostFunc::AudioSource_Stop) {
+                audioSystem.Stop(entity->GetID());
+                result = true;
+            } else if (func == HostFunc::AudioSource_Pause) {
+                audioSystem.Pause(entity->GetID());
+                result = true;
+            } else {
+                audioSystem.Resume(entity->GetID());
+                result = true;
+            }
+        }
+        pushNumber(result ? 1.0 : 0.0);
+        break;
+    }
+    case HostFunc::AudioSource_SetClip:
+    case HostFunc::AudioSource_SetVolume:
+    case HostFunc::AudioSource_SetLoop:
+    case HostFunc::AudioSource_SetMute:
+    case HostFunc::AudioSource_SetPlayOnAwake:
+    case HostFunc::AudioSource_SetEnabled: {
+        Entity* entity = argc >= 1 ? AudioEntityFromHost(args[0], nullptr) : nullptr;
+        auto* audio = entity ? entity->GetComponent<AudioSourceComponent>() : nullptr;
+        if (audio && argc >= 2) {
+            if (func == HostFunc::AudioSource_SetClip && args[1].tag == Value::Tag::String) {
+                Engine::Get().GetAudioSystem().Stop(entity->GetID());
+                audio->clipPath = ResolveString(args[1]);
+            } else if (func == HostFunc::AudioSource_SetVolume) {
+                audio->volume = std::clamp(static_cast<float>(NumberValue(args[1])), 0.0f, 1.0f);
+            } else if (func == HostFunc::AudioSource_SetLoop) {
+                audio->loop = NumberValue(args[1]) != 0.0;
+            } else if (func == HostFunc::AudioSource_SetMute) {
+                audio->mute = NumberValue(args[1]) != 0.0;
+            } else if (func == HostFunc::AudioSource_SetPlayOnAwake) {
+                audio->playOnAwake = NumberValue(args[1]) != 0.0;
+            } else if (func == HostFunc::AudioSource_SetEnabled) {
+                audio->enabled = NumberValue(args[1]) != 0.0;
+                if (!audio->enabled)
+                    Engine::Get().GetAudioSystem().Stop(entity->GetID());
+            }
+        }
+        pushNumber(audio ? 1.0 : 0.0);
+        break;
+    }
+    case HostFunc::Scene_Load: {
+        if (argc >= 1 && args[0].tag == Value::Tag::String)
+            Engine::Get().RequestSceneLoad(ResolveString(args[0]));
+        break;
+    }
+    case HostFunc::UI_SetTextVisible: {
+        Entity* target = argc >= 2 && m_Scene
+            ? ResolveEntity(args[0]) : nullptr;
+        auto* text = target ? target->GetComponent<UITextComponent>() : nullptr;
+        if (text) text->enabled = IsTruthy(args[1]);
+        pushNumber(text ? 1.0 : 0.0);
+        break;
+    }
+    case HostFunc::UI_SetText:
+    case HostFunc::UI_SetTextNumber: {
+        Entity* target=argc>=2&&m_Scene?ResolveEntity(args[0]):nullptr;
+        auto* text=target?target->GetComponent<UITextComponent>():nullptr;
+        std::string value;
+        if(func==HostFunc::UI_SetTextNumber&&argc>=2){
+            value=std::to_string(static_cast<int>(std::clamp(NumberValue(args[1]),-32768.,32767.)));
+            // Optional format: the first "{0}" is replaced by the number.
+            if(argc>=3&&args[2].tag==Value::Tag::String){
+                std::string format=ResolveString(args[2]);
+                const size_t slot=format.find("{0}");
+                value=slot==std::string::npos?format:format.replace(slot,3,value);
+            }
+        }
+        else if(argc>=2&&args[1].tag==Value::Tag::String)value=ResolveString(args[1]);
+        else text=nullptr;
+        if(value.size()>=MIPSYNC_UI_TEXT_BYTES)text=nullptr;
+        if(text)text->text=value;
+        pushNumber(text?1:0);break;
+    }
+    case HostFunc::UI_SetColor: {
+        Entity* target=argc>=5&&m_Scene?ResolveEntity(args[0]):nullptr;
+        auto* text=target?target->GetComponent<UITextComponent>():nullptr;
+        auto* image=target?target->GetComponent<UIImageComponent>():nullptr;
+        if(text||image){glm::vec4 color;for(int i=0;i<4;++i)color[i]=static_cast<float>(std::clamp(NumberValue(args[i+1]),0.,1.));if(text)text->color=color;if(image)image->color=color;}
+        pushNumber(text||image?1:0);break;
+    }
+    case HostFunc::UI_SetImageVisible: {
+        Entity* target = argc >= 2 && m_Scene
+            ? ResolveEntity(args[0]) : nullptr;
+        auto* image = target ? target->GetComponent<UIImageComponent>() : nullptr;
+        if (image) image->enabled = IsTruthy(args[1]);
+        pushNumber(image ? 1.0 : 0.0);
+        break;
+    }
+    case HostFunc::Scene_LoadBuildIndex: {
+        if (argc >= 1)
+            Engine::Get().RequestSceneLoadBuildIndex(static_cast<int>(NumberValue(args[0])));
+        break;
+    }
+    case HostFunc::Application_Quit:
+        Engine::Get().RequestQuit();
+        break;
+    case HostFunc::Save_GetInt: {
+        const std::string key = (argc >= 1 && args[0].tag == Value::Tag::String)
+            ? ResolveString(args[0]) : "";
+        const int def = (argc >= 2) ? static_cast<int>(NumberValue(args[1])) : 0;
+        pushNumber(static_cast<double>(GameSave::Get().GetInt(key, def)));
+        break;
+    }
+    case HostFunc::Save_SetInt: {
+        if (argc >= 2 && args[0].tag == Value::Tag::String)
+            GameSave::Get().SetInt(ResolveString(args[0]), static_cast<int>(NumberValue(args[1])));
+        break;
+    }
+    case HostFunc::Save_GetFloat: {
+        const std::string key = (argc >= 1 && args[0].tag == Value::Tag::String)
+            ? ResolveString(args[0]) : "";
+        const float def = (argc >= 2) ? static_cast<float>(NumberValue(args[1])) : 0.0f;
+        pushNumber(static_cast<double>(GameSave::Get().GetFloat(key, def)));
+        break;
+    }
+    case HostFunc::Save_SetFloat: {
+        if (argc >= 2 && args[0].tag == Value::Tag::String)
+            GameSave::Get().SetFloat(ResolveString(args[0]),
+                                     static_cast<float>(NumberValue(args[1])));
+        break;
+    }
+    case HostFunc::Save_GetBool: {
+        const std::string key = (argc >= 1 && args[0].tag == Value::Tag::String)
+            ? ResolveString(args[0]) : "";
+        const bool def = (argc >= 2) ? (NumberValue(args[1]) != 0.0) : false;
+        pushNumber(GameSave::Get().GetBool(key, def) ? 1.0 : 0.0);
+        break;
+    }
+    case HostFunc::Save_SetBool: {
+        if (argc >= 2 && args[0].tag == Value::Tag::String)
+            GameSave::Get().SetBool(ResolveString(args[0]), NumberValue(args[1]) != 0.0);
+        break;
+    }
+    case HostFunc::Save_GetString: {
+        const std::string key = (argc >= 1 && args[0].tag == Value::Tag::String)
+            ? ResolveString(args[0]) : "";
+        const std::string def = (argc >= 2 && args[1].tag == Value::Tag::String)
+            ? ResolveString(args[1]) : "";
+        Push(MakeRuntimeString(GameSave::Get().GetString(key, def)));
+        break;
+    }
+    case HostFunc::Save_SetString: {
+        if (argc >= 2 && args[0].tag == Value::Tag::String && args[1].tag == Value::Tag::String)
+            GameSave::Get().SetString(ResolveString(args[0]), ResolveString(args[1]));
+        break;
+    }
+    case HostFunc::Save_Write:
+    case HostFunc::Save_Read: {
+        bool ok = false;
+        if (argc >= 1 && args[0].tag == Value::Tag::String) {
+            const std::string filePath = ResolveSavePath(ResolveString(args[0]));
+            std::error_code ec;
+            std::filesystem::create_directories(
+                PathUtf8::FromString(filePath).parent_path(), ec);
+            std::string err;
+            ok = (func == HostFunc::Save_Write)
+                ? GameSave::Get().SaveToFile(filePath, err)
+                : GameSave::Get().LoadFromFile(filePath, err);
+            if (!ok)
+                MIPSYNC_CONSOLE_WARN("Save {} failed: {}",
+                                     func == HostFunc::Save_Write ? "write" : "read",
+                                     err);
+        }
+        pushNumber(ok ? 1.0 : 0.0);
+        break;
+    }
+    case HostFunc::Physics_OtherEntityId:
+        pushNumber(static_cast<double>(m_PhysicsOtherEntityId));
+        break;
+    }
+}
+
+Value VM::CallHost(ScriptInstance& instance, HostFunc func, std::vector<Value> args,
+                   std::vector<std::string>& outErrors) {
+    ScriptInstance* savedInstance = m_Instance;
+    const CompiledModule* savedModule = m_Module;
+    std::vector<Value> savedStack;
+    savedStack.swap(m_Stack);
+    m_Instance = &instance;
+    m_Module = instance.module.get();
+    ExecuteHostCall(func, args, outErrors);
+    Value result = m_Stack.empty() ? Value{} : m_Stack.back();
+    m_Stack.swap(savedStack);
+    m_Instance = savedInstance;
+    m_Module = savedModule;
+    return result;
+}
+
+void VM::BeginNativeInvocation() {
+    m_RuntimeStrings.clear();
+    m_RuntimeStringBytes = 0;
+    m_RuntimeStringLimitExceeded = false;
 }
 
 void VM::ResumeCoroutines(ScriptInstance& instance, float deltaTime,

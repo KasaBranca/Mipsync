@@ -1,3 +1,4 @@
+#include "../scripting/CScript.h"
 #include "PlayerBuild.h"
 #include "BuildManifest.h"
 #include "../assets/AssetManager.h"
@@ -29,7 +30,7 @@ std::string ProductName(std::string name) {
     return name.empty()?"Game":name;
 }
 bool RuntimeAsset(const fs::path& path) {
-    static const std::set<std::string> extensions={".fbx",".nmodel",".obj",".mtl",".gltf",".glb",".bin",".png",".jpg",".jpeg",".bmp",".tga",".hdr",".wav",".mp3",".ogg",".flac",".vag",".mid",".midi",".nmat",".nanim",".ncontroller",".nprefab",".prefab",".mips",".ttf",".otf"};
+    static const std::set<std::string> extensions={".fbx",".nmodel",".obj",".mtl",".gltf",".glb",".bin",".png",".jpg",".jpeg",".bmp",".tga",".hdr",".wav",".mp3",".ogg",".flac",".vag",".mid",".midi",".nmat",".nanim",".ncontroller",".nprefab",".prefab",".mips",".c",".ttf",".otf"};
     auto ext=PathUtf8::ToString(path.extension());
     std::transform(ext.begin(),ext.end(),ext.begin(),[](unsigned char c){return std::tolower(c);});
     return extensions.count(ext)!=0;
@@ -54,7 +55,12 @@ AssetFiles::Entries Collect(const fs::path& root,const fs::path& engineDir,const
         auto bytes=AssetFiles::Read(source);
         auto extension=PathUtf8::ToString(source.extension());
         std::transform(extension.begin(),extension.end(),extension.begin(),[](unsigned char c){return std::tolower(c);});
-        if(extension==".mips") {
+        if(extension==".c") {
+            // Shared C code (lib/) is compiled into the script library only;
+            // C sources never ship in the game.
+            for(const auto& part:relative)if(part=="lib")return;
+        }
+        if(extension==".mips" || extension==".c") {
             std::vector<std::string> errors;auto module=Mips::MipsScriptLoader::CompileFile(root,name,errors);
             if(!module || !errors.empty())throw std::runtime_error("Player script compilation failed: "+name+(errors.empty()?"":"\n"+errors.front()));
             bytes=Mips::SerializePlayerModule(*module);
@@ -129,6 +135,14 @@ PlayerBuildResult PlayerBuild::BuildWindows(const PlayerBuildRequest& request) {
         staging=parent/PathUtf8::FromString(settings.productName+".building-"+suffix);fs::create_directories(NativePaths::FilePath(staging));
         auto data=staging/PathUtf8::FromString(settings.productName+"_Data");fs::create_directories(NativePaths::FilePath(data));
         progress(.2f,"Compiling scripts and collecting runtime assets");auto files=Collect(root,engineDir,settings);
+        {
+            progress(.4f,"Compiling C scripts");std::vector<std::string> errors;
+            if(!CScript::BuildPlayerLibrary(root,data/CScript::PlayerLibraryName(),errors)) {
+                std::string message="C script compilation failed";
+                for(const auto& e:errors)message+="\n"+e;
+                throw std::runtime_error(message);
+            }
+        }
         progress(.5f,"Encrypting player data");std::string error;
         if(!AssetFiles::WritePack(data/"game.mpak",files,key,error))throw std::runtime_error(error);files.clear();
         auto exe=staging/PathUtf8::FromString(settings.productName+kExecutableSuffix);

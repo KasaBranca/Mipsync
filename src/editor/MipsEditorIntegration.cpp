@@ -1,4 +1,5 @@
 #include "MipsEditorIntegration.h"
+#include "../scripting/CScript.h"
 
 #include "../assets/AssetManager.h"
 #include "../core/Log.h"
@@ -300,7 +301,31 @@ void EnsureMipsSharpWorkspaceSettings(const fs::path& projectRoot) {
     }
     if (!found)
         extensions["recommendations"].push_back(kExtensionId);
+    // C scripts: clangd (completion, errors) and CodeLLDB (breakpoints).
+    for (const char* id : { "llvm-vs-code-extensions.vscode-clangd", "vadimcn.vscode-lldb" }) {
+        bool listed = false;
+        for (const auto& entry : extensions["recommendations"])
+            listed = listed || (entry.is_string() && entry.get<std::string>() == id);
+        if (!listed) extensions["recommendations"].push_back(id);
+    }
     SaveJsonObject(extensionsPath, extensions);
+
+    MipsyncEngine::CScript::WriteEditorSupport(projectRoot);
+    // Debugging C scripts: attach to the running editor, then press Play.
+    const fs::path launchPath = vscodeDir / "launch.json";
+    json launch = LoadJsonObject(launchPath);
+    if (!launch.contains("configurations") || !launch["configurations"].is_array())
+        launch["configurations"] = json::array();
+    launch["version"] = "0.2.0";
+    constexpr const char* kAttachName = "Mipsync: Debug C scripts (attach to editor)";
+    bool hasAttach = false;
+    for (const auto& entry : launch["configurations"])
+        hasAttach = hasAttach || (entry.is_object() && entry.value("name", "") == kAttachName);
+    if (!hasAttach && fs::is_regular_file(currentEngine, engineEc)) {
+        launch["configurations"].push_back({ { "name", kAttachName }, { "type", "lldb" }, { "request", "attach" },
+                                             { "program", PathUtf8::ToString(currentEngine) } });
+        SaveJsonObject(launchPath, launch);
+    }
 }
 
 } // namespace
@@ -318,7 +343,7 @@ MipsEditorValidationResult MipsEditorIntegration::ValidateScript(
     MipsEditorValidationResult result;
     const std::string resolved = ResolveScriptPath(projectOrAbsolutePath);
     if (resolved.empty()) {
-        result.diagnostics.push_back({ "No Mips# script assigned.", 0, 0, false });
+        result.diagnostics.push_back({ "No script assigned.", 0, 0, false });
         return result;
     }
 

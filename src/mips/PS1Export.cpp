@@ -462,6 +462,21 @@ void EmitNativeMethod(std::ostream& out, const CompiledModule& module,
 } // namespace
 
 bool ModuleUsesHostFunction(const CompiledModule& module, HostFunc function) {
+    if (module.cScript) {
+        // C has no IR here; look for the API calls that reach this built-in.
+        static const std::pair<HostFunc, std::vector<const char*>> kCalls[] = {
+            { HostFunc::AudioSource_SetClip, { "mp_audio_set_clip", "mp_audio_play_clip", "MP_HF_AUDIOSOURCE_SETCLIP" } },
+        };
+        std::ifstream in(PathUtf8::FromString(module.cScript->sourcePath), std::ios::binary);
+        std::ostringstream text;
+        text << in.rdbuf();
+        const std::string source = text.str();
+        for (const auto& [host, names] : kCalls)
+            if (host == function)
+                for (const char* name : names)
+                    if (source.find(name) != std::string::npos) return true;
+        return false;
+    }
     for(const auto& method:module.methods)for(const auto& i:NativeInstructions(module,method))
         if(i.op==OpCode::CallHost && i.operand==static_cast<uint16_t>(function))return true;
     return false;
@@ -478,10 +493,20 @@ bool EmitScriptsDataC(const std::vector<CompiledModule>& modules,
                " * Shared compiler IR is lowered to direct branches and functions here.\n"
                " * No bytecode, instruction fetching, or interpreter is shipped. */\n"
                "#include \"runtime/scripts_data.h\"\n"
-               "#include \"runtime/native_ops.h\"\n\n";
+               "#include \"runtime/native_ops.h\"\n"
+               "#include \"runtime/mipsync_c.h\"\n"
+               "#include <mipsync_glue.h>\n\n";
         for (size_t m=0;m<modules.size();++m) {
             const auto& module=modules[m];
             const std::string symbol="mipsync_native_"+std::to_string(m);
+            if (module.cScript) {
+                // C script: generated/cscripts/<Type>.c holds the code; these
+                // entries hand each event to it.
+                out << "extern const MpPs1Module mp__ps1_module_" << module.className << ";\n";
+                for(size_t f=0;f<module.methods.size();++f)
+                    out << "static int " << symbol << '_' << f << "(vm_state* vm, script_instance* inst, vm_coroutine* co) "
+                           "{ (void)co; return mipsync_c_invoke(vm, inst, " << f << "); }\n";
+            } else
             for(size_t f=0;f<module.methods.size();++f)
                 EmitNativeMethod(out,module,module.methods[f],symbol+"_"+std::to_string(f));
             out << "static const mbc_field " << symbol << "_fields[] = {\n";
@@ -498,7 +523,8 @@ bool EmitScriptsDataC(const std::vector<CompiledModule>& modules,
         for(size_t m=0;m<modules.size();++m) {
             const std::string symbol="mipsync_native_"+std::to_string(m);
             out << "    {" << CText(modules[m].className) << ',' << modules[m].fields.size() << ',' << symbol << "_fields,"
-                << modules[m].methods.size() << ',' << symbol << "_methods},\n";
+                << modules[m].methods.size() << ',' << symbol << "_methods,"
+                << (modules[m].cScript ? "&mp__ps1_module_" + modules[m].className : std::string("0")) << "},\n";
         }
         out << "};\nconst unsigned int g_mipsync_script_count=" << modules.size() << ";\n";
         const fs::path path=PathUtf8::FromString(outCFile);

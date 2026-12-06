@@ -58,6 +58,9 @@ struct ScriptInstance {
     std::vector<Value> runtimeFields;
     std::vector<std::string> assetFields;
     std::vector<CoroutineState> coroutines;
+    /// C scripts: the component struct (owned) and its glue module.
+    std::shared_ptr<void> nativeState;
+    const void* nativeModule = nullptr;
 };
 
 class VM {
@@ -66,6 +69,10 @@ public:
     void SetScene(MipsyncEngine::Scene* scene) { m_Scene = scene; }
     void SetPhysicsWorld(MipsyncEngine::PhysicsWorld* world) { m_PhysicsWorld = world; }
     void SetActiveInstances(std::vector<ScriptInstance>* instances) { m_ActiveInstances = instances; }
+    std::vector<ScriptInstance>* GetActiveInstances() const { return m_ActiveInstances; }
+    MipsyncEngine::Scene* GetScene() const { return m_Scene; }
+    float GetDeltaTime() const { return m_DeltaTime; }
+    uint32_t GetPhysicsOtherEntityId() const { return m_PhysicsOtherEntityId; }
     void SetPhysicsOtherEntityId(uint32_t entityId) { m_PhysicsOtherEntityId = entityId; }
     bool IsDestroyPending(uint32_t entityId) const;
     std::vector<uint32_t> TakeDestroyRequests();
@@ -78,6 +85,16 @@ public:
                    std::vector<std::string>& outErrors);
     void ResumeCoroutines(ScriptInstance& instance, float deltaTime,
                           std::vector<std::string>& outErrors);
+
+    /// Runs one host function (the Mips# built-ins) for a script instance and
+    /// returns its result. C scripts reach the engine through this, so both
+    /// languages share one implementation of every built-in.
+    Value CallHost(ScriptInstance& instance, HostFunc func, std::vector<Value> args,
+                   std::vector<std::string>& outErrors);
+    /// Frees the runtime strings of the previous native (C) callback.
+    void BeginNativeInvocation();
+    Value MakeString(const std::string& text) { return MakeRuntimeString(text); }
+    const std::string& StringOf(const Value& value) const { return ResolveString(value); }
 
     const std::vector<RuntimePool>& GetRuntimePools() const { return m_RuntimePools; }
     const std::vector<RuntimePrefabState>& GetRuntimePrefabs() const { return m_RuntimePrefabs; }
@@ -94,6 +111,7 @@ private:
     bool Execute(ScriptInstance& instance, const CompiledMethod& method,
                  std::vector<std::string>& outErrors, CoroutineState* coroutine = nullptr);
 
+    void ExecuteHostCall(HostFunc func, std::vector<Value>& args, std::vector<std::string>& outErrors);
     Value Pop();
     void Push(const Value& value);
     bool IsTruthy(const Value& value) const;

@@ -1,5 +1,6 @@
 #include "../core/PreparationCancellation.h"
 #include "MipsRuntime.h"
+#include "../scripting/CScriptHost.h"
 #include "MipsScriptLoader.h"
 #include "../core/Log.h"
 #include "../assets/AssetManager.h"
@@ -132,6 +133,7 @@ void MipsRuntime::ApplyFieldOverrides(Entity* entity, const MipsScriptComponent&
             }
         }
         instance.assetFields = script.fieldAssetPaths;
+        if (instance.module->cScript) CScript::Host::Get().ApplyFields(instance);
         break;
     }
 }
@@ -317,6 +319,26 @@ void MipsRuntime::ReloadChangedScripts(MipsyncEngine::Scene& scene) {
         RestoreNamedFields(*script,oldModule,oldFields,oldAssetFields);
 
         for (auto& instance : m_Instances) {
+            if (instance.entity == entityPtr.get() && instance.sourceComponent == script && newModule->cScript) {
+                // C: keep the live values by field name; the library reload
+                // below decides whether the struct itself survives.
+                std::vector<double> fields(newModule->fields.size());
+                std::vector<std::string> assets(newModule->fields.size());
+                for (size_t i = 0; i < newModule->fields.size(); ++i) {
+                    const int old = oldModule ? oldModule->FindFieldIndex(newModule->fields[i].name) : -1;
+                    const bool kept = old >= 0 && static_cast<size_t>(old) < instance.fields.size();
+                    fields[i] = kept ? instance.fields[static_cast<size_t>(old)]
+                                     : (i < script->fieldValues.size() ? script->fieldValues[i] : 0.0);
+                    assets[i] = old >= 0 && static_cast<size_t>(old) < instance.assetFields.size()
+                        ? instance.assetFields[static_cast<size_t>(old)]
+                        : (i < script->fieldAssetPaths.size() ? script->fieldAssetPaths[i] : std::string());
+                }
+                instance.module = newModule;
+                instance.fields = std::move(fields);
+                instance.assetFields = std::move(assets);
+                instance.runtimeFields.assign(instance.fields.size(), Value{});
+                continue;
+            }
             if (instance.entity == entityPtr.get() && instance.sourceComponent == script) {
                 instance.module = script->module;
                 instance.fields = script->fieldValues;
@@ -328,6 +350,11 @@ void MipsRuntime::ReloadChangedScripts(MipsyncEngine::Scene& scene) {
 
         MIPSYNC_INFO("[Mips#] Reloaded script: {}", script->scriptPath);
       }
+    }
+    if (m_Playing) {
+        std::vector<std::string> errors;
+        CScript::Host::Get().ReloadIfChanged(PathUtf8::FromString(assets.GetProjectRoot()), m_Instances, errors);
+        for (const auto& e : errors) MIPSYNC_CONSOLE_WARN("{}", e);
     }
 }
 
@@ -356,6 +383,13 @@ void MipsRuntime::OnPlayStarted(Scene& scene) {
     std::vector<std::string> compileErrors;
     if (!ReloadScripts(scene, {}, compileErrors)) {
         std::string message = "Cannot compile scripts before Play:";
+        for (const auto& error : compileErrors) message += "\n" + error;
+        throw std::runtime_error(message);
+    }
+    // C scripts: compile the project's library (skipped when unchanged).
+    CScript::Host::Get().ResetPlayState();
+    if (!CScript::Host::Get().EnsureBuilt(PathUtf8::FromString(AssetManager::Get().GetProjectRoot()), compileErrors)) {
+        std::string message = "Cannot compile C scripts before Play:";
         for (const auto& error : compileErrors) message += "\n" + error;
         throw std::runtime_error(message);
     }
@@ -515,6 +549,8 @@ void MipsRuntime::OnPlayStopped(Scene& scene) {
         }
         for (const auto& e : errors)
             MIPSYNC_CONSOLE_WARN("{}", e);
+        m_Instances.clear();
+        CScript::Host::Get().ResetPlayState();
     }
 
     if (!m_EditSnapshot.Empty())

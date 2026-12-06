@@ -1,4 +1,5 @@
 #include "Ps1Build.h"
+#include "../scripting/CScript.h"
 #include "Ps1BuildStatus.h"
 #include "../renderer/ProjectRenderer.h"
 #include "Ps1Output.h"
@@ -133,6 +134,10 @@ void CopyPs1StarterSources(const fs::path& projectRoot, const fs::path& starterR
     if (!outError.empty())
         return;
     CopyDirIfExists(starterRoot / "cmake", ps1Src / "cmake", outError);
+    if (!outError.empty())
+        return;
+    // <mipsync.h> and friends for C script components.
+    CopyDirIfExists(CScript::FindToolchain().includeDir, ps1Src / "include", outError);
     if (!outError.empty())
         return;
     ProjectRenderer::StagePs1Runtime(projectRoot, starterRoot, ps1Src, outError);

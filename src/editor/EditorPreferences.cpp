@@ -52,6 +52,7 @@ const std::vector<PreferenceDefinition>& EditorPreferenceDefinitions() {
         {"gameViewPlayMode", "Game View", "Play behavior", K::Choice, 0, 0, 1, "Play Focused\0Play Maximized\0"},
         {"gameViewWidth", "Game View", "Render width", K::Integer, 1024, 160, 3840},
         {"gameViewHeight", "Game View", "Render height", K::Integer, 768, 120, 2160},
+        {"scriptLanguage", "Scripting", "New script language", K::Choice, 0, 0, 1, "C\0Mips# (legacy)\0", "Language of scripts made with Create > Script. Existing scripts in either language keep working, and one project can mix both."},
         {"projectThumbnailSize", "Project", "Thumbnail size", K::Number, 72, 48, 160},
         {"projectTooltips", "Project", "Asset path tooltips", K::Toggle, 1, 0, 1},
         {"projectAutoRefresh", "Project", "Refresh files automatically", K::Toggle, 0, 0, 1},

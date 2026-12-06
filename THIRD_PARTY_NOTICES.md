@@ -43,6 +43,7 @@ Editor builds bundle these next to the executable (`ps1_runtime/`, `ps1_sdk/`). 
 | PSn00bSDK 0.24 libraries, headers, CMake scripts, `elf2x` and other SDK tools | <https://github.com/Lameguy64/PSn00bSDK> tag `v0.24` | MPL-2.0 | Linked into PS1 games; unmodified. Games may use any license; changes to SDK files must be shared under MPL-2.0. |
 | mkpsxiso / dumpsxiso | PSn00bSDK submodule | GPL-2.0-or-later | Separate command-line programs run by the build; not linked into games. |
 | GNU Binutils 2.42 and GCC 12.3.0 (`mipsel-none-elf`) | <https://ftp.gnu.org/gnu/> | GPL-3.0-or-later (libgcc: GPL-3.0 with the GCC Runtime Library Exception) | Unmodified; built by `scripts/build_psn00bsdk_macos.sh`. The exact source archives are available from GNU and must be offered with binary distributions. The runtime exception lets games link libgcc under any license. |
+| Zig 0.17.1 (`zig cc`, includes Clang/LLVM, compiler-rt and macOS libc headers) | <https://ziglang.org/download/>, fetched and checksum-verified by `scripts/fetch_zig.sh` into `toolchain/zig/` | MIT (LLVM parts: Apache-2.0 WITH LLVM-exception; libc headers: their own permissive licenses, see `toolchain/zig/LICENSE` and `lib/`) | Compiles C scripts for editor Play and PC game builds. Unmodified except that headers and C libraries for other operating systems are removed. Code it links into games (compiler-rt) carries the LLVM exception, so games may use any license. |
 
 ## Hub dependencies downloaded by npm
 

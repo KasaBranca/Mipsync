@@ -44,6 +44,7 @@ typedef struct mbc_module {
     const mbc_field* fields;
     uint16_t method_count;
     const mbc_method* methods;
+    const void* c_module;   /* C script: its MpPs1Module (mipsync_glue.h), else NULL */
 } mbc_module;
 #else
 typedef struct mbc_method {
@@ -99,6 +100,7 @@ typedef struct script_instance {
     vm_array    arrays[VM_ARRAY_CAP];
     uint8_t     array_count;
     vm_coroutine coroutines[VM_COROUTINE_CAP];
+    void*       c_state;    /* C script: the component struct */
 } script_instance;
 
 typedef struct vm_state {

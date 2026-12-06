@@ -145,6 +145,8 @@ std::string JoinProjectRel(const std::string& a, const std::string& b) {
 
 std::string MipsClassNameFromStem(const std::string& stem);
 std::string NewMipsScriptBody(const std::string& stem);
+std::string NewCScriptBody(const std::string& stem);
+bool NewScriptsUseC(const EditorApp* editor);
 
 /// Unity-style project panel roots (project filesystem root is hidden).
 constexpr const char* kAssetsRoot = "assets";
@@ -334,6 +336,7 @@ AssetBrowserPanel::AssetBrowserPanel(EditorApp* editor)
 AssetKind AssetBrowserPanel::ClassifyByExtension(const std::string& filename) {
     if (StrEndsWithCI(filename, ".nscene"))   return AssetKind::Scene;
     if (StrEndsWithCI(filename, ".mips"))     return AssetKind::Script;
+    if (StrEndsWithCI(filename, ".c"))        return AssetKind::Script;
     if (StrEndsWithCI(filename, ".nmat"))     return AssetKind::Material;
     if (StrEndsWithCI(filename, ".ncontroller")) return AssetKind::AnimatorController;
     if (StrEndsWithCI(filename, ".nanim"))    return AssetKind::AnimationClip;
@@ -832,7 +835,8 @@ bool AssetBrowserPanel::CreateScriptAsset(const std::string& requestedName,
         return false;
     }
 
-    outProjectRelPath = MakeUniqueAssetPath(folder, stem, ".mips");
+    const bool useC = NewScriptsUseC(m_Editor);
+    outProjectRelPath = MakeUniqueAssetPath(folder, stem, useC ? ".c" : ".mips");
     const fs::path absolute =
         PathUtf8::FromString(AssetManager::Get().ToAbsolute(outProjectRelPath));
     if (!TrackAssetUndo(m_Editor, absolute)) { outError = "Cannot record script creation"; return false; }
@@ -842,7 +846,7 @@ bool AssetBrowserPanel::CreateScriptAsset(const std::string& requestedName,
         outProjectRelPath.clear();
         return false;
     }
-    file << NewMipsScriptBody(stem);
+    file << (useC ? NewCScriptBody(stem) : NewMipsScriptBody(stem));
     file.close();
     if (!file.good()) {
         outError = "failed to write script";
@@ -904,6 +908,28 @@ void AssetBrowserPanel::CommitInlineRename(const AssetEntry& entry) {
         std::string body((std::istreambuf_iterator<char>(input)),
                          std::istreambuf_iterator<char>());
         input.close();
+        const std::string newClass = MipsClassNameFromStem(PathUtf8::ToString(PathUtf8::FromString(newFileName).stem()));
+        if (StrEndsWithCI(newFileName, ".c")) {
+            // The template names the struct and every function after the file.
+            const std::string oldClass = MipsClassNameFromStem(PathUtf8::ToString(oldPath.stem()));
+            std::string renamed;
+            auto isIdent = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; };
+            for (size_t i = 0; i < body.size();) {
+                if (!oldClass.empty() && body.compare(i, oldClass.size(), oldClass) == 0 &&
+                    (i == 0 || !isIdent(body[i - 1]))) {
+                    const size_t end = i + oldClass.size();
+                    if (end >= body.size() || !isIdent(body[end]) || body[end] == '_') {
+                        renamed += newClass;
+                        i = end;
+                        continue;
+                    }
+                }
+                renamed += body[i++];
+            }
+            std::ofstream output(renamedAbs, std::ios::binary | std::ios::trunc);
+            if (output.is_open()) output << renamed;
+            body.clear();
+        }
         const size_t classStart = body.find("class ");
         const size_t classEnd = classStart == std::string::npos
             ? std::string::npos
@@ -949,7 +975,7 @@ void AssetBrowserPanel::CreateAssetAndBeginRename(AssetKind kind) {
     case AssetKind::Material: stem = "New Material"; extension = ".nmat"; break;
     case AssetKind::AnimatorController:
         stem = "New Animator Controller"; extension = ".ncontroller"; break;
-    case AssetKind::Script: stem = "NewScript"; extension = ".mips"; break;
+    case AssetKind::Script: stem = "NewScript"; extension = NewScriptsUseC(m_Editor) ? ".c" : ".mips"; break;
     default: return;
     }
 
@@ -971,7 +997,7 @@ void AssetBrowserPanel::CreateAssetAndBeginRename(AssetKind kind) {
     } else if (kind == AssetKind::Script) {
         std::ofstream file(absolute, std::ios::binary | std::ios::trunc);
         if (file.is_open()) {
-            file << NewMipsScriptBody(stem);
+            file << (extension == ".c" ? NewCScriptBody(stem) : NewMipsScriptBody(stem));
             file.close();
             created = file.good();
         }
@@ -2077,7 +2103,8 @@ void AssetBrowserPanel::DrawNewScriptDialog() {
     }
     ImGui::SetNextWindowSize(ImVec2(380.0f, 0.0f), ImGuiCond_Appearing);
     if (ImGui::BeginPopupModal("New Script", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::TextColored(EditorTheme::TextPrimary, "Create a new .mips script");
+        ImGui::TextColored(EditorTheme::TextPrimary, NewScriptsUseC(m_Editor) ? "Create a new C script"
+                                                                              : "Create a new Mips# script");
         ImGui::Spacing();
         ImGui::PushItemWidth(-1.0f);
         ImGui::InputText("##scriptname", m_NewScriptName, sizeof(m_NewScriptName));
@@ -2092,8 +2119,9 @@ void AssetBrowserPanel::DrawNewScriptDialog() {
         ImGui::SameLine();
         if (EditorTheme::AeroButton("Create", ImVec2(bw, EditorTheme::ButtonHeight), AeroButtonKind::Primary)) {
             std::string name = m_NewScriptName;
-            if (name.find(".mips") == std::string::npos)
-                name += ".mips";
+            const bool useC = NewScriptsUseC(m_Editor);
+            if (!StrEndsWithCI(name, ".mips") && !StrEndsWithCI(name, ".c"))
+                name += useC ? ".c" : ".mips";
 
             std::string className = name;
             const size_t dot = className.rfind('.');
@@ -2106,17 +2134,8 @@ void AssetBrowserPanel::DrawNewScriptDialog() {
             const std::string rel = JoinProjectRel(targetSub, name);
             const std::string abs = AssetManager::Get().ToAbsolute(rel);
 
-            const std::string body =
-                "class " + className + " : MipsBehaviour\n"
-                "{\n"
-                "    void Start()\n"
-                "    {\n"
-                "    }\n"
-                "\n"
-                "    void Update()\n"
-                "    {\n"
-                "    }\n"
-                "}\n";
+            const std::string body = StrEndsWithCI(name, ".c") ? NewCScriptBody(className)
+                                                               : NewMipsScriptBody(className);
 
             const bool recorded = TrackAssetUndo(m_Editor, PathUtf8::FromString(abs));
             std::ofstream file;
@@ -2464,6 +2483,33 @@ std::string MipsClassNameFromStem(const std::string& stem) {
     if (std::isdigit(static_cast<unsigned char>(result.front())))
         result.insert(result.begin(), '_');
     return result;
+}
+
+bool NewScriptsUseC(const EditorApp* editor) {
+    return !editor || editor->GetPreferences().Get("scriptLanguage") == 0;
+}
+
+std::string NewCScriptBody(const std::string& stem) {
+    const std::string t = MipsClassNameFromStem(stem);
+    return
+        "#include <mipsync.h>\n"
+        "\n"
+        "/* The component: its fields appear in the Inspector.\n"
+        "   Fields starting with _ are private to the script. */\n"
+        "typedef struct {\n"
+        "    float speed;\n"
+        "} " + t + ";\n"
+        "\n"
+        "/* Values a new component starts with. */\n"
+        "MP_DEFAULTS(" + t + ") = { .speed = 1.0f };\n"
+        "\n"
+        "void " + t + "_start(" + t + "* self)\n"
+        "{\n"
+        "}\n"
+        "\n"
+        "void " + t + "_update(" + t + "* self, float dt)\n"
+        "{\n"
+        "}\n";
 }
 
 std::string NewMipsScriptBody(const std::string& stem) {

@@ -29,6 +29,9 @@ and never require a game to adopt the GPL:
 
 - the PS1 runtime (`templates/ps1/starter/runtime/`, copied into projects as
   `renderer/ps1/runtime/`), compiled into every PS1 game;
+- the C scripting API (`resources/scripting/include/`: `mipsync.h` and the
+  headers the editor's generated glue uses) and the PS1 side of it
+  (`runtime/mipsync_c.c`), compiled into every game with C scripts;
 - the PC game player (`MipsyncPlayer`), built from the MIT-licensed sources
   only; PC builds ship it instead of the editor executable;
 - project templates, the PC renderer shaders (`renderer/pc/`) and built-in

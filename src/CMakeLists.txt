@@ -118,6 +118,8 @@ set(MIPSYNC_ENGINE_SOURCES
     mips/PS1TextureExport.cpp
     mips/Token.cpp
     mips/VM.cpp
+    scripting/CScript.cpp
+    scripting/CScriptHost.cpp
     physics/ColliderUtils.cpp
     physics/PhysicsWorld.cpp
     project/Project.cpp
@@ -187,7 +189,7 @@ set(MIPSYNC_COMMAND_SOURCES
     mips/Parser.cpp
     mips/Bytecode.cpp
     mips/Compiler.cpp
-    mips/MipsScriptLoader.cpp
+    mips/MipsScriptLoader.cpp scripting/CScript.cpp
     mips/PS1Export.cpp
     project/Project.cpp
     core/Log.cpp
@@ -283,6 +285,14 @@ elseif(APPLE)
 endif()
 add_test(NAME MipsyncPlayerPackage COMMAND MipsyncPlayerPackageTests $<TARGET_FILE:MipsyncEngine>)
 add_test(NAME MipsyncCommandPlatform COMMAND MipsyncCommandTests)
+add_executable(MipsyncCScriptTests
+    ${CMAKE_SOURCE_DIR}/tests/CScriptTests.cpp scripting/CScript.cpp core/RuntimePaths.cpp mips/Bytecode.cpp)
+target_compile_features(MipsyncCScriptTests PRIVATE cxx_std_20)
+target_include_directories(MipsyncCScriptTests PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(MipsyncCScriptTests PRIVATE nlohmann_json::nlohmann_json glm::glm)
+add_test(NAME MipsyncCScript COMMAND MipsyncCScriptTests)
+set_tests_properties(MipsyncCScript PROPERTIES ENVIRONMENT
+    "MIPSYNC_SOURCE_DIR=${CMAKE_SOURCE_DIR};MIPSYNC_PS1_SDK=${CMAKE_SOURCE_DIR}/third_party/.cache/psn00bsdk-macos/sdk")
 add_executable(MipsyncProjectRendererTests
     ${CMAKE_SOURCE_DIR}/tests/ProjectRendererTests.cpp renderer/ProjectRenderer.cpp)
 target_include_directories(MipsyncProjectRendererTests PRIVATE ${CMAKE_SOURCE_DIR}/src)
@@ -395,7 +405,7 @@ add_executable(MipsyncPs1NativeTests
     ${CMAKE_SOURCE_DIR}/templates/ps1/starter/runtime/fixedp.c)
 target_compile_definitions(MipsyncPs1NativeTests PRIVATE MIPSYNC_SCRIPT_AOT=1)
 target_include_directories(MipsyncPs1NativeTests PRIVATE
-    ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/tests/stubs/ps1_host
+    ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/tests/stubs/ps1_host ${CMAKE_SOURCE_DIR}/resources/scripting/include
     ${CMAKE_SOURCE_DIR}/templates/ps1/starter ${CMAKE_SOURCE_DIR}/templates/ps1/starter/runtime)
 target_link_libraries(MipsyncPs1NativeTests PRIVATE nlohmann_json::nlohmann_json spdlog::spdlog glm::glm)
 add_test(NAME MipsyncPs1Native COMMAND MipsyncPs1NativeTests ${CMAKE_SOURCE_DIR}/tests/mips/ObjectReferences.mips)
@@ -674,6 +684,33 @@ if(EXISTS "${CMAKE_SOURCE_DIR}/resources/icons/app_icon.png")
             "$<TARGET_FILE_DIR:MipsyncEngine>/resources/icons/dock_icon.png"
         COMMENT "Copying window icon next to executable"
     )
+endif()
+
+# C scripting: the API headers (<mipsync.h>) and the bundled Zig toolchain,
+# whose clang reads scripts for the Inspector and compiles them for Play.
+add_custom_command(TARGET MipsyncEngine POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        "${CMAKE_SOURCE_DIR}/resources/scripting"
+        "$<TARGET_FILE_DIR:MipsyncEngine>/resources/scripting"
+    COMMENT "Copying the C scripting headers next to executable"
+)
+set(MIPSYNC_ZIG_CACHE "${CMAKE_SOURCE_DIR}/third_party/.cache/zig" CACHE PATH
+    "Zig toolchain bundled for C scripts (scripts/fetch_zig.sh)")
+if(EXISTS "${MIPSYNC_ZIG_CACHE}/LICENSE")
+    set(_zig_stamp "${CMAKE_CURRENT_BINARY_DIR}/zig.stamp")
+    set(_zig_dst "$<TARGET_FILE_DIR:MipsyncEngine>/toolchain/zig")
+    add_custom_command(
+        OUTPUT "${_zig_stamp}"
+        COMMAND ${CMAKE_COMMAND} -E rm -rf "${_zig_dst}"
+        COMMAND ${CMAKE_COMMAND} -E copy_directory "${MIPSYNC_ZIG_CACHE}" "${_zig_dst}"
+        COMMAND ${CMAKE_COMMAND} -E touch "${_zig_stamp}"
+        DEPENDS "${MIPSYNC_ZIG_CACHE}/LICENSE"
+        COMMENT "Bundling the Zig toolchain for C scripts"
+        VERBATIM)
+    add_custom_target(MipsyncZig DEPENDS "${_zig_stamp}")
+    add_dependencies(MipsyncEngine MipsyncZig)
+else()
+    message(STATUS "Zig not found in ${MIPSYNC_ZIG_CACHE}: run scripts/fetch_zig.sh to enable C scripts.")
 endif()
 
 # Read-only built-in assets (default material + checker texture) referenced

@@ -64,14 +64,18 @@ function(mipsync_add_scene_executable name source_dir)
         "${source_dir}/runtime/*.c" "${source_dir}/runtime/*.s" "${source_dir}/runtime/*.S")
     # Native AOT uses native.c; the legacy bytecode VM exports the same symbols.
     list(FILTER runtime_sources EXCLUDE REGEX "/runtime/vm\\.c$")
-    mipsync_add_ps1_executable(${name} ${scene_sources} ${runtime_sources})
+    # C script components: one glue file per script (it includes the script)
+    # plus the project's assets/scripts/lib sources, written by the exporter.
+    file(GLOB c_script_sources CONFIGURE_DEPENDS "${source_dir}/generated/cscripts/*.c")
+    mipsync_add_ps1_executable(${name} ${scene_sources} ${runtime_sources} ${c_script_sources})
     # Optimize the generated scene and runtime together; visibility and fixed
     # point helpers otherwise spend a substantial part of each PS1 frame in
     # cross-file calls. Keep compiler and linker options paired for LTO.
-    target_compile_definitions(${name} PRIVATE MIPSYNC_SCRIPT_AOT=1)
+    target_compile_definitions(${name} PRIVATE MIPSYNC_SCRIPT_AOT=1 MIPSYNC_PS1=1)
     target_compile_options(${name} PRIVATE -O3 -flto)
     target_link_options(${name} PRIVATE -O3 -flto)
-    target_include_directories(${name} PRIVATE "${source_dir}")
+    # include/: <mipsync.h> for C scripts, copied from the editor each build.
+    target_include_directories(${name} PRIVATE "${source_dir}" "${source_dir}/include")
 endfunction()
 
 mipsync_add_scene_executable(mipsync "${CMAKE_CURRENT_SOURCE_DIR}")
