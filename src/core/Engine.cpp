@@ -25,6 +25,8 @@
 #include <filesystem>
 #include <fstream>
 #include <utility>
+#include <functional>
+#include <nlohmann/json.hpp>
 
 namespace MipsyncEngine {
 
@@ -165,6 +167,76 @@ Engine::~Engine() {
     if (s_Instance == this)
         s_Instance = nullptr;
     Log::Shutdown();
+}
+
+bool Engine::MigrateBuiltinFpsToC() {
+    namespace fs = std::filesystem;
+    static const std::pair<const char*, const char*> kRenames[] = {
+        {"moveSpeed", "move_speed"}, {"viewCamera", "view_camera"}, {"lookSpeed", "look_speed"},
+        {"minPitch", "min_pitch"}, {"maxPitch", "max_pitch"}, {"jumpSpeed", "jump_speed"},
+        {"verticalSpeed", "vertical_speed"}, {"viewPitch", "view_pitch"},
+    };
+    const std::string oldPath = "assets/scripts/FirstPersonController.mips";
+    const std::string newPath = "assets/scripts/FirstPersonController.c";
+
+    std::function<bool(nlohmann::json&)> rewrite = [&](nlohmann::json& node) -> bool {
+        bool changed = false;
+        if (node.is_object()) {
+            auto pathIt = node.find("path");
+            if (pathIt != node.end() && pathIt->is_string() && pathIt->get<std::string>() == oldPath) {
+                *pathIt = newPath;
+                changed = true;
+                auto fieldsIt = node.find("fields");
+                if (fieldsIt != node.end() && fieldsIt->is_object()) {
+                    for (const auto& [from, to] : kRenames) {
+                        auto f = fieldsIt->find(from);
+                        if (f == fieldsIt->end()) continue;
+                        (*fieldsIt)[to] = *f;
+                        fieldsIt->erase(from);
+                    }
+                }
+            }
+            for (auto& [key, child] : node.items()) changed |= rewrite(child);
+        } else if (node.is_array()) {
+            for (auto& child : node) changed |= rewrite(child);
+        }
+        return changed;
+    };
+
+    const fs::path root = PathUtf8::FromString(m_ProjectPath);
+    std::vector<std::pair<fs::path, std::string>> pending;
+    std::error_code ec;
+    for (fs::recursive_directory_iterator it(root, fs::directory_options::skip_permission_denied, ec), end;
+         it != end; it.increment(ec)) {
+        if (ec) return false;
+        const fs::path& p = it->path();
+        const std::string name = PathUtf8::ToString(p.filename());
+        if (it->is_directory(ec)) {
+            if (name == "Builds" || name == ".nostalty" || name == ".git" || name == "renderer")
+                it.disable_recursion_pending();
+            continue;
+        }
+        const std::string ext = PathUtf8::ToString(p.extension());
+        if (ext != ".nscene" && ext != ".nprefab") continue;
+        std::ifstream in(p, std::ios::binary);
+        std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        if (text.find(oldPath) == std::string::npos) continue;
+        nlohmann::json doc = nlohmann::json::parse(text, nullptr, false);
+        if (doc.is_discarded()) {
+            MIPSYNC_WARN("Cannot parse {} while switching FirstPersonController to C", PathUtf8::ToString(p));
+            return false;
+        }
+        if (rewrite(doc)) pending.emplace_back(p, doc.dump(2));
+    }
+    // Write only after every file parsed, so a bad file leaves all of them untouched.
+    for (const auto& [p, text] : pending) {
+        const fs::path tmp = p.string() + ".tmp";
+        { std::ofstream out(tmp, std::ios::binary | std::ios::trunc); out << text; if (!out) return false; }
+        fs::rename(tmp, p, ec);
+        if (ec) return false;
+        MIPSYNC_INFO("Updated FirstPersonController reference in {}", PathUtf8::ToString(p));
+    }
+    return true;
 }
 
 bool Engine::EnsureBuiltinScripts() {
@@ -337,9 +409,23 @@ class FirstPersonController : MipsBehaviour
     bool updated = false;
     std::error_code existsEc;
     if (fs::exists(fpsPath, existsEc)) {
-        // Projects made before C scripting keep their Mips# controller.
-        updated |= writeIfMissingOrStale(fpsPath, kFpsScriptVersion, kFpsScript);
-        return updated;
+        std::string firstLine;
+        { std::ifstream existing(fpsPath); std::getline(existing, firstLine); }
+        // A Mips# controller the user has taken over (marker removed) stays.
+        if (firstLine.rfind("// @mipsync-builtin ", 0) != 0)
+            return writeIfMissingOrStale(fpsPath, kFpsScriptVersion, kFpsScript);
+        // The engine-managed Mips# controller moves to the C one. Scenes and
+        // prefabs are rewritten first so no reference is left dangling.
+        if (!MigrateBuiltinFpsToC()) {
+            MIPSYNC_WARN("Could not switch FirstPersonController.mips to C; keeping the Mips# version");
+            return writeIfMissingOrStale(fpsPath, kFpsScriptVersion, kFpsScript);
+        }
+        const fs::path backupDir = PathUtf8::FromString(m_ProjectPath) / ".nostalty" / "migrated";
+        fs::create_directories(backupDir, ec);
+        fs::rename(fpsPath, backupDir / "FirstPersonController.mips", ec);
+        if (ec) fs::remove(fpsPath, ec);
+        MIPSYNC_INFO("Switched the built-in FirstPersonController from Mips# to C");
+        updated = true;
     }
     // Everything else gets the C controller, kept in sync with the sample
     // shipped next to the editor (the marker carries the sample's hash).

@@ -73,6 +73,7 @@ private:
     void ProcessDeferredActions();
     void SetupDefaultScene();
     bool EnsureBuiltinScripts();
+    bool MigrateBuiltinFpsToC();
 
     static Engine* s_Instance;
 
