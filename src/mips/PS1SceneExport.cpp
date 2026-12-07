@@ -7812,11 +7812,11 @@ bool EmitMeshDataC(const std::string& projectRoot, Ps1SceneExportResult& data,
                             for (int dy = -1; dy <= 1 && reference == vi; ++dy)
                                 for (int dx = -1; dx <= 1 && reference == vi; ++dx) {
                                     if (!dx && !dy && !dz) continue;
-                                    const uint64_t near =
+                                    const uint64_t neighbourKey =
                                         static_cast<uint64_t>(static_cast<uint16_t>(vx + dx)) |
                                         (static_cast<uint64_t>(static_cast<uint16_t>(vy + dy)) << 16u) |
                                         (static_cast<uint64_t>(static_cast<uint16_t>(vz + dz)) << 32u);
-                                    const auto found = positionCandidates.find(near);
+                                    const auto found = positionCandidates.find(neighbourKey);
                                     if (found != positionCandidates.end() && !found->second.empty())
                                         reference = found->second.front();
                                 }
