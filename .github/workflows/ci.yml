@@ -33,6 +33,9 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Fetch Zig (C scripts)
+        run: scripts/fetch_zig.sh
+
       - name: Build (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
