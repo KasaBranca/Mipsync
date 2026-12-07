@@ -458,7 +458,9 @@ void ResolveEntityAppearances(const std::string& projectRoot, const fs::path& sc
 
         e.textureIndex = 0;
         e.textureIndex = RegisterTexturePath(data.texturePaths, texIndexByPath, texPath);
-        requestTextureSize(e.textureIndex, mat.ps1TextureMaxSize);
+        // Legacy texture bindings have no material and keep the 64 default.
+        if (!e.materialPath.empty())
+            requestTextureSize(e.textureIndex, mat.ps1TextureMaxSize);
     }
 
     // ProModeler supports material overrides per logical face. Register those
