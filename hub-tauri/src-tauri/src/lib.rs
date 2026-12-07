@@ -487,14 +487,16 @@ fn list_editor_releases() -> Result<Vec<EditorRelease>, String> {
         if !version::is_editor_release(&r.version) {
             continue;
         }
+        // Releases without a build for this OS cannot be installed here.
+        let Some(url) = r.download_for_platform() else { continue };
         out.push(EditorRelease {
             version: r.version.clone(),
             title: r.title.clone(),
             published_at: r.published_at.unwrap_or_default(),
             is_prerelease: version::is_prerelease(&r.version),
             is_draft: false,
-            asset_name: Some(m.editor.asset_name.clone()),
-            download_url: Some(r.download_url.clone()),
+            asset_name: url.rsplit('/').next().map(str::to_string),
+            download_url: Some(url),
             size: None,
         });
     }
@@ -527,7 +529,9 @@ fn install_editor_release(version: String, make_active: bool) -> Result<Installs
         let entry = manifest::fetch_latest()?.editor.releases.into_vec().into_iter()
             .find(|r| version::is_editor_release(&r.version) && installer::versions_equal(&r.version, &canonical))
             .ok_or_else(|| format!("Editor {canonical} is unavailable in the release feed"))?;
-        installer::install_from_url(&settings, &canonical, &entry.download_url)?;
+        let url = entry.download_for_platform()
+            .ok_or_else(|| format!("Editor {canonical} has no build for this OS"))?;
+        installer::install_from_url(&settings, &canonical, &url)?;
     }
     if make_active || settings.active_version.is_none() {
         settings.active_version = Some(canonical);
@@ -710,13 +714,15 @@ fn check_hub_update() -> Result<HubUpdateInfo, String> {
     let m = manifest::fetch_latest()?;
     let latest_version = m.hub.version.clone();
 
-    let is_update_available = semver_is_less(&current, &latest_version);
+    // Self-update replaces a Windows install; other platforms update by hand.
+    let download_url = if cfg!(target_os = "windows") { m.hub.download_for_platform() } else { None };
+    let is_update_available = download_url.is_some() && semver_is_less(&current, &latest_version);
 
     Ok(HubUpdateInfo {
         current_version,
         latest_version,
-        asset_name: Some(m.hub.asset_name),
-        download_url: Some(m.hub.download_url),
+        asset_name: download_url.as_deref().and_then(|u| u.rsplit('/').next()).map(str::to_string),
+        download_url,
         is_update_available,
     })
 }

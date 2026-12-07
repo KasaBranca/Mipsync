@@ -301,6 +301,14 @@ fn extract_zip(zip_path: &Path, dest_dir: &Path) -> Result<(), String> {
             }
             let mut outfile = fs::File::create(&outpath).map_err(|e| e.to_string())?;
             std::io::copy(&mut f, &mut outfile).map_err(|e| e.to_string())?;
+            // macOS and Linux editors ship executables (engine, Zig, GCC):
+            // keep the mode bits stored in the archive.
+            #[cfg(unix)]
+            if let Some(mode) = f.unix_mode() {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(&outpath, fs::Permissions::from_mode(mode & 0o7777))
+                    .map_err(|e| e.to_string())?;
+            }
         }
     }
     Ok(())
