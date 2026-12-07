@@ -31,11 +31,39 @@ static int same(const MATRIX* a, const MATRIX* b) {
         a->t[0] == b->t[0] && a->t[1] == b->t[1] && a->t[2] == b->t[2];
 }
 
+static int check_identity_transforms(void) {
+    const MATRIX left = {{{INT16_MIN, -7, 123}, {0, -1, INT16_MAX}, {5, -4096, 1}},
+                         {1234, -5678, 90}};
+    const MATRIX identity = {{{ONE, 0, 0}, {0, ONE, 0}, {0, 0, ONE}}, {23, 45, -67}};
+    const VECTOR unit_scale = { .vx = ONE, .vy = ONE, .vz = ONE };
+    MATRIX expected = left;
+    MATRIX left_alias = left;
+    MATRIX right_alias = identity;
+    MATRIX scaled = left;
+
+    expected.t[0] = expected.t[1] = expected.t[2] = 0;
+    if (mipsync_gte_mul_matrix(&left_alias, &identity, &left_alias) != &left_alias ||
+        !same(&left_alias, &expected) ||
+        mipsync_gte_mul_matrix(&left, &right_alias, &right_alias) != &right_alias ||
+        !same(&right_alias, &expected)) {
+        fprintf(stderr, "Identity multiplication must preserve the basis and clear translation\n");
+        return 0;
+    }
+    if (mipsync_gte_scale_matrix(&scaled, &unit_scale) != &scaled ||
+        !same(&scaled, &left)) {
+        fprintf(stderr, "Unit scale must preserve both basis and translation\n");
+        return 0;
+    }
+    return 1;
+}
+
 int main(void) {
     /* Full turn on every axis (16-unit steps), plus wrapped/negative angles. */
     const int extra[] = { -4096, -2048, -1, 0, 1, 1023, 1024, 1025, 2047, 2048,
                           3071, 3072, 4095, 4096, 8191, 32767, -32768 };
     unsigned long checked = 0;
+    if (!check_identity_transforms())
+        return 1;
     for (int ax = -4096; ax <= 4096; ax += 16)
         for (int ay = -4096; ay <= 4096; ay += 16)
             for (int az = -4096; az <= 4096; az += 64) {
