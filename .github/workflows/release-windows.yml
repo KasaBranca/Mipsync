@@ -1,0 +1,52 @@
+# Builds the Windows editor zip for a release. Push a release/** branch or run
+# it by hand; the zip is uploaded as the workflow artifact.
+name: Release (Windows editor)
+
+on:
+  push:
+    branches: ['release/**']
+  workflow_dispatch:
+    inputs:
+      emulator_tag:
+        description: Release tag of the Windows emulator in KasaBranca/pcsx-redux
+        required: false
+
+permissions:
+  contents: read
+
+env:
+  # Default emulator build: the fork release this branch was tested with.
+  EMULATOR_TAG: ${{ inputs.emulator_tag || vars.MIPSYNC_EMULATOR_TAG }}
+
+jobs:
+  editor:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Fetch the bundled runtime
+        run: |
+          tag="${EMULATOR_TAG:-$(cat scripts/emulator-windows-tag.txt)}"
+          scripts/fetch_ps1_runtime_windows.sh "$tag"
+          scripts/fetch_zig.sh
+      - name: Build
+        shell: pwsh
+        run: |
+          ./scripts/BuildEngine.ps1 -Step Configure
+          ./scripts/BuildEngine.ps1 -Step Build -Jobs 4
+      - name: Test
+        env:
+          DEVICE_TESTS: ^Mipsync(PlayerPackage|UnlitRenderer|PreferencesNative)$
+        run: ctest --test-dir build --output-on-failure -E "$DEVICE_TESTS"
+      - name: Package
+        run: scripts/package_release.sh build/src release/MipsyncEngine_Windows_x64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MipsyncEngine_Windows_x64
+          path: release/MipsyncEngine_Windows_x64.zip
+          compression-level: 0

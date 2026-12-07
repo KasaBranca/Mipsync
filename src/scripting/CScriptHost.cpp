@@ -25,6 +25,8 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#include <malloc.h>
+#include <cstring>
 #else
 #include <dlfcn.h>
 #endif
@@ -288,6 +290,54 @@ const char* SignalName(int sig) {
 }
 #endif
 
+#ifdef _WIN32
+#if defined(_MSC_VER)
+// SEH needs a function without C++ objects to unwind; 0 means no crash.
+unsigned long GuardedSeh(void (*fn)(void*), void* context) {
+    unsigned long code = 0;
+    __try { fn(context); }
+    __except (code = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER) { if (code == 0) code = 1; }
+    if (code == EXCEPTION_STACK_OVERFLOW) _resetstkoflw();
+    return code;
+}
+#else
+// MinGW has no __try: a vectored handler jumps back to the guard. The GCC
+// builtins jump without unwinding, which is all the script frames need.
+thread_local void* t_jump[5] = {};
+thread_local bool t_armed = false;
+thread_local unsigned long t_code = 0;
+LONG CALLBACK OnScriptException(EXCEPTION_POINTERS* info) {
+    const DWORD code = info->ExceptionRecord->ExceptionCode;
+    const bool fatal = code == EXCEPTION_ACCESS_VIOLATION || code == EXCEPTION_INT_DIVIDE_BY_ZERO ||
+                       code == EXCEPTION_ILLEGAL_INSTRUCTION || code == EXCEPTION_STACK_OVERFLOW ||
+                       code == EXCEPTION_PRIV_INSTRUCTION || code == EXCEPTION_ARRAY_BOUNDS_EXCEEDED;
+    if (!t_armed || !fatal) return EXCEPTION_CONTINUE_SEARCH;
+    t_armed = false;
+    t_code = code;
+    __builtin_longjmp(t_jump, 1);
+}
+__attribute__((noinline)) unsigned long GuardedSeh(void (*fn)(void*), void* context) {
+    static PVOID handler = AddVectoredExceptionHandler(1, OnScriptException);
+    (void)handler;
+    void* saved[5];
+    std::memcpy(saved, t_jump, sizeof saved);
+    const bool wasArmed = t_armed;
+    t_code = 0;
+    unsigned long result = 0;
+    if (__builtin_setjmp(t_jump) == 0) {
+        t_armed = true;
+        fn(context);
+    } else {
+        if (t_code == EXCEPTION_STACK_OVERFLOW) _resetstkoflw();
+        result = t_code ? t_code : 1;
+    }
+    std::memcpy(t_jump, saved, sizeof saved);
+    t_armed = wasArmed;
+    return result;
+}
+#endif
+#endif
+
 // Runs fn(context); false when the script crashed (with the reason in `error`).
 bool Guarded(void (*fn)(void*), void* context, std::string& error) {
 #ifndef _WIN32
@@ -304,8 +354,14 @@ bool Guarded(void (*fn)(void*), void* context, std::string& error) {
     t_jump = previous;
     return true;
 #else
-    __try { fn(context); } __except (EXCEPTION_EXECUTE_HANDLER) { error = "a crash (access violation)"; return false; }
-    return true;
+    const unsigned long code = GuardedSeh(fn, context);
+    if (code == 0) return true;
+    error = code == EXCEPTION_ACCESS_VIOLATION ? "a bad memory access (access violation)"
+          : code == EXCEPTION_INT_DIVIDE_BY_ZERO ? "an integer division by zero"
+          : code == EXCEPTION_ILLEGAL_INSTRUCTION ? "an invalid instruction"
+          : code == EXCEPTION_STACK_OVERFLOW ? "a stack overflow"
+          : "a crash (exception code " + std::to_string(code) + ")";
+    return false;
 #endif
 }
 
